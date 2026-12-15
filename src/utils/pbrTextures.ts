@@ -983,7 +983,7 @@ export function getShipHullTexture(shipName = 'MV OCEAN TITAN', lineName = 'MSC'
  * Generates a seamless tileable 512x512 tangent-space wave normal map for Three.js Water.
  */
 export function getOceanWaveNormalMap(): THREE.CanvasTexture {
-  const key = 'ocean-wave-normal-512';
+  const key = 'ocean-wave-normal-512-v2';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -995,22 +995,24 @@ export function getOceanWaveNormalMap(): THREE.CanvasTexture {
   const img = ctx.createImageData(size, size);
   const data = img.data;
 
-  // Periodic multi-directional harmonics so tile seams are 100% invisible
+  // Periodic multi-scale directional wave harmonics (broad swells -> crisp coastal wind-ripples)
   const TWO_PI = Math.PI * 2;
   const evalHeight = (u: number, v: number) => {
     const a = u * TWO_PI;
     const b = v * TWO_PI;
     return (
-      Math.sin(a * 2 + b * 1) * 0.36 +
-      Math.cos(a * 3 - b * 2) * 0.28 +
-      Math.sin(a * 5 + b * 4) * 0.18 +
-      Math.cos(a * 8 - b * 6) * 0.11 +
-      Math.sin(a * 13 + b * 9) * 0.07
+      Math.sin(a * 2 + b * 1) * 0.30 +
+      Math.cos(a * 3 - b * 2) * 0.24 +
+      Math.sin(a * 6 + b * 4) * 0.17 +
+      Math.cos(a * 10 - b * 7) * 0.12 +
+      Math.sin(a * 16 + b * 11) * 0.08 +
+      Math.cos(a * 24 - b * 19) * 0.055 +
+      Math.sin(a * 35 + b * 29) * 0.035
     );
   };
 
   const eps = 1 / size;
-  const strength = 2.6;
+  const strength = 5.4;
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
