@@ -274,6 +274,65 @@ const BMCT_BERTH_SHIPS = [-20, 20].map((lz, idx) => {
   };
 });
 
+export const EXTRA_SHIPS_INFO: Record<
+  string,
+  {
+    name: string;
+    sizeClass: 'BIG' | 'SMALL';
+    cargoCategory: string;
+    berthLabel: string;
+    teu: number;
+    unloadedPct: number;
+    status: string;
+  }
+> = {
+  'CH-01': {
+    name: 'MV ARABIAN MARINER',
+    sizeClass: 'BIG',
+    cargoCategory: 'General Dry',
+    berthLabel: 'Mumbai Harbour Main Channel (Northbound)',
+    teu: 195,
+    unloadedPct: 0,
+    status: 'IN TRANSIT',
+  },
+  'CH-02': {
+    name: 'MV KONKAN TRADER',
+    sizeClass: 'BIG',
+    cargoCategory: 'Export / Import CFS',
+    berthLabel: 'Mumbai Harbour Main Channel (Southbound)',
+    teu: 175,
+    unloadedPct: 100,
+    status: 'OUTBOUND',
+  },
+  'CH-03': {
+    name: 'MV MUMBAI COASTAL',
+    sizeClass: 'SMALL',
+    cargoCategory: 'General Customs LCL',
+    berthLabel: 'Elephanta Approach Fairway',
+    teu: 64,
+    unloadedPct: 0,
+    status: 'APPROACHING',
+  },
+  'BMCT-V1': {
+    name: 'MV BHARAT CONTAINER',
+    sizeClass: 'BIG',
+    cargoCategory: 'General Dry',
+    berthLabel: 'BMCT 4th Terminal · North Deep Berth',
+    teu: 240,
+    unloadedPct: 68,
+    status: 'UNLOADING',
+  },
+  'BMCT-V2': {
+    name: 'MV PSA ARABIA',
+    sizeClass: 'BIG',
+    cargoCategory: 'Reefer / Cold-Chain',
+    berthLabel: 'BMCT 4th Terminal · South Deep Berth',
+    teu: 220,
+    unloadedPct: 45,
+    status: 'LOADING / UNLOADING',
+  },
+};
+
 const _chPos = new THREE.Vector3();
 const _chTan = new THREE.Vector3();
 
@@ -351,9 +410,11 @@ interface DeckContainerSpec {
 function ShipDeckContainerPool({
   vesselIds,
   vesselsMeta,
+  onSelectShip,
 }: {
   vesselIds: string[];
   vesselsMeta: { id: string; sizeClass: 'BIG' | 'SMALL' }[];
+  onSelectShip: (vesselId: string) => void;
 }) {
   const specsByBrand = useMemo(() => {
     const map = new Map<ContainerBrand, DeckContainerSpec[]>();
@@ -399,7 +460,9 @@ function ShipDeckContainerPool({
   return (
     <group>
       {specsByBrand.map(([brand, specs]) =>
-        specs.length > 0 ? <DeckBrandInstanced key={brand} brand={brand} specs={specs} /> : null
+        specs.length > 0 ? (
+          <DeckBrandInstanced key={brand} brand={brand} specs={specs} onSelectShip={onSelectShip} />
+        ) : null
       )}
     </group>
   );
@@ -408,9 +471,11 @@ function ShipDeckContainerPool({
 function DeckBrandInstanced({
   brand,
   specs,
+  onSelectShip,
 }: {
   brand: ContainerBrand;
   specs: DeckContainerSpec[];
+  onSelectShip: (vesselId: string) => void;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const pbr = useMemo(() => getContainerTextureSet(brand), [brand]);
@@ -433,10 +498,25 @@ function DeckBrandInstanced({
       inst.setMatrixAt(i, _deckObj.matrix);
     }
     inst.instanceMatrix.needsUpdate = true;
+    // Wide bounding sphere guarantees raycast clicks hit deck containers on far channel & BMCT ships
+    if (!inst.boundingSphere || inst.boundingSphere.radius < 1500) {
+      inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
+    }
   });
 
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, specs.length]} castShadow receiveShadow>
+    <instancedMesh
+      ref={meshRef}
+      args={[undefined, undefined, specs.length]}
+      castShadow
+      receiveShadow
+      frustumCulled={false}
+      onClick={(e) => {
+        if (e.instanceId === undefined || !specs[e.instanceId]) return;
+        e.stopPropagation();
+        onSelectShip(specs[e.instanceId].vesselId);
+      }}
+    >
       <boxGeometry args={[0.52, 0.34, 1.24]} />
       <meshStandardMaterial
         map={pbr.map}
@@ -508,7 +588,12 @@ function SizeClassInstancedHulls({
     }
 
     [wakeRef, vWakeRef, lowRef, upRef, bridgeRef, darkRef, boatRef, radarRef].forEach((r) => {
-      if (r.current) r.current.instanceMatrix.needsUpdate = true;
+      if (r.current) {
+        r.current.instanceMatrix.needsUpdate = true;
+        if (!r.current.boundingSphere || r.current.boundingSphere.radius < 1500) {
+          r.current.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
+        }
+      }
     });
   });
 
@@ -523,13 +608,19 @@ function SizeClassInstancedHulls({
 
   return (
     <group>
-      <instancedMesh ref={wakeRef} geometry={geos.wakeCollar} args={[undefined, undefined, vesselIds.length]}>
+      <instancedMesh ref={wakeRef} geometry={geos.wakeCollar} args={[undefined, undefined, vesselIds.length]} frustumCulled={false}>
         <meshBasicMaterial color="#e0f2fe" transparent opacity={0.34} depthWrite={false} />
       </instancedMesh>
-      <instancedMesh ref={vWakeRef} geometry={geos.vWakeGeo} args={[undefined, undefined, vesselIds.length]}>
+      <instancedMesh ref={vWakeRef} geometry={geos.vWakeGeo} args={[undefined, undefined, vesselIds.length]} frustumCulled={false}>
         <meshBasicMaterial color="#f0f9ff" transparent opacity={0.44} depthWrite={false} />
       </instancedMesh>
-      <instancedMesh ref={lowRef} geometry={geos.lowerAndBulb} args={[undefined, undefined, vesselIds.length]} onClick={handleClick}>
+      <instancedMesh
+        ref={lowRef}
+        geometry={geos.lowerAndBulb}
+        args={[undefined, undefined, vesselIds.length]}
+        frustumCulled={false}
+        onClick={handleClick}
+      >
         <meshStandardMaterial color="#9E2B25" roughness={0.58} metalness={0.22} />
       </instancedMesh>
       <instancedMesh
@@ -538,6 +629,7 @@ function SizeClassInstancedHulls({
         args={[undefined, undefined, vesselIds.length]}
         castShadow
         receiveShadow
+        frustumCulled={false}
         onClick={handleClick}
       >
         <meshStandardMaterial color="#12314F" roughness={0.52} metalness={0.26} />
@@ -548,17 +640,36 @@ function SizeClassInstancedHulls({
         args={[undefined, undefined, vesselIds.length]}
         castShadow
         receiveShadow
+        frustumCulled={false}
         onClick={handleClick}
       >
         <meshStandardMaterial color="#F1F5F9" roughness={0.48} metalness={0.14} />
       </instancedMesh>
-      <instancedMesh ref={darkRef} geometry={geos.darkSteel} args={[undefined, undefined, vesselIds.length]}>
+      <instancedMesh
+        ref={darkRef}
+        geometry={geos.darkSteel}
+        args={[undefined, undefined, vesselIds.length]}
+        frustumCulled={false}
+        onClick={handleClick}
+      >
         <meshStandardMaterial color="#273649" roughness={0.45} metalness={0.42} />
       </instancedMesh>
-      <instancedMesh ref={boatRef} geometry={geos.lifeboats} args={[undefined, undefined, vesselIds.length]}>
+      <instancedMesh
+        ref={boatRef}
+        geometry={geos.lifeboats}
+        args={[undefined, undefined, vesselIds.length]}
+        frustumCulled={false}
+        onClick={handleClick}
+      >
         <meshStandardMaterial color="#EA580C" roughness={0.45} />
       </instancedMesh>
-      <instancedMesh ref={radarRef} geometry={geos.radarBar} args={[undefined, undefined, vesselIds.length]}>
+      <instancedMesh
+        ref={radarRef}
+        geometry={geos.radarBar}
+        args={[undefined, undefined, vesselIds.length]}
+        frustumCulled={false}
+        onClick={handleClick}
+      >
         <meshStandardMaterial color="#E2E8F0" metalness={0.5} roughness={0.35} />
       </instancedMesh>
     </group>
@@ -842,6 +953,7 @@ export function Step3Ships({
       <ShipDeckContainerPool
         vesselIds={[...vesselIds, 'CH-01', 'CH-02', 'CH-03', 'BMCT-V1', 'BMCT-V2']}
         vesselsMeta={allShipMeta}
+        onSelectShip={onSelectShip}
       />
       <MooringRopes />
     </group>

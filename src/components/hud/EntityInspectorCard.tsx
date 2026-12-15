@@ -3,6 +3,7 @@ import { getRouteTargetForCategory, localToWorldXZ, usePortStore } from '../../s
 import { TERMINAL_SPECS } from '../../utils/gisProjection';
 import { ALL_BASE_SECTIONS } from '../three/base/jnpaBaseSections';
 import { JNPT_MASTER_ZONES } from '../three/LandUseZones3D';
+import { EXTRA_SHIPS_INFO, liveVesselPoses } from '../three/step3/Step3Ships';
 
 export function EntityInspectorCard() {
   const sel = usePortStore((s) => s.selectedEntity);
@@ -132,17 +133,33 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
 
   if (sel.kind === 'vessel') {
     const v = state.vessels.find((item) => item.id === sel.id);
-    if (!v) return null;
-    const route = getRouteTargetForCategory(v.cargoCategory, state.warehouses, state.blocks, state.whatIf.railPriority);
-    title = v.name;
-    subtitle = `${v.sizeClass} · ${v.berthLabel}`;
-    details = [
-      { label: 'Cargo Category', value: v.cargoCategory },
-      { label: 'Route Target', value: route.label },
-      { label: 'Volume / Unloaded', value: `${v.teu} TEU · ${Math.round(v.unloadedPct)}%` },
-      { label: 'Status', value: v.status },
-    ];
-    flyPose = v.cameraPose;
+    if (v) {
+      const route = getRouteTargetForCategory(v.cargoCategory, state.warehouses, state.blocks, state.whatIf.railPriority);
+      title = v.name;
+      subtitle = `${v.sizeClass} · ${v.berthLabel}`;
+      details = [
+        { label: 'Cargo Category', value: v.cargoCategory },
+        { label: 'Route Target', value: route.label },
+        { label: 'Volume / Unloaded', value: `${v.teu} TEU · ${Math.round(v.unloadedPct)}%` },
+        { label: 'Status', value: v.status },
+      ];
+      flyPose = v.cameraPose;
+    } else {
+      const ex = EXTRA_SHIPS_INFO[sel.id];
+      if (!ex) return null;
+      title = ex.name;
+      subtitle = `${ex.sizeClass} · ${ex.berthLabel}`;
+      details = [
+        { label: 'Cargo Category', value: ex.cargoCategory },
+        { label: 'Vessel ID', value: sel.id },
+        { label: 'Volume / Progress', value: `${ex.teu} TEU · ${ex.unloadedPct}%` },
+        { label: 'Status', value: ex.status },
+      ];
+      const pose = liveVesselPoses.get(sel.id);
+      if (pose) {
+        flyPose = { position: [pose.x + 18, 12, pose.z + 18], target: [pose.x, 1.5, pose.z] };
+      }
+    }
   } else if (sel.kind === 'dock') {
     const d = state.docks.find((item) => item.id === sel.id);
     if (!d) return null;

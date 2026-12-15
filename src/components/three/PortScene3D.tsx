@@ -16,7 +16,7 @@ import { Step2YardAndRtgs } from './step2/Step2YardAndRtgs';
 import { Step2Warehouses } from './step2/Step2Warehouses';
 import { Step2RailCorridor } from './step2/Step2RailCorridor';
 import { Step2InfraBuildings } from './step2/Step2InfraBuildings';
-import { Step3Ships } from './step3/Step3Ships';
+import { Step3Ships, EXTRA_SHIPS_INFO, liveVesselPoses } from './step3/Step3Ships';
 import { Step3StsCranes } from './step3/Step3StsCranes';
 import { Step3FleetAndSplines } from './step3/Step3FleetAndSplines';
 import { Step3FreightTrain } from './step3/Step3FreightTrain';
@@ -222,9 +222,21 @@ export function PortScene3D() {
   const handleSelectVessel = useCallback(
     (id: string) => {
       const v = usePortStore.getState().vessels.find((item) => item.id === id);
-      if (!v) return;
-      setSelectedEntity({ kind: 'vessel', id });
-      flyToPose(v.cameraPose);
+      if (v) {
+        setSelectedEntity({ kind: 'vessel', id });
+        flyToPose(v.cameraPose);
+        return;
+      }
+      if (EXTRA_SHIPS_INFO[id]) {
+        setSelectedEntity({ kind: 'vessel', id });
+        const livePose = liveVesselPoses.get(id);
+        if (livePose) {
+          flyToPose({
+            position: [livePose.x + 18, 12, livePose.z + 18],
+            target: [livePose.x, 1.5, livePose.z],
+          });
+        }
+      }
     },
     [setSelectedEntity, flyToPose]
   );
