@@ -1,0 +1,559 @@
+import { useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import { useShallow } from 'zustand/react/shallow';
+import { localToWorldXZ, usePortStore } from '../../../store/usePortStore';
+import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
+import {
+  getContainerTextureSet,
+  getJnptCraneSignTexture,
+  getSafetyCurbTextures,
+} from '../../../utils/pbrTextures';
+import { evaluateCraneCycle } from './step3Sync';
+
+const BMCT_STS_SPECS = [-30, -10, 10, 30].map((lz, i) => {
+  const [x, z] = localToWorldXZ(-78, 149, -0.35, -12.325, lz);
+  return { id: `BMCT-STS-0${i + 1}`, x, z, rotY: -0.35, baseY: 0.68, phase: i * 0.23 };
+});
+
+const JNPT_BLUE = '#1d64b8';
+const PIER_TOP_Y = 0.62;
+
+const modeBadgeCache = new Map<string, THREE.CanvasTexture>();
+function getCraneModeBadgeTexture(mode: 'IMPORT UNLOAD' | 'EXPORT LOAD'): THREE.CanvasTexture {
+  const existing = modeBadgeCache.get(mode);
+  if (existing) return existing;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const isExport = mode === 'EXPORT LOAD';
+  ctx.fillStyle = isExport ? 'rgba(120, 53, 15, 0.92)' : 'rgba(12, 74, 110, 0.92)';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = isExport ? '#F59E0B' : '#22D3EE';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 252, 60);
+  ctx.fillStyle = isExport ? '#FDE68A' : '#A5F3FC';
+  ctx.font = '800 22px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(mode, 128, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  modeBadgeCache.set(mode, tex);
+  return tex;
+}
+
+interface StsSharedGeos {
+  blueStructure: THREE.BufferGeometry;
+  orangeBogies: THREE.BufferGeometry;
+  whiteMachinery: THREE.BufferGeometry;
+  steelCablesAndReel: THREE.BufferGeometry;
+  signPlanes: THREE.BufferGeometry;
+  trolleyCab: THREE.BufferGeometry;
+  hoistCablesUnit: THREE.BufferGeometry;
+  spreaderBar: THREE.BufferGeometry;
+}
+
+let cachedStsGeos: StsSharedGeos | null = null;
+
+function createCableSeg(
+  a: [number, number, number],
+  b: [number, number, number],
+  radius = 0.045
+): { geo: THREE.BufferGeometry; pos: [number, number, number]; rot: [number, number, number] } {
+  const va = new THREE.Vector3(...a);
+  const vb = new THREE.Vector3(...b);
+  const dist = va.distanceTo(vb);
+  const mid = new THREE.Vector3().addVectors(va, vb).multiplyScalar(0.5);
+  const dir = new THREE.Vector3().subVectors(vb, va).normalize();
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  const euler = new THREE.Euler().setFromQuaternion(quat);
+  const geo = new THREE.CylinderGeometry(radius, radius, dist, 5);
+  return { geo, pos: [mid.x, mid.y, mid.z], rot: [euler.x, euler.y, euler.z] };
+}
+
+function getSharedStsGeos(): StsSharedGeos {
+  if (cachedStsGeos) return cachedStsGeos;
+
+  const halfSpan = 2.075; // Exact match to Step 2 steel rails (-2.85 and +1.30 around lx=-0.775)
+  const legZ = 1.15;
+  const H_TOP = 5.15;
+  const APEX_Y = 7.45;
+
+  const legGeo = new THREE.BoxGeometry(0.32, H_TOP, 0.34);
+  const lowerBeamGeo = new THREE.BoxGeometry(halfSpan * 2 + 0.55, 0.42, 0.36);
+  const upperBeamGeo = new THREE.BoxGeometry(halfSpan * 2 + 0.75, 0.54, 0.44);
+  const sideTieGeo = new THREE.BoxGeometry(0.28, 0.28, legZ * 2 + 0.3);
+  const boomMainGeo = new THREE.BoxGeometry(11.8, 0.36, 1.1);
+  const apexPostGeo = new THREE.BoxGeometry(0.24, APEX_Y - H_TOP, 0.24);
+  const apexTopGeo = new THREE.BoxGeometry(0.28, 0.26, legZ * 2 + 0.3);
+
+  const blueParts: GeometryPart[] = [];
+
+  for (const lx of [-halfSpan, halfSpan]) {
+    for (const lz of [-legZ, legZ]) {
+      blueParts.push({ geo: legGeo, pos: [lx, H_TOP * 0.5 + 0.3, lz] });
+    }
+    blueParts.push({ geo: sideTieGeo, pos: [lx, 2.55, 0] });
+    blueParts.push({ geo: sideTieGeo, pos: [lx, H_TOP + 0.1, 0] });
+    // Diagonal X-brace on side portal
+    const d1 = createCableSeg([lx, 0.7, -legZ], [lx, H_TOP - 0.1, legZ], 0.09);
+    const d2 = createCableSeg([lx, 0.7, legZ], [lx, H_TOP - 0.1, -legZ], 0.09);
+    blueParts.push({ geo: d1.geo, pos: d1.pos, rot: d1.rot });
+    blueParts.push({ geo: d2.geo, pos: d2.pos, rot: d2.rot });
+  }
+
+  // Double JNPT crossbeams on both Z faces (front/back)
+  for (const lz of [-legZ, legZ]) {
+    blueParts.push({ geo: lowerBeamGeo, pos: [0, 2.65, lz] });
+    blueParts.push({ geo: upperBeamGeo, pos: [0, 4.92, lz] });
+    blueParts.push({ geo: apexPostGeo, pos: [-0.25, (H_TOP + APEX_Y) * 0.5, lz] });
+    // Diagonal cross-brace between legs
+    const cd = createCableSeg([-halfSpan, 2.7, lz], [halfSpan, 4.8, lz], 0.09);
+    blueParts.push({ geo: cd.geo, pos: cd.pos, rot: cd.rot });
+  }
+  blueParts.push({ geo: apexTopGeo, pos: [-0.25, APEX_Y, 0] });
+  // Cantilevered horizontal boom spanning -7.5 seaward over ship -> +4.3 landward over apron + safety handrails
+  blueParts.push({ geo: boomMainGeo, pos: [-1.6, H_TOP + 0.12, 0] });
+  const railGeo = new THREE.BoxGeometry(11.6, 0.14, 0.05);
+  blueParts.push({ geo: railGeo, pos: [-1.6, H_TOP + 0.44, -0.54] });
+  blueParts.push({ geo: railGeo, pos: [-1.6, H_TOP + 0.44, 0.54] });
+
+  const blueStructure = buildMergedGeometry(blueParts);
+  railGeo.dispose();
+  legGeo.dispose();
+  lowerBeamGeo.dispose();
+  upperBeamGeo.dispose();
+  sideTieGeo.dispose();
+  boomMainGeo.dispose();
+  apexPostGeo.dispose();
+  apexTopGeo.dispose();
+  blueParts.forEach((p) => {
+    if (p.geo !== legGeo) p.geo.dispose();
+  });
+
+  // Orange multi-wheel rail bogies riding on the twin steel rails
+  const sillGeo = new THREE.BoxGeometry(0.46, 0.34, legZ * 2 + 0.95);
+  const wheelGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.18, 8);
+  const bogieParts: GeometryPart[] = [
+    { geo: sillGeo, pos: [-halfSpan, 0.25, 0] },
+    { geo: sillGeo, pos: [halfSpan, 0.25, 0] },
+  ];
+  for (const lx of [-halfSpan, halfSpan]) {
+    for (const wz of [-legZ - 0.35, -legZ + 0.35, legZ - 0.35, legZ + 0.35]) {
+      bogieParts.push({ geo: wheelGeo, pos: [lx, 0.14, wz], rot: [0, 0, Math.PI / 2] });
+    }
+  }
+  const orangeBogies = buildMergedGeometry(bogieParts);
+  sillGeo.dispose();
+  wheelGeo.dispose();
+
+  // White machinery house + stairs landing
+  const mHouse = new THREE.BoxGeometry(2.1, 0.85, 1.55);
+  const stairBox = new THREE.BoxGeometry(0.35, 0.65, 1.2);
+  const whiteMachinery = buildMergedGeometry([
+    { geo: mHouse, pos: [2.6, H_TOP + 0.72, 0] },
+    { geo: stairBox, pos: [halfSpan + 0.25, 2.2, 0.75] },
+  ]);
+  mHouse.dispose();
+  stairBox.dispose();
+
+  // Forestay/backstay boom tension cables + mounted cable reel drum on landward leg
+  const reelCyl = new THREE.CylinderGeometry(0.46, 0.46, 0.32, 12);
+  const cableParts: GeometryPart[] = [
+    { geo: reelCyl, pos: [halfSpan + 0.22, 2.25, 0], rot: [Math.PI / 2, 0, 0] },
+  ];
+  for (const lz of [-0.65, 0.65]) {
+    const f1 = createCableSeg([-0.25, APEX_Y, lz], [-7.2, H_TOP + 0.28, lz], 0.042);
+    const f2 = createCableSeg([-0.25, APEX_Y, lz], [-4.1, H_TOP + 0.28, lz], 0.038);
+    const b1 = createCableSeg([-0.25, APEX_Y, lz], [4.0, H_TOP + 0.28, lz], 0.042);
+    cableParts.push(
+      { geo: f1.geo, pos: f1.pos, rot: f1.rot },
+      { geo: f2.geo, pos: f2.pos, rot: f2.rot },
+      { geo: b1.geo, pos: b1.pos, rot: b1.rot }
+    );
+  }
+  const steelCablesAndReel = buildMergedGeometry(cableParts);
+  reelCyl.dispose();
+  cableParts.forEach((p) => {
+    if (p.geo !== reelCyl) p.geo.dispose();
+  });
+
+  // Upper & Lower JNPT signage planes (merged front + back faces)
+  const upSign = new THREE.PlaneGeometry(3.8, 0.5);
+  const lowSign = new THREE.PlaneGeometry(3.2, 0.36);
+  const signPlanes = buildMergedGeometry([
+    { geo: upSign, pos: [0, 4.92, legZ + 0.24], rot: [0, 0, 0] },
+    { geo: upSign, pos: [0, 4.92, -legZ - 0.24], rot: [0, Math.PI, 0] },
+    { geo: lowSign, pos: [0, 2.65, legZ + 0.2], rot: [0, 0, 0] },
+    { geo: lowSign, pos: [0, 2.65, -legZ - 0.2], rot: [0, Math.PI, 0] },
+  ]);
+  upSign.dispose();
+  lowSign.dispose();
+
+  // Rolling trolley + suspended operator cab
+  const trTop = new THREE.BoxGeometry(0.85, 0.22, 1.35);
+  const trCab = new THREE.BoxGeometry(0.45, 0.42, 0.55);
+  const trolleyCab = buildMergedGeometry([
+    { geo: trTop, pos: [0, 0, 0] },
+    { geo: trCab, pos: [0.1, -0.35, 0.45] },
+  ]);
+  trTop.dispose();
+  trCab.dispose();
+
+  // 4 taut hoist cables (unit height = 1 from y=0 down to y=-1)
+  const hc = new THREE.CylinderGeometry(0.022, 0.022, 1, 5);
+  const hoistCablesUnit = buildMergedGeometry([
+    { geo: hc, pos: [-0.22, -0.5, -0.45] },
+    { geo: hc, pos: [0.22, -0.5, -0.45] },
+    { geo: hc, pos: [-0.22, -0.5, 0.45] },
+    { geo: hc, pos: [0.22, -0.5, 0.45] },
+  ]);
+  hc.dispose();
+
+  // Yellow-and-black telescopic container spreader
+  const spreaderBar = new THREE.BoxGeometry(0.56, 0.14, 1.28);
+
+  cachedStsGeos = {
+    blueStructure,
+    orangeBogies,
+    whiteMachinery,
+    steelCablesAndReel,
+    signPlanes,
+    trolleyCab,
+    hoistCablesUnit,
+    spreaderBar,
+  };
+  return cachedStsGeos;
+}
+
+const _mObj = new THREE.Object3D();
+const _ledColor = new THREE.Color();
+
+export function Step3StsCranes({
+  onSelectCrane,
+}: {
+  onSelectCrane: (craneId: string) => void;
+}) {
+  const craneIds = usePortStore(useShallow((s) => s.cranes.map((c) => c.id)));
+  const cranes = useMemo(() => usePortStore.getState().cranes, [craneIds]);
+
+  const geos = useMemo(() => getSharedStsGeos(), []);
+  const signTex = useMemo(() => getJnptCraneSignTexture(), []);
+  const importBadgeTex = useMemo(() => getCraneModeBadgeTexture('IMPORT UNLOAD'), []);
+  const exportBadgeTex = useMemo(() => getCraneModeBadgeTexture('EXPORT LOAD'), []);
+  const curbPbr = useMemo(() => getSafetyCurbTextures(2), []);
+  const cargoPbr = useMemo(() => getContainerTextureSet('tex'), []);
+
+  const blueRef = useRef<THREE.InstancedMesh>(null);
+  const orangeRef = useRef<THREE.InstancedMesh>(null);
+  const whiteRef = useRef<THREE.InstancedMesh>(null);
+  const cablesRef = useRef<THREE.InstancedMesh>(null);
+  const signsRef = useRef<THREE.InstancedMesh>(null);
+  const trolleyRef = useRef<THREE.InstancedMesh>(null);
+  const hoistRef = useRef<THREE.InstancedMesh>(null);
+  const spreaderRef = useRef<THREE.InstancedMesh>(null);
+  const ledRef = useRef<THREE.InstancedMesh>(null);
+  const heldBoxRef = useRef<THREE.InstancedMesh>(null);
+  const importBadgeRef = useRef<THREE.InstancedMesh>(null);
+  const exportBadgeRef = useRef<THREE.InstancedMesh>(null);
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    const liveCranes = usePortStore.getState().cranes;
+    const docks = usePortStore.getState().docks;
+
+    for (let i = 0; i < liveCranes.length; i++) {
+      const c = liveCranes[i];
+      const dock = docks.find((d) => d.id === c.dockId);
+      const isBpcl = c.dockId === 'DOCK-06';
+      const baseY = isBpcl ? 0.58 : PIER_TOP_Y;
+
+      const sy = c.sizeClass === 'BIG' ? 1.0 : 0.72;
+      const sx = isBpcl ? 0.68 : 1.0; // Keeps NSFT cranes squarely on twin steel rails (-2.85..+1.30)
+      const sz = c.sizeClass === 'BIG' ? 1.0 : 0.74;
+
+      // Static base crane assemblies
+      _mObj.position.set(c.x, baseY, c.z);
+      _mObj.rotation.set(0, c.rotY, 0);
+      _mObj.scale.set(sx, sy, sz);
+      _mObj.updateMatrix();
+      blueRef.current?.setMatrixAt(i, _mObj.matrix);
+      orangeRef.current?.setMatrixAt(i, _mObj.matrix);
+      whiteRef.current?.setMatrixAt(i, _mObj.matrix);
+      cablesRef.current?.setMatrixAt(i, _mObj.matrix);
+      signsRef.current?.setMatrixAt(i, _mObj.matrix);
+
+      const isActive = c.status === 'ACTIVE' && Boolean(dock?.assignedVesselId);
+      const cycle = isActive
+        ? evaluateCraneCycle(t, c.code, c.sizeClass, isBpcl)
+        : null;
+
+      const boomY = baseY + 5.15 * sy;
+      const trolleyLx = cycle ? cycle.trolleyLx : -1.2;
+      const spreaderWorldY = cycle ? cycle.spreaderY : baseY + 3.85 * sy;
+
+      const cs = Math.cos(c.rotY);
+      const sn = Math.sin(c.rotY);
+      const wx = c.x + trolleyLx * cs;
+      const wz = c.z - trolleyLx * sn;
+
+      // Trolley + cab riding on boom
+      _mObj.position.set(wx, boomY - 0.08, wz);
+      _mObj.rotation.set(0, c.rotY, 0);
+      _mObj.scale.set(c.sizeClass === 'BIG' ? 1 : 0.82, c.sizeClass === 'BIG' ? 1 : 0.82, c.sizeClass === 'BIG' ? 1 : 0.82);
+      _mObj.updateMatrix();
+      trolleyRef.current?.setMatrixAt(i, _mObj.matrix);
+
+      // Hoist cables stretched dynamically from trolley down to spreader
+      const cableLen = Math.max(0.25, boomY - 0.15 - spreaderWorldY);
+      _mObj.position.set(wx, boomY - 0.15, wz);
+      _mObj.rotation.set(0, c.rotY, 0);
+      _mObj.scale.set(1, cableLen, 1);
+      _mObj.updateMatrix();
+      hoistRef.current?.setMatrixAt(i, _mObj.matrix);
+
+      // Yellow-and-black spreader
+      _mObj.position.set(wx, spreaderWorldY, wz);
+      _mObj.rotation.set(0, c.rotY, 0);
+      _mObj.scale.set(1, 1, 1);
+      _mObj.updateMatrix();
+      spreaderRef.current?.setMatrixAt(i, _mObj.matrix);
+
+      // Spreader LED beacon: bright green during clamp, amber in maintenance, cyan active
+      _mObj.position.set(wx, spreaderWorldY + 0.14, wz);
+      _mObj.scale.set(1, 1, 1);
+      _mObj.updateMatrix();
+      ledRef.current?.setMatrixAt(i, _mObj.matrix);
+      _ledColor.set(
+        c.status === 'MAINTENANCE'
+          ? '#f59e0b'
+          : cycle?.clampActive
+            ? '#22c55e'
+            : isActive
+              ? '#38bdf8'
+              : '#64748b'
+      );
+      ledRef.current?.setColorAt(i, _ledColor);
+
+      // Hoisted Container hung flush beneath spreader during lift/traverse/drop
+      if (cycle?.holdsContainer) {
+        _mObj.position.set(wx, cycle.containerWorldYAtSpreader, wz);
+        _mObj.rotation.set(0, c.rotY, 0);
+        _mObj.scale.set(1, 1, 1);
+      } else {
+        _mObj.position.set(wx, -20, wz);
+        _mObj.scale.setScalar(0);
+      }
+      _mObj.updateMatrix();
+      heldBoxRef.current?.setMatrixAt(i, _mObj.matrix);
+
+      // Subtle 3D mode badge (IMPORT UNLOAD vs EXPORT LOAD) floating cleanly beside machinery house
+      const isExport = c.code === 'STS-03' || c.code === 'STS-05';
+      const showImport = isActive && !isExport;
+      const showExport = isActive && isExport;
+      _mObj.position.set(c.x + 2.4 * cs, baseY + 6.35 * sy, c.z - 2.4 * sn);
+      _mObj.rotation.set(0, c.rotY + Math.PI / 2, 0);
+      _mObj.scale.setScalar(showImport ? 1 : 0);
+      _mObj.updateMatrix();
+      importBadgeRef.current?.setMatrixAt(i, _mObj.matrix);
+
+      _mObj.scale.setScalar(showExport ? 1 : 0);
+      _mObj.updateMatrix();
+      exportBadgeRef.current?.setMatrixAt(i, _mObj.matrix);
+    }
+
+    // Populate & Animate BMCT 4th Container Terminal 4 Heavy Royal Blue STS Quay Cranes (full ship->truck cycles)
+    for (let j = 0; j < BMCT_STS_SPECS.length; j++) {
+      const idx = liveCranes.length + j;
+      const bc = BMCT_STS_SPECS[j];
+      const cs = Math.cos(bc.rotY);
+      const sn = Math.sin(bc.rotY);
+
+      _mObj.position.set(bc.x, bc.baseY, bc.z);
+      _mObj.rotation.set(0, bc.rotY, 0);
+      _mObj.scale.set(1.21, 1.04, 1.02);
+      _mObj.updateMatrix();
+      blueRef.current?.setMatrixAt(idx, _mObj.matrix);
+      orangeRef.current?.setMatrixAt(idx, _mObj.matrix);
+      whiteRef.current?.setMatrixAt(idx, _mObj.matrix);
+      cablesRef.current?.setMatrixAt(idx, _mObj.matrix);
+      signsRef.current?.setMatrixAt(idx, _mObj.matrix);
+
+      const cycle = evaluateCraneCycle(t, bc.id, 'BIG', false, true);
+      const boomY = bc.baseY + 5.15 * 1.04;
+      const wx = bc.x + cycle.trolleyLx * cs;
+      const wz = bc.z - cycle.trolleyLx * sn;
+
+      _mObj.position.set(wx, boomY - 0.08, wz);
+      _mObj.rotation.set(0, bc.rotY, 0);
+      _mObj.scale.setScalar(1);
+      _mObj.updateMatrix();
+      trolleyRef.current?.setMatrixAt(idx, _mObj.matrix);
+
+      _mObj.position.set(wx, boomY - 0.15, wz);
+      _mObj.scale.set(1, Math.max(0.3, boomY - 0.15 - cycle.spreaderY), 1);
+      _mObj.updateMatrix();
+      hoistRef.current?.setMatrixAt(idx, _mObj.matrix);
+
+      _mObj.position.set(wx, cycle.spreaderY, wz);
+      _mObj.scale.setScalar(1);
+      _mObj.updateMatrix();
+      spreaderRef.current?.setMatrixAt(idx, _mObj.matrix);
+
+      _mObj.position.set(wx, cycle.spreaderY + 0.14, wz);
+      _mObj.updateMatrix();
+      ledRef.current?.setMatrixAt(idx, _mObj.matrix);
+      _ledColor.set(cycle.clampActive ? '#22c55e' : '#38bdf8');
+      ledRef.current?.setColorAt(idx, _ledColor);
+
+      if (cycle.holdsContainer) {
+        _mObj.position.set(wx, cycle.containerWorldYAtSpreader, wz);
+        _mObj.rotation.set(0, bc.rotY, 0);
+        _mObj.scale.setScalar(1);
+      } else {
+        _mObj.position.set(wx, -20, wz);
+        _mObj.scale.setScalar(0);
+      }
+      _mObj.updateMatrix();
+      heldBoxRef.current?.setMatrixAt(idx, _mObj.matrix);
+
+      _mObj.position.set(bc.x + 2.6 * cs, bc.baseY + 6.45, bc.z - 2.6 * sn);
+      _mObj.rotation.set(0, bc.rotY + Math.PI / 2, 0);
+      _mObj.scale.setScalar(cycle.isUpload ? 0 : 1);
+      _mObj.updateMatrix();
+      importBadgeRef.current?.setMatrixAt(idx, _mObj.matrix);
+
+      _mObj.scale.setScalar(cycle.isUpload ? 1 : 0);
+      _mObj.updateMatrix();
+      exportBadgeRef.current?.setMatrixAt(idx, _mObj.matrix);
+    }
+
+    [
+      blueRef,
+      orangeRef,
+      whiteRef,
+      cablesRef,
+      signsRef,
+      trolleyRef,
+      hoistRef,
+      spreaderRef,
+      ledRef,
+      heldBoxRef,
+      importBadgeRef,
+      exportBadgeRef,
+    ].forEach((r) => {
+      if (r.current) r.current.instanceMatrix.needsUpdate = true;
+    });
+    if (ledRef.current?.instanceColor) ledRef.current.instanceColor.needsUpdate = true;
+  });
+
+  const handleClick = (e: { stopPropagation: () => void; instanceId?: number }) => {
+    e.stopPropagation();
+    if (e.instanceId !== undefined) {
+      if (cranes[e.instanceId]) {
+        onSelectCrane(cranes[e.instanceId].id);
+      } else {
+        onSelectCrane('BMCT-STS');
+      }
+    }
+  };
+
+  const count = cranes.length + BMCT_STS_SPECS.length;
+
+  return (
+    <group name="Step3-JNPT-STS-Cranes">
+      <instancedMesh
+        ref={blueRef}
+        geometry={geos.blueStructure}
+        args={[undefined, undefined, count]}
+        castShadow
+        receiveShadow
+        onClick={handleClick}
+      >
+        <meshStandardMaterial color={JNPT_BLUE} roughness={0.46} metalness={0.34} />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={orangeRef}
+        geometry={geos.orangeBogies}
+        args={[undefined, undefined, count]}
+        onClick={handleClick}
+      >
+        <meshStandardMaterial color="#EA580C" roughness={0.5} metalness={0.35} />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={whiteRef}
+        geometry={geos.whiteMachinery}
+        args={[undefined, undefined, count]}
+      >
+        <meshStandardMaterial color="#F1F5F9" roughness={0.55} />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={cablesRef}
+        geometry={geos.steelCablesAndReel}
+        args={[undefined, undefined, count]}
+      >
+        <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.4} />
+      </instancedMesh>
+
+      <instancedMesh ref={signsRef} geometry={geos.signPlanes} args={[undefined, undefined, count]}>
+        <meshStandardMaterial map={signTex} roughness={0.35} />
+      </instancedMesh>
+
+      <instancedMesh ref={trolleyRef} geometry={geos.trolleyCab} args={[undefined, undefined, count]}>
+        <meshStandardMaterial color="#F59E0B" roughness={0.48} />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={hoistRef}
+        geometry={geos.hoistCablesUnit}
+        args={[undefined, undefined, count]}
+      >
+        <meshStandardMaterial color="#1E293B" metalness={0.5} roughness={0.5} />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={spreaderRef}
+        geometry={geos.spreaderBar}
+        args={[undefined, undefined, count]}
+      >
+        <meshStandardMaterial map={curbPbr.map} roughness={0.52} />
+      </instancedMesh>
+
+      <instancedMesh ref={ledRef} args={[undefined, undefined, count]}>
+        <sphereGeometry args={[0.14, 8, 8]} />
+        <meshBasicMaterial />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={heldBoxRef}
+        args={[undefined, undefined, count]}
+        castShadow
+        receiveShadow
+      >
+        <boxGeometry args={[0.48, 0.34, 1.24]} />
+        <meshStandardMaterial
+          map={cargoPbr.map}
+          bumpMap={cargoPbr.bumpMap}
+          bumpScale={0.14}
+          roughnessMap={cargoPbr.roughnessMap}
+          roughness={0.62}
+          metalness={0.28}
+        />
+      </instancedMesh>
+
+      <instancedMesh ref={importBadgeRef} args={[undefined, undefined, count]}>
+        <planeGeometry args={[2.1, 0.52]} />
+        <meshBasicMaterial map={importBadgeTex} side={THREE.DoubleSide} transparent />
+      </instancedMesh>
+      <instancedMesh ref={exportBadgeRef} args={[undefined, undefined, count]}>
+        <planeGeometry args={[2.1, 0.52]} />
+        <meshBasicMaterial map={exportBadgeTex} side={THREE.DoubleSide} transparent />
+      </instancedMesh>
+    </group>
+  );
+}
