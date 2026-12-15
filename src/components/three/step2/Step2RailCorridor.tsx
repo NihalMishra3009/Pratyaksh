@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { usePortStore } from '../../../store/usePortStore';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import { buildPolylineRibbonGeometry } from '../../../utils/gisProjection';
 import {
@@ -8,9 +9,19 @@ import {
   getJnptCraneSignTexture,
   getQuayConcreteTextures,
   getSafetyCurbTextures,
+  type ContainerBrand,
 } from '../../../utils/pbrTextures';
 import { getRailTransferCorridor, SHARED_RAIL_WAYPOINTS } from '../base/JnpaBaseMap';
-import { liveRailSignal } from '../step3/step3Sync';
+import {
+  liveRailTransferBays,
+  liveTrackSignals,
+  MIN_RMG_SEP_U,
+  RAIL_CYCLE_SEC,
+  RMG_ZONES,
+  TRAIN_LOCO_GAP_U,
+  TRAIN_RESTING_U,
+  TRAIN_WAGON_STEP_U,
+} from '../step3/step3Sync';
 
 const JNPT_BLUE = '#1d64b8';
 
@@ -21,15 +32,15 @@ const RAIL_WAYPOINTS: THREE.Vector3[] = SHARED_RAIL_WAYPOINTS.map(
 const UP = new THREE.Vector3(0, 1, 0);
 
 function getSharedRmgGeos() {
-  const halfSpan = 3.8;
-  const legZ = 1.05;
-  const H = 3.45;
+  const halfSpan = 4.10;
+  const legZ = 1.08;
+  const H = 4.15;
 
   const legGeo = new THREE.BoxGeometry(0.24, H, 0.24);
   const strutGeo = new THREE.BoxGeometry(0.24, 0.24, legZ * 2 + 0.28);
-  // Cantilevered slightly west (-X) over the Parallel Rail Transfer Lane so RMGs physically reach trucks!
-  const beamGeo = new THREE.BoxGeometry(halfSpan * 2 + 4.8, 0.42, 0.26);
-  const sillGeo = new THREE.BoxGeometry(0.36, 0.28, legZ * 2 + 0.6);
+  // Cantilevered west (-X) over the Concrete Rail Transfer Lane (-6.7m) and east across Tracks 01..04 (+1.6m)
+  const beamGeo = new THREE.BoxGeometry(halfSpan * 2 + 4.8, 0.44, 0.28);
+  const sillGeo = new THREE.BoxGeometry(0.38, 0.28, legZ * 2 + 0.65);
 
   const blueParts: GeometryPart[] = [];
   for (const lx of [-halfSpan, halfSpan]) {
@@ -38,8 +49,8 @@ function getSharedRmgGeos() {
       blueParts.push({ geo: legGeo, pos: [lx, H * 0.5 + 0.22, lz] });
     }
   }
-  blueParts.push({ geo: beamGeo, pos: [-1.1, H + 0.18, -legZ] });
-  blueParts.push({ geo: beamGeo, pos: [-1.1, H + 0.18, legZ] });
+  blueParts.push({ geo: beamGeo, pos: [-1.15, H + 0.18, -legZ] });
+  blueParts.push({ geo: beamGeo, pos: [-1.15, H + 0.18, legZ] });
 
   const blueFrame = buildMergedGeometry(blueParts);
   const yellowSills = buildMergedGeometry([
@@ -47,11 +58,17 @@ function getSharedRmgGeos() {
     { geo: sillGeo, pos: [halfSpan, 0.24, 0] },
   ]);
 
-  const trBox = new THREE.BoxGeometry(0.8, 0.22, 1.5);
-  const spBox = new THREE.BoxGeometry(0.55, 0.12, 1.32);
-  const trolley = buildMergedGeometry([
-    { geo: trBox, pos: [0, H + 0.1, 0] },
-    { geo: spBox, pos: [0, H - 0.72, 0] },
+  const trBox = new THREE.BoxGeometry(0.85, 0.22, 1.55);
+  const spBox = new THREE.BoxGeometry(0.56, 0.12, 1.32);
+  const trolleyOnly = buildMergedGeometry([{ geo: trBox, pos: [0, H + 0.1, 0] }]);
+  const spreaderOnly = buildMergedGeometry([{ geo: spBox, pos: [0, 0, 0] }]);
+
+  const hc = new THREE.CylinderGeometry(0.02, 0.02, 1, 5);
+  const hoistUnit = buildMergedGeometry([
+    { geo: hc, pos: [-0.22, -0.5, -0.48] },
+    { geo: hc, pos: [0.22, -0.5, -0.48] },
+    { geo: hc, pos: [-0.22, -0.5, 0.48] },
+    { geo: hc, pos: [0.22, -0.5, 0.48] },
   ]);
 
   legGeo.dispose();
@@ -60,8 +77,9 @@ function getSharedRmgGeos() {
   sillGeo.dispose();
   trBox.dispose();
   spBox.dispose();
+  hc.dispose();
 
-  return { blueFrame, yellowSills, trolley };
+  return { blueFrame, yellowSills, trolleyOnly, spreaderOnly, hoistUnit, trolleyYOffset: H + 0.05 };
 }
 
 function getSharedCatenaryGeo(): THREE.BufferGeometry {
@@ -107,6 +125,50 @@ function getSharedCatenaryGeo(): THREE.BufferGeometry {
 
 const _rmgObj = new THREE.Object3D();
 const _sigCol = new THREE.Color();
+const _rmgBoxCol = new THREE.Color();
+const _rmgP = new THREE.Vector3();
+const _rmgT = new THREE.Vector3();
+const _rmgR = new THREE.Vector3();
+
+const RMG_CONTAINER_COLORS: Record<ContainerBrand, string> = {
+  maersk: '#dbeafe',
+  cmacgm: '#1d4ed8',
+  msc: '#1e293b',
+  tex: '#b91c1c',
+  hapag: '#ea580c',
+  one: '#be185d',
+  evergreen: '#15803d',
+  reefer: '#f8fafc',
+  orange: '#f59e0b',
+  olive: '#4d7c0f',
+  slate: '#475569',
+  cream: '#fef3c7',
+};
+const RMG_CYCLE_BRANDS: ContainerBrand[] = [
+  'tex',
+  'cmacgm',
+  'maersk',
+  'hapag',
+  'msc',
+  'reefer',
+  'evergreen',
+  'one',
+];
+
+interface RmgJobState {
+  status: 'IDLE' | 'EXECUTING';
+  progress: number;
+  bridgeU: number;
+  desiredU: number;
+  truckPickU: number;
+  wagonTargetU: number;
+  trainId: string | null;
+  trackOffset: number;
+  wagonIdx: number;
+  brand: ContainerBrand;
+  liftedFromTruck: boolean;
+  deployed: boolean;
+}
 
 export function Step2RailCorridor({
   onSelectSection,
@@ -116,12 +178,18 @@ export function Step2RailCorridor({
   const concretePbr = useMemo(() => getQuayConcreteTextures(false), []);
   const curbPbr = useMemo(() => getSafetyCurbTextures(24), []);
   const jnptSignTex = useMemo(() => getJnptCraneSignTexture(), []);
-  const rmgBoxPbr = useMemo(() => getContainerTextureSet('cmacgm'), []);
+  const rmgBoxPbr = useMemo(() => getContainerTextureSet('reefer'), []);
   const rmgGeos = useMemo(() => getSharedRmgGeos(), []);
   const catenaryGeo = useMemo(() => getSharedCatenaryGeo(), []);
 
+  const railCurve = useMemo(
+    () => new THREE.CatmullRomCurve3(RAIL_WAYPOINTS, false, 'centripetal', 0.35),
+    []
+  );
+
   const {
     railsGeo,
+    rmgTrackRailsGeo,
     catenaryWiresGeo,
     relayCabinetsGeo,
     transferLaneGeo,
@@ -131,9 +199,10 @@ export function Step2RailCorridor({
     catenaryTransforms,
     fenceTransforms,
     signalTransforms,
-    rmgTransforms,
+    stopBoards,
+    rmgInitialSeeds,
   } = useMemo(() => {
-    const curve = new THREE.CatmullRomCurve3(RAIL_WAYPOINTS, false, 'centripetal', 0.35);
+    const curve = railCurve;
 
     const sampleOffsetPoints = (
       uMin: number,
@@ -201,6 +270,16 @@ export function Step2RailCorridor({
     const mergedWires = buildMergedGeometry(wireParts);
     wireParts.forEach((p) => p.geo.dispose());
 
+    // Steel crane gantry runway beams spanning u = 0.456..0.496 along ±4.10m
+    const rmgRailParts: GeometryPart[] = [];
+    [-4.10, 4.10].forEach((off) => {
+      const rp = sampleOffsetPoints(0.455, 0.498, 48, off);
+      const rg = buildPolylineRibbonGeometry(rp, 0.24, 0.56, 0.66);
+      if (rg) rmgRailParts.push({ geo: rg, pos: [0, 0, 0] });
+    });
+    const mergedRmgRails = buildMergedGeometry(rmgRailParts);
+    rmgRailParts.forEach((p) => p.geo.dispose());
+
     const transferPts = getRailTransferCorridor().pts;
     const laneGeo = buildPolylineRibbonGeometry(transferPts, 2.9, 0.44, 0.518);
 
@@ -219,7 +298,6 @@ export function Step2RailCorridor({
     const catenaries: { pos: [number, number, number]; rotY: number }[] = [];
     const fences: { pos: [number, number, number]; rotY: number }[] = [];
     const signals: { pos: [number, number, number]; rotY: number; greenDefault: boolean }[] = [];
-    const rmgs: { pos: [number, number, number]; rotY: number; phase: number }[] = [];
 
     const p = new THREE.Vector3();
     const t = new THREE.Vector3();
@@ -265,19 +343,19 @@ export function Step2RailCorridor({
       });
     });
 
-    // 3 RMGs positioned right over the 16-wagon train siding (u = 0.435, 0.468, 0.498)
-    [
-      { u: 0.435, phase: 0.0 },
-      { u: 0.468, phase: 0.33 },
-      { u: 0.498, phase: 0.66 },
-    ].forEach((cfg) => {
-      const f = evalFrame(cfg.u);
-      rmgs.push({
-        pos: [f.px, 0.62, f.pz],
-        rotY: f.rotY,
-        phase: cfg.phase,
-      });
-    });
+    const rmgs: { initU: number; phase: number }[] = RMG_ZONES.map((z) => ({
+      initU: z.bayU,
+      phase: z.phase,
+    }));
+
+    // Yellow Stop-Board Markers beside Tracks 01-04 at TRAIN_RESTING_U + 0.003
+    const fStop = evalFrame(TRAIN_RESTING_U + 0.0024);
+    const stopMarkers: { pos: [number, number, number]; rotY: number }[] = [-3.2, -1.6, 0.0, 1.6].map(
+      (off) => ({
+        pos: [fStop.px + fStop.rx * (off + 0.52), 0.84, fStop.pz + fStop.rz * (off + 0.52)],
+        rotY: fStop.rotY,
+      })
+    );
 
     // Trackside concrete signal/relay junction cabinets matching Ref 4 corridor
     const cabBox = new THREE.BoxGeometry(0.42, 0.62, 0.34);
@@ -296,6 +374,7 @@ export function Step2RailCorridor({
 
     return {
       railsGeo: mergedRails,
+      rmgTrackRailsGeo: mergedRmgRails,
       catenaryWiresGeo: mergedWires,
       relayCabinetsGeo: mergedRelays,
       transferLaneGeo: laneGeo,
@@ -305,9 +384,10 @@ export function Step2RailCorridor({
       catenaryTransforms: catenaries,
       fenceTransforms: fences,
       signalTransforms: signals,
-      rmgTransforms: rmgs,
+      stopBoards: stopMarkers,
+      rmgInitialSeeds: rmgs,
     };
-  }, []);
+  }, [railCurve]);
 
   const sleeperRef = useRef<THREE.InstancedMesh>(null);
   const catenaryRef = useRef<THREE.InstancedMesh>(null);
@@ -317,8 +397,29 @@ export function Step2RailCorridor({
   const rmgBlueRef = useRef<THREE.InstancedMesh>(null);
   const rmgYellowRef = useRef<THREE.InstancedMesh>(null);
   const rmgTrolleyRef = useRef<THREE.InstancedMesh>(null);
+  const rmgHoistRef = useRef<THREE.InstancedMesh>(null);
+  const rmgSpreaderRef = useRef<THREE.InstancedMesh>(null);
+  const rmgLedRef = useRef<THREE.InstancedMesh>(null);
   const rmgCargoRef = useRef<THREE.InstancedMesh>(null);
+  const rmgStagedCargoRef = useRef<THREE.InstancedMesh>(null);
   const rmgSignRef = useRef<THREE.InstancedMesh>(null);
+
+  const rmgJobsRef = useRef<RmgJobState[]>(
+    rmgInitialSeeds.map((seed, i) => ({
+      status: 'IDLE',
+      progress: 0,
+      bridgeU: seed.initU,
+      desiredU: seed.initU,
+      truckPickU: seed.initU,
+      wagonTargetU: seed.initU,
+      trainId: null,
+      trackOffset: 0,
+      wagonIdx: 0,
+      brand: RMG_CYCLE_BRANDS[i % RMG_CYCLE_BRANDS.length],
+      liftedFromTruck: false,
+      deployed: false,
+    }))
+  );
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
@@ -379,42 +480,17 @@ export function Step2RailCorridor({
       if (signalLampRef.current.instanceColor) signalLampRef.current.instanceColor.needsUpdate = true;
       signalLampRef.current.matrixAutoUpdate = false;
     }
+  }, [sleeperTransforms, catenaryTransforms, fenceTransforms, signalTransforms]);
 
-    if (rmgBlueRef.current && rmgYellowRef.current && rmgSignRef.current) {
-      rmgTransforms.forEach((rmg, i) => {
-        dummy.position.set(...rmg.pos);
-        dummy.rotation.set(0, rmg.rotY, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        rmgBlueRef.current!.setMatrixAt(i, dummy.matrix);
-        rmgYellowRef.current!.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(
-          rmg.pos[0] + Math.sin(rmg.rotY) * 1.19 - Math.cos(rmg.rotY) * 1.1,
-          rmg.pos[1] + 3.63,
-          rmg.pos[2] + Math.cos(rmg.rotY) * 1.19 + Math.sin(rmg.rotY) * 1.1
-        );
-        dummy.updateMatrix();
-        rmgSignRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-
-      [rmgBlueRef, rmgYellowRef, rmgSignRef].forEach((r) => {
-        if (r.current) {
-          r.current.instanceMatrix.needsUpdate = true;
-          r.current.matrixAutoUpdate = false;
-        }
-      });
-    }
-  }, [sleeperTransforms, catenaryTransforms, fenceTransforms, signalTransforms, rmgTransforms]);
-
-  // Animate RMG truck-to-flatcar container transfers & live green dispatch signal LEDs
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    const isGreen = liveRailSignal.green;
+  // 6 Non-Overlapping Zone RMG Gantry Cranes: Lift ONLY from waiting ITV trucks -> Deploy flush onto Flatcars
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const store = usePortStore.getState();
 
     if (signalLampRef.current) {
       for (let i = 0; i < signalTransforms.length; i++) {
-        _sigCol.set(isGreen ? '#22c55e' : '#ef4444');
+        const trackSignal = liveTrackSignals[i % 4];
+        _sigCol.set(trackSignal ? '#22c55e' : '#f59e0b');
         signalLampRef.current.setColorAt(i, _sigCol);
       }
       if (signalLampRef.current.instanceColor) {
@@ -422,62 +498,226 @@ export function Step2RailCorridor({
       }
     }
 
-    for (let i = 0; i < rmgTransforms.length; i++) {
-      const rmg = rmgTransforms[i];
-      const u = ((t / 12.0) + rmg.phase) % 1;
+    const activeJobs = rmgJobsRef.current;
 
-      // Lateral trolley motion: -5.6 (over Parallel Rail Transfer Lane) <-> 0.0 (over center rail flatcar)
-      let tx = 0;
-      let hoistY = 0; // relative vertical dip of held container
+    // Pass 1: Update RMG state machines & zone-bounded target longitudinal positions
+    for (let i = 0; i < activeJobs.length; i++) {
+      const zone = RMG_ZONES[i];
+      const job = activeJobs[i];
+      const bay = liveRailTransferBays[i];
+
+      if (job.status === 'IDLE') {
+        job.desiredU = zone.bayU;
+        if (bay && bay.readyForPickup && !bay.pickedUp) {
+          // Find next empty flatcar owned by this RMG zone across loading/near-full trains
+          for (let offset = 0; offset < store.trains.length; offset++) {
+            const tr = store.trains[(i + offset) % store.trains.length];
+            if (tr.status !== 'LOADING' && tr.status !== 'NEAR FULL') continue;
+            const slotIdx = zone.wagonIndices.find((wIdx) => {
+              const slot = tr.wagons[wIdx];
+              if (!slot || slot.container !== null) return false;
+              return !activeJobs.some(
+                (other, oIdx) =>
+                  oIdx !== i && other.status === 'EXECUTING' && other.trainId === tr.id && other.wagonIdx === wIdx
+              );
+            });
+            if (slotIdx !== undefined) {
+              job.trainId = tr.id;
+              job.trackOffset = tr.trackOffset;
+              job.wagonIdx = slotIdx;
+              job.truckPickU = THREE.MathUtils.clamp(bay.pickupU, zone.zoneMinU, zone.zoneMaxU);
+              job.wagonTargetU = THREE.MathUtils.clamp(
+                TRAIN_RESTING_U - TRAIN_LOCO_GAP_U - (slotIdx + 1) * TRAIN_WAGON_STEP_U,
+                zone.zoneMinU,
+                zone.zoneMaxU
+              );
+              job.brand = bay.brand;
+              job.status = 'EXECUTING';
+              job.progress = 0;
+              job.liftedFromTruck = false;
+              job.deployed = false;
+              break;
+            }
+          }
+        }
+      }
+
+      if (job.status === 'EXECUTING') {
+        job.progress += dt / RAIL_CYCLE_SEC;
+        if (job.progress >= 1.0) {
+          job.status = 'IDLE';
+          job.progress = 0;
+          job.trainId = null;
+          job.desiredU = zone.bayU;
+        } else {
+          job.desiredU = job.progress < 0.28 ? job.truckPickU : job.wagonTargetU;
+        }
+      }
+
+      job.desiredU = THREE.MathUtils.clamp(job.desiredU, zone.zoneMinU, zone.zoneMaxU);
+      job.bridgeU = THREE.MathUtils.damp(job.bridgeU, job.desiredU, 3.6, dt);
+    }
+
+    // Pass 2: Enforce hard inter-crane anti-collision separation across the corridor
+    for (let i = 1; i < activeJobs.length; i++) {
+      if (activeJobs[i].bridgeU < activeJobs[i - 1].bridgeU + MIN_RMG_SEP_U) {
+        activeJobs[i].bridgeU = activeJobs[i - 1].bridgeU + MIN_RMG_SEP_U;
+      }
+    }
+    for (let i = activeJobs.length - 2; i >= 0; i--) {
+      if (activeJobs[i].bridgeU > activeJobs[i + 1].bridgeU - MIN_RMG_SEP_U) {
+        activeJobs[i].bridgeU = activeJobs[i + 1].bridgeU - MIN_RMG_SEP_U;
+      }
+    }
+
+    // Pass 3: Render cranes, spreader, hoist cables & physical truck-to-flatcar container handoffs
+    for (let i = 0; i < activeJobs.length; i++) {
+      const job = activeJobs[i];
+      const bay = liveRailTransferBays[i];
+      const u = job.progress;
+
+      railCurve.getPointAt(Math.max(0.05, Math.min(0.95, job.bridgeU)), _rmgP);
+      railCurve.getTangentAt(Math.max(0.05, Math.min(0.95, job.bridgeU)), _rmgT).normalize();
+      _rmgR.crossVectors(UP, _rmgT).normalize();
+      if (_rmgR.x < 0) _rmgR.negate();
+      const rmgRotY = -Math.atan2(_rmgR.z, _rmgR.x);
+      const baseX = _rmgP.x;
+      const baseY = 0.62;
+      const baseZ = _rmgP.z;
+      const cs = Math.cos(rmgRotY);
+      const sn = Math.sin(rmgRotY);
+
+      _rmgObj.position.set(baseX, baseY, baseZ);
+      _rmgObj.rotation.set(0, rmgRotY, 0);
+      _rmgObj.scale.setScalar(1);
+      _rmgObj.updateMatrix();
+      rmgBlueRef.current?.setMatrixAt(i, _rmgObj.matrix);
+      rmgYellowRef.current?.setMatrixAt(i, _rmgObj.matrix);
+
+      _rmgObj.position.set(
+        baseX + sn * 1.22 - cs * 1.15,
+        baseY + 4.33,
+        baseZ + cs * 1.22 + sn * 1.15
+      );
+      _rmgObj.updateMatrix();
+      rmgSignRef.current?.setMatrixAt(i, _rmgObj.matrix);
+
+      const targetTx = job.trainId ? job.trackOffset : -3.2;
+      let tx = -6.7;
+      let spreaderOffset = 3.55;
       let hasBox = false;
-      if (u < 0.20) {
-        tx = -5.6;
-        hoistY = -1.1 * (u / 0.20);
-        hasBox = u > 0.14;
-      } else if (u < 0.38) {
-        tx = -5.6;
-        hoistY = -1.1 * (1 - (u - 0.20) / 0.18);
+      let clampLed = false;
+
+      if (job.status === 'IDLE' || !job.trainId) {
+        tx = -6.7;
+        spreaderOffset = 3.55;
+        hasBox = false;
+      } else if (u < 0.17) {
+        const k = 0.5 - 0.5 * Math.cos(Math.PI * (u / 0.17));
+        tx = -6.7;
+        spreaderOffset = 3.55 - k * 2.75; // lowers flush onto waiting ITV truck container top
+        hasBox = false;
+      } else if (u < 0.24) {
+        tx = -6.7;
+        spreaderOffset = 0.80;
+        clampLed = true;
+        if (u >= 0.20 && !job.liftedFromTruck) {
+          job.liftedFromTruck = true;
+          if (bay) bay.pickedUp = true; // releases truck container directly onto RMG spreader!
+        }
+        hasBox = job.liftedFromTruck;
+      } else if (u < 0.41) {
+        const k = 0.5 - 0.5 * Math.cos(Math.PI * ((u - 0.24) / 0.17));
+        tx = -6.7;
+        spreaderOffset = 0.80 + k * 2.79;
         hasBox = true;
-      } else if (u < 0.62) {
-        const k = 0.5 - 0.5 * Math.cos(Math.PI * ((u - 0.38) / 0.24));
-        tx = -5.6 * (1 - k);
-        hoistY = 0;
+      } else if (u < 0.65) {
+        const k = 0.5 - 0.5 * Math.cos(Math.PI * ((u - 0.41) / 0.24));
+        tx = -6.7 + (targetTx - -6.7) * k;
+        spreaderOffset = 3.59;
         hasBox = true;
-      } else if (u < 0.80) {
-        tx = 0;
-        hoistY = -1.3 * ((u - 0.62) / 0.18);
-        hasBox = u < 0.76;
+      } else if (u < 0.84) {
+        const downK = u < 0.74 ? (u - 0.65) / 0.09 : 1 - (u - 0.74) / 0.10;
+        tx = targetTx;
+        spreaderOffset = 3.59 - Math.max(0, Math.min(1, downK)) * 2.15;
+        hasBox = u < 0.75;
+        clampLed = u >= 0.72 && u <= 0.77;
+
+        if (u >= 0.75 && !job.deployed && job.trainId) {
+          job.deployed = true;
+          store.deployRailContainer(job.trainId, job.wagonIdx, job.brand, Date.now() + i);
+        }
       } else {
-        const k = 0.5 - 0.5 * Math.cos(Math.PI * ((u - 0.80) / 0.20));
-        tx = -5.6 * k;
-        hoistY = 0;
+        const k = 0.5 - 0.5 * Math.cos(Math.PI * ((u - 0.84) / 0.16));
+        tx = targetTx + (-6.7 - targetTx) * k;
+        spreaderOffset = 3.59;
         hasBox = false;
       }
 
-      const c = Math.cos(rmg.rotY);
-      const s = Math.sin(rmg.rotY);
-      const wx = rmg.pos[0] + tx * c;
-      const wz = rmg.pos[2] - tx * s;
+      const wx = baseX + tx * cs;
+      const wz = baseZ - tx * sn;
+      const trolleyWorldY = baseY + rmgGeos.trolleyYOffset;
+      const spreaderWorldY = baseY + spreaderOffset;
 
-      _rmgObj.position.set(wx, rmg.pos[1] + hoistY * 0.45, wz);
-      _rmgObj.rotation.set(0, rmg.rotY, 0);
+      _rmgObj.position.set(wx, baseY, wz);
+      _rmgObj.rotation.set(0, rmgRotY, 0);
       _rmgObj.scale.setScalar(1);
       _rmgObj.updateMatrix();
       rmgTrolleyRef.current?.setMatrixAt(i, _rmgObj.matrix);
 
+      const cableLen = Math.max(0.2, trolleyWorldY - spreaderWorldY);
+      _rmgObj.position.set(wx, trolleyWorldY, wz);
+      _rmgObj.rotation.set(0, rmgRotY, 0);
+      _rmgObj.scale.set(1, cableLen, 1);
+      _rmgObj.updateMatrix();
+      rmgHoistRef.current?.setMatrixAt(i, _rmgObj.matrix);
+
+      _rmgObj.position.set(wx, spreaderWorldY, wz);
+      _rmgObj.rotation.set(0, rmgRotY, 0);
+      _rmgObj.scale.setScalar(1);
+      _rmgObj.updateMatrix();
+      rmgSpreaderRef.current?.setMatrixAt(i, _rmgObj.matrix);
+
+      _rmgObj.position.set(wx, spreaderWorldY + 0.14, wz);
+      _rmgObj.scale.setScalar(1);
+      _rmgObj.updateMatrix();
+      rmgLedRef.current?.setMatrixAt(i, _rmgObj.matrix);
+      _sigCol.set(clampLed ? '#22c55e' : hasBox ? '#38bdf8' : '#facc15');
+      rmgLedRef.current?.setColorAt(i, _sigCol);
+
+      _rmgBoxCol.set(RMG_CONTAINER_COLORS[job.brand] || '#f8fafc');
       if (hasBox) {
-        _rmgObj.position.set(wx, rmg.pos[1] + 2.48 + hoistY, wz);
+        _rmgObj.position.set(wx, spreaderWorldY - 0.24, wz);
+        _rmgObj.rotation.set(0, rmgRotY, 0);
         _rmgObj.scale.setScalar(1);
+        rmgCargoRef.current?.setColorAt(i, _rmgBoxCol);
       } else {
-        _rmgObj.position.set(wx, -20, wz);
+        _rmgObj.position.set(wx, -30, wz);
         _rmgObj.scale.setScalar(0);
       }
       _rmgObj.updateMatrix();
       rmgCargoRef.current?.setMatrixAt(i, _rmgObj.matrix);
+
+      // Keep ghost staged slots permanently hidden — all RMG pickups lift directly off ITV truck trailers
+      _rmgObj.position.set(baseX, -30, baseZ);
+      _rmgObj.scale.setScalar(0);
+      _rmgObj.updateMatrix();
+      rmgStagedCargoRef.current?.setMatrixAt(i, _rmgObj.matrix);
     }
 
-    if (rmgTrolleyRef.current) rmgTrolleyRef.current.instanceMatrix.needsUpdate = true;
-    if (rmgCargoRef.current) rmgCargoRef.current.instanceMatrix.needsUpdate = true;
+    [rmgBlueRef, rmgYellowRef, rmgSignRef, rmgTrolleyRef, rmgHoistRef, rmgSpreaderRef, rmgLedRef, rmgCargoRef, rmgStagedCargoRef].forEach(
+      (r) => {
+        if (r.current) {
+          r.current.instanceMatrix.needsUpdate = true;
+          if (!r.current.boundingSphere || r.current.boundingSphere.radius < 1500) {
+            r.current.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
+          }
+        }
+      }
+    );
+    if (rmgLedRef.current?.instanceColor) rmgLedRef.current.instanceColor.needsUpdate = true;
+    if (rmgCargoRef.current?.instanceColor) rmgCargoRef.current.instanceColor.needsUpdate = true;
+    if (rmgStagedCargoRef.current?.instanceColor) rmgStagedCargoRef.current.instanceColor.needsUpdate = true;
   });
 
   return (
@@ -493,6 +733,18 @@ export function Step2RailCorridor({
           <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.28} />
         </mesh>
       )}
+      {rmgTrackRailsGeo && (
+        <mesh geometry={rmgTrackRailsGeo}>
+          <meshStandardMaterial color="#94a3b8" metalness={0.78} roughness={0.36} />
+        </mesh>
+      )}
+      {/* Track Stop-Board Markers */}
+      {stopBoards.map((sb, idx) => (
+        <mesh key={`stop-${idx}`} position={sb.pos} rotation={[0, sb.rotY, 0]}>
+          <boxGeometry args={[0.14, 0.44, 0.28]} />
+          <meshStandardMaterial color="#FACC15" emissive="#CA8A04" emissiveIntensity={0.4} roughness={0.45} />
+        </mesh>
+      ))}
       {catenaryWiresGeo && (
         <mesh geometry={catenaryWiresGeo}>
           <meshStandardMaterial color="#94a3b8" metalness={0.75} roughness={0.35} />
@@ -533,34 +785,57 @@ export function Step2RailCorridor({
         args={[undefined, undefined, signalTransforms.length]}
       >
         <boxGeometry args={[0.18, 0.26, 0.18]} />
-        <meshStandardMaterial color="#FFFFFF" emissive="#22c55e" emissiveIntensity={1.6} toneMapped={false} />
+        <meshBasicMaterial toneMapped={false} />
       </instancedMesh>
 
-      {/* 3 Animated JNPT Royal Blue RMG Cranes */}
+      {/* 6 Active JNPT Royal Blue RMG Cranes */}
       <instancedMesh
         ref={rmgBlueRef}
         geometry={rmgGeos.blueFrame}
-        args={[undefined, undefined, rmgTransforms.length]}
+        args={[undefined, undefined, rmgInitialSeeds.length]}
         castShadow
         receiveShadow
+        frustumCulled={false}
       >
         <meshStandardMaterial color={JNPT_BLUE} roughness={0.46} metalness={0.35} />
       </instancedMesh>
       <instancedMesh
         ref={rmgYellowRef}
         geometry={rmgGeos.yellowSills}
-        args={[undefined, undefined, rmgTransforms.length]}
+        args={[undefined, undefined, rmgInitialSeeds.length]}
+        frustumCulled={false}
       >
         <meshStandardMaterial map={curbPbr.map} roughness={0.55} />
       </instancedMesh>
       <instancedMesh
         ref={rmgTrolleyRef}
-        geometry={rmgGeos.trolley}
-        args={[undefined, undefined, rmgTransforms.length]}
+        geometry={rmgGeos.trolleyOnly}
+        args={[undefined, undefined, rmgInitialSeeds.length]}
+        frustumCulled={false}
       >
         <meshStandardMaterial color="#F4B400" roughness={0.45} />
       </instancedMesh>
-      <instancedMesh ref={rmgCargoRef} args={[undefined, undefined, rmgTransforms.length]} castShadow>
+      <instancedMesh
+        ref={rmgHoistRef}
+        geometry={rmgGeos.hoistUnit}
+        args={[undefined, undefined, rmgInitialSeeds.length]}
+        frustumCulled={false}
+      >
+        <meshStandardMaterial color="#94A3B8" metalness={0.8} roughness={0.3} />
+      </instancedMesh>
+      <instancedMesh
+        ref={rmgSpreaderRef}
+        geometry={rmgGeos.spreaderOnly}
+        args={[undefined, undefined, rmgInitialSeeds.length]}
+        frustumCulled={false}
+      >
+        <meshStandardMaterial map={curbPbr.map} roughness={0.5} />
+      </instancedMesh>
+      <instancedMesh ref={rmgLedRef} args={[undefined, undefined, rmgInitialSeeds.length]} frustumCulled={false}>
+        <sphereGeometry args={[0.10, 6, 6]} />
+        <meshBasicMaterial toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh ref={rmgCargoRef} args={[undefined, undefined, rmgInitialSeeds.length]} castShadow frustumCulled={false}>
         <boxGeometry args={[0.48, 0.34, 1.24]} />
         <meshStandardMaterial
           map={rmgBoxPbr.map}
@@ -570,7 +845,17 @@ export function Step2RailCorridor({
           roughness={0.62}
         />
       </instancedMesh>
-      <instancedMesh ref={rmgSignRef} args={[undefined, undefined, rmgTransforms.length]}>
+      <instancedMesh ref={rmgStagedCargoRef} args={[undefined, undefined, rmgInitialSeeds.length]} castShadow frustumCulled={false}>
+        <boxGeometry args={[0.48, 0.34, 1.24]} />
+        <meshStandardMaterial
+          map={rmgBoxPbr.map}
+          bumpMap={rmgBoxPbr.bumpMap}
+          bumpScale={0.14}
+          roughnessMap={rmgBoxPbr.roughnessMap}
+          roughness={0.62}
+        />
+      </instancedMesh>
+      <instancedMesh ref={rmgSignRef} args={[undefined, undefined, rmgInitialSeeds.length]} frustumCulled={false}>
         <planeGeometry args={[6.4, 0.36]} />
         <meshStandardMaterial map={jnptSignTex} roughness={0.35} />
       </instancedMesh>

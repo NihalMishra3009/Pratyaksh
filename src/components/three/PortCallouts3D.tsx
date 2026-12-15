@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { usePortStore } from '../../store/usePortStore';
+import { liveTrainLocos } from './step3/step3Sync';
 
 export interface CalloutAnchor {
   id: 'dock01' | 'dock02' | 'openYard' | 'wh01' | 'wh02' | 'rail';
@@ -25,8 +27,9 @@ export function registerCalloutDom(id: string, el: HTMLElement | null) {
 
 const _vec = new THREE.Vector3();
 const _anchorVec = new THREE.Vector3();
-const _placedX = new Float32Array(CALLOUT_ANCHORS.length);
-const _placedY = new Float32Array(CALLOUT_ANCHORS.length);
+const _placedX = new Float32Array(12);
+const _placedY = new Float32Array(12);
+const TRAIN_IDS = ['TRAIN-01', 'TRAIN-02', 'TRAIN-03', 'TRAIN-04'] as const;
 
 export function PortCallouts3D() {
   const { camera, size } = useThree();
@@ -41,6 +44,65 @@ export function PortCallouts3D() {
     const maxY = Math.max(minY + 120, size.height - 108);
     const badgeW = 148;
     const badgeH = 28;
+    const showLabels = usePortStore.getState().layers.labels;
+
+    // 1. Live Multi-Track Train Telemetry Badges (toggleable via `Labels`, zero-lag translate3d)
+    for (let ti = 0; ti < TRAIN_IDS.length; ti++) {
+      const tid = TRAIN_IDS[ti];
+      const el = domRefs[tid];
+      if (!el) continue;
+
+      const pose = liveTrainLocos.get(tid);
+      if (!showLabels || !pose) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
+      _anchorVec.set(pose.x, pose.y + 1.2 + (ti % 2) * 0.9, pose.z);
+      const dist = camera.position.distanceTo(_anchorVec);
+      if (dist > 340) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
+      _vec.copy(_anchorVec).project(camera);
+      if (_vec.z > 1 || _vec.z < -1 || Math.abs(_vec.x) > 1.02 || Math.abs(_vec.y) > 1.02) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
+      const x = (_vec.x * 0.5 + 0.5) * size.width;
+      let y = (-_vec.y * 0.5 + 0.5) * size.height - ti * 6;
+      if (x < 40 || x > size.width - 40 || y < 54 || y > size.height - 40) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
+      for (let attempt = 0; attempt < 4; attempt++) {
+        let collides = false;
+        for (let p = 0; p < placedCount; p++) {
+          if (Math.abs(x - _placedX[p]) < 165 && Math.abs(y - _placedY[p]) < 26) {
+            collides = true;
+            break;
+          }
+        }
+        if (!collides) break;
+        y -= 28;
+      }
+
+      _placedX[placedCount] = x;
+      _placedY[placedCount] = y;
+      placedCount++;
+
+      const scale = Math.max(0.76, Math.min(1.0, 1.15 - dist / 280));
+      el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(2)})`;
+      el.style.opacity = '1';
+      el.style.pointerEvents = 'auto';
+    }
 
     for (let i = 0; i < anchors.length; i++) {
       const anchor = anchors[i];

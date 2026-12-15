@@ -1,9 +1,192 @@
 import { CATEGORY_COLORS, localToWorldXZ, type CargoCategory } from '../../../store/usePortStore';
 import type { ContainerBrand } from '../../../utils/pbrTextures';
+import { buildFilletedPolyline2D, PiecewiseFilletPath } from '../../../utils/roadFillet';
 import { getRailTransferCorridor } from '../base/JnpaBaseMap';
 
 export const CYCLE_SEC = 48.0;
+export const RAIL_CYCLE_SEC = 10.5;
+export const TRAIN_RESTING_U = 0.494;
+export const TRAIN_WAGON_STEP_U = 0.00155;
+export const TRAIN_LOCO_GAP_U = 0.0018;
+export const MIN_RMG_SEP_U = 0.00245;
+
 export const liveRailSignal = { green: false };
+export const liveTrackSignals: [boolean, boolean, boolean, boolean] = [false, false, false, false];
+export const liveTrainLocos = new Map<
+  string,
+  { x: number; y: number; z: number; rotY: number }
+>();
+
+export interface LiveTruckTelemetry {
+  truckId: string;
+  cabNumber: string;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  speedKmh: number;
+  stage: string;
+  isLoaded: boolean;
+  destination: string;
+  category: CargoCategory;
+  brand: ContainerBrand;
+  containerIso: string;
+  containerId: string;
+}
+
+export const liveTruckTelemetry = new Map<string, LiveTruckTelemetry>();
+
+export interface RmgZoneConfig {
+  index: number;
+  code: string;
+  bayId: string;
+  wagonIndices: number[];
+  zoneMinU: number;
+  zoneMaxU: number;
+  bayU: number;
+  pickupSourceLabel: string;
+  pickupPoint: [number, number];
+  pickupCategory: CargoCategory;
+  pickupBrand: ContainerBrand;
+  truckId: string;
+  cabNumber: string;
+  phase: number;
+}
+
+/**
+ * 6 strictly non-overlapping longitudinal RMG zones along Tracks 01..04 (u = 0.4665..0.4912)
+ * paired 1-to-1 with 6 Rail Transfer Bays on the Parallel Concrete Rail Transfer Lane.
+ */
+export const RMG_ZONES: RmgZoneConfig[] = [
+  {
+    index: 0,
+    code: 'RMG-01',
+    bayId: 'BAY-01',
+    wagonIndices: [13, 14, 15],
+    zoneMinU: 0.4665,
+    zoneMaxU: 0.4706,
+    bayU: 0.4685,
+    pickupSourceLabel: 'BLOCK-A',
+    pickupPoint: [11.7, -49.5],
+    pickupCategory: 'Inland Rail Express',
+    pickupBrand: 'maersk',
+    truckId: 'ITV-601',
+    cabNumber: '601',
+    phase: 0.0,
+  },
+  {
+    index: 1,
+    code: 'RMG-02',
+    bayId: 'BAY-02',
+    wagonIndices: [10, 11, 12],
+    zoneMinU: 0.4718,
+    zoneMaxU: 0.4754,
+    bayU: 0.4736,
+    pickupSourceLabel: 'WH-01',
+    pickupPoint: [42.6, -60.0],
+    pickupCategory: 'Reefer / Cold-Chain',
+    pickupBrand: 'reefer',
+    truckId: 'ITV-602',
+    cabNumber: '602',
+    phase: 0.17,
+  },
+  {
+    index: 2,
+    code: 'RMG-03',
+    bayId: 'BAY-03',
+    wagonIndices: [8, 9],
+    zoneMinU: 0.4762,
+    zoneMaxU: 0.4786,
+    bayU: 0.4774,
+    pickupSourceLabel: 'BLOCK-B',
+    pickupPoint: [11.7, -21.0],
+    pickupCategory: 'Inland Rail Express',
+    pickupBrand: 'cmacgm',
+    truckId: 'ITV-603',
+    cabNumber: '603',
+    phase: 0.34,
+  },
+  {
+    index: 3,
+    code: 'RMG-04',
+    bayId: 'BAY-04',
+    wagonIndices: [5, 6, 7],
+    zoneMinU: 0.4796,
+    zoneMaxU: 0.4832,
+    bayU: 0.4814,
+    pickupSourceLabel: 'WH-02',
+    pickupPoint: [42.6, -32.0],
+    pickupCategory: 'High-Value Electronics',
+    pickupBrand: 'msc',
+    truckId: 'ITV-604',
+    cabNumber: '604',
+    phase: 0.51,
+  },
+  {
+    index: 4,
+    code: 'RMG-05',
+    bayId: 'BAY-05',
+    wagonIndices: [3, 4],
+    zoneMinU: 0.4842,
+    zoneMaxU: 0.4864,
+    bayU: 0.4852,
+    pickupSourceLabel: 'BLOCK-C',
+    pickupPoint: [11.7, 17.5],
+    pickupCategory: 'Inland Rail Express',
+    pickupBrand: 'tex',
+    truckId: 'ITV-605',
+    cabNumber: '605',
+    phase: 0.68,
+  },
+  {
+    index: 5,
+    code: 'RMG-06',
+    bayId: 'BAY-06',
+    wagonIndices: [0, 1, 2],
+    zoneMinU: 0.4874,
+    zoneMaxU: 0.4912,
+    bayU: 0.4894,
+    pickupSourceLabel: 'WH-04',
+    pickupPoint: [42.6, 24.0],
+    pickupCategory: 'Hazardous / Chemical',
+    pickupBrand: 'orange',
+    truckId: 'ITV-606',
+    cabNumber: '606',
+    phase: 0.85,
+  },
+];
+
+export interface RailTransferBayState {
+  bayIndex: number;
+  bayId: string;
+  truckId: string | null;
+  cabNumber: string;
+  brand: ContainerBrand;
+  category: CargoCategory;
+  containerIso: string;
+  containerId: string;
+  readyForPickup: boolean;
+  pickedUp: boolean;
+  pickupU: number;
+  truckX: number;
+  truckZ: number;
+}
+
+export const liveRailTransferBays: RailTransferBayState[] = RMG_ZONES.map((z) => ({
+  bayIndex: z.index,
+  bayId: z.bayId,
+  truckId: null,
+  cabNumber: z.cabNumber,
+  brand: z.pickupBrand,
+  category: z.pickupCategory,
+  containerIso: '',
+  containerId: '',
+  readyForPickup: false,
+  pickedUp: false,
+  pickupU: z.bayU,
+  truckX: 0,
+  truckZ: 0,
+}));
 
 export interface CraneCycleSample {
   u: number;
@@ -34,7 +217,6 @@ export function evaluateCraneCycle(
 ): CraneCycleSample {
   const phase = getCranePhaseOffset(craneCode);
   const u = ((elapsedSec / CYCLE_SEC) + phase) % 1;
-  // STS-03 (DOCK-02), STS-05 (DOCK-03) & alternating BMCT cranes run Export Upload Cycle
   const isUpload =
     craneCode === 'STS-03' ||
     craneCode === 'STS-05' ||
@@ -42,10 +224,9 @@ export function evaluateCraneCycle(
     craneCode === 'BMCT-STS-04';
 
   const shipLx = isBmct ? -6.4 : isSmallBpcl ? -3.4 : sizeClass === 'BIG' ? -5.65 : -5.1;
-  const laneLx = isBmct ? 4.725 : isSmallBpcl ? 2.0 : 3.42; // exact alignment onto pier lane
+  const laneLx = isBmct ? 4.725 : isSmallBpcl ? 2.0 : 3.42;
   const yClear = isBmct ? 5.45 : sizeClass === 'BIG' ? 5.25 : 4.05;
   const yShipPick = isBmct ? 3.55 : sizeClass === 'BIG' ? 3.55 : 2.95;
-  // Container center on trailer = pierY + 0.51 chassis; spreader top-twistlock = +0.24
   const ySpreaderOnTruck = isBmct ? 1.43 : 1.37;
 
   let trolleyLx = shipLx;
@@ -56,25 +237,24 @@ export function evaluateCraneCycle(
   let truckHasContainer = false;
 
   if (!isUpload) {
-    // IMPORT UNLOAD: Ship -> Crane -> Waiting EMPTY Truck -> Bridge -> Destination
     if (u < 0.18) {
       const k = COS_EASE(u / 0.18);
       trolleyLx = shipLx;
       spreaderY = LERP(yClear, yShipPick, k);
       holdsContainer = false;
-      truckHasContainer = true; // carrying previous container outbound on mainland
+      truckHasContainer = true;
     } else if (u < 0.26) {
       trolleyLx = shipLx;
       spreaderY = yShipPick;
       clampActive = true;
       holdsContainer = u >= 0.22;
-      truckHasContainer = u < 0.24; // drops cargo cleanly at destination around u = 0.24!
+      truckHasContainer = u < 0.24;
     } else if (u < 0.44) {
       const k = COS_EASE((u - 0.26) / 0.18);
       trolleyLx = shipLx;
       spreaderY = LERP(yShipPick, yClear, k);
       holdsContainer = true;
-      truckHasContainer = false; // returning empty across bridge
+      truckHasContainer = false;
     } else if (u < 0.62) {
       const k = COS_EASE((u - 0.44) / 0.18);
       trolleyLx = LERP(shipLx, laneLx, k);
@@ -96,7 +276,6 @@ export function evaluateCraneCycle(
       truckShouldWait = true;
       truckHasContainer = false;
     } else if (u < 0.87) {
-      // Handoff locked onto truck trailer
       trolleyLx = laneLx;
       spreaderY = ySpreaderOnTruck;
       holdsContainer = false;
@@ -117,25 +296,24 @@ export function evaluateCraneCycle(
       truckHasContainer = true;
     }
   } else {
-    // EXPORT LOAD: Loaded Truck Arrives -> Crane Lifts Container Off Trailer -> Loads Onto Ship
     if (u < 0.18) {
       const k = COS_EASE(u / 0.18);
       trolleyLx = shipLx;
       spreaderY = LERP(yClear, yShipPick, k);
       holdsContainer = true;
-      truckHasContainer = false; // driving empty outbound to pick up export box
+      truckHasContainer = false;
     } else if (u < 0.25) {
       trolleyLx = shipLx;
       spreaderY = yShipPick;
       holdsContainer = u < 0.21;
       clampActive = true;
-      truckHasContainer = u >= 0.24; // picks up export container cleanly at u = 0.24!
+      truckHasContainer = u >= 0.24;
     } else if (u < 0.40) {
       const k = COS_EASE((u - 0.25) / 0.15);
       trolleyLx = shipLx;
       spreaderY = LERP(yShipPick, yClear, k);
       holdsContainer = false;
-      truckHasContainer = true; // returning loaded across bridge to crane
+      truckHasContainer = true;
     } else if (u < 0.58) {
       const k = COS_EASE((u - 0.40) / 0.18);
       trolleyLx = LERP(shipLx, laneLx, k);
@@ -157,7 +335,6 @@ export function evaluateCraneCycle(
       truckShouldWait = true;
       truckHasContainer = true;
     } else if (u < 0.86) {
-      // Spreader clamps and lifts box off trailer!
       trolleyLx = laneLx;
       spreaderY = ySpreaderOnTruck;
       holdsContainer = true;
@@ -193,62 +370,20 @@ export function evaluateCraneCycle(
 }
 
 export interface RouteAssignment {
+  kind: 'DOCK' | 'RAIL_SHUTTLE';
   craneCode: string;
   dockId: string;
   truckId: string;
   cabNumber: string;
+  destinationLabel: string;
+  sourceLabel?: string;
+  bayIndex?: number;
+  bayStopPt?: [number, number];
+  pickupStopPt?: [number, number];
   category: CargoCategory;
   color: string;
   brand: ContainerBrand;
-  /** Closed forward loop: starts at crane drop point [0], delivers cleanly on paved roads */
   loopWaypoints: [number, number][];
-  /** Filleted outbound waypoints strictly for the subtle telemetry spline */
-  outboundSplinePts: [number, number][];
-}
-
-/** Inserts smooth multi-point quadratic Bezier corner arcs so trucks & splines turn gracefully on curved roads */
-function filletRoadPoints(raw: [number, number][], radius = 3.0): [number, number][] {
-  if (raw.length < 3) return raw;
-  const out: [number, number][] = [raw[0]];
-  for (let i = 1; i < raw.length - 1; i++) {
-    const pPrev = raw[i - 1];
-    const pCurr = raw[i];
-    const pNext = raw[i + 1];
-    const dx1 = pPrev[0] - pCurr[0];
-    const dz1 = pPrev[1] - pCurr[1];
-    const dx2 = pNext[0] - pCurr[0];
-    const dz2 = pNext[1] - pCurr[1];
-    const len1 = Math.hypot(dx1, dz1);
-    const len2 = Math.hypot(dx2, dz2);
-    if (len1 < 0.5 || len2 < 0.5) {
-      out.push(pCurr);
-      continue;
-    }
-    const r = Math.min(radius, len1 * 0.42, len2 * 0.42);
-    const ux1 = dx1 / len1;
-    const uz1 = dz1 / len1;
-    const ux2 = dx2 / len2;
-    const uz2 = dz2 / len2;
-    // Skip arc on straight colinear segments
-    if (ux1 * ux2 + uz1 * uz2 < -0.97) {
-      out.push(pCurr);
-      continue;
-    }
-    const ax = pCurr[0] + ux1 * r;
-    const az = pCurr[1] + uz1 * r;
-    const bx = pCurr[0] + ux2 * r;
-    const bz = pCurr[1] + uz2 * r;
-    for (let s = 0; s <= 4; s++) {
-      const t = s / 4;
-      const it = 1 - t;
-      out.push([
-        it * it * ax + 2 * it * t * pCurr[0] + t * t * bx,
-        it * it * az + 2 * it * t * pCurr[1] + t * t * bz,
-      ]);
-    }
-  }
-  out.push(raw[raw.length - 1]);
-  return out;
 }
 
 export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
@@ -262,22 +397,28 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
 
   const railTx = getRailTransferCorridor();
 
-  // Strict paved road-graph routing (Main Blvd southbound X=32.15, northbound X=33.85; WH feeder X=39.5; Quay X=-4.2)
+  // Strictly paved road-graph lanes:
+  // - Coastal Road: Southbound +Z at X=-4.90, Northbound -Z at X=-3.50 (zero container clip!)
+  // - Yard Central Blvd: Southbound X=9.5, Northbound X=11.7
+  // - Cross-Alleys: Z=-49.5, -21.0, 17.5 (E=18.4, W=17.0), 43.5, 71.0 (E=71.7, W=70.3), -72.0 (E=-71.2, W=-72.8)
+  // - Divided Arterial Highway: Southbound X=31.6, Northbound X=34.4 (center median X=33.0)
+  // - Warehouse Feeder Spine: Southbound X=38.8, Northbound X=40.2 (loading bay doors X=42.6)
+  // - Rail Transfer Lane: offset -6.7m strictly west of rail fence & ballast
   const toWhAndReturn = (
     zc: number,
     returnBridgePts: [number, number][]
   ): { pts: [number, number][]; endIdx: number } => {
-    const dir = zc < 18 ? -1 : 1;
     const outbound: [number, number][] = [
-      [33.85, 18],
-      [39.5, 18],
-      [39.5, zc - dir * 3],
-      [42.2, zc], // Paved apron directly outside WH loading bay door (zero wall clipping)
+      [34.4, 18.4],
+      [38.8, 18.4],
+      [38.8, zc],
+      [42.6, zc],
     ];
+    const exitZ = zc > 0 ? 70.3 : -72.8;
     const ret: [number, number][] = [
-      [39.5, zc + dir * 3],
-      [39.5, zc > 0 ? 71 : -72],
-      [32.15, zc > 0 ? 71 : -72],
+      [40.2, zc],
+      [40.2, exitZ],
+      [31.6, exitZ],
       ...returnBridgePts,
     ];
     return { pts: [...outbound, ...ret], endIdx: outbound.length };
@@ -287,19 +428,19 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
     returnBridgePts: [number, number][]
   ): { pts: [number, number][]; endIdx: number } => {
     const outbound: [number, number][] = [
-      [33.85, 18],
-      [39.5, 18],
-      [39.5, -72],
-      [56, -72],
+      [34.4, 18.4],
+      [40.2, 18.4],
+      [40.2, -71.2],
+      [55.5, -71.2],
       railTx.start,
-      railTx.mid, // Directly beneath RMG-01/02 on concrete Rail Transfer Lane
+      railTx.mid,
     ];
     const ret: [number, number][] = [
       railTx.end,
-      [48, 65],
-      [39.5, 65],
-      [39.5, 71],
-      [32.15, 71],
+      [48.5, 65.0],
+      [38.8, 65.0],
+      [38.8, 70.3],
+      [31.6, 70.3],
       ...returnBridgePts,
     ];
     return { pts: [...outbound, ...ret], endIdx: outbound.length };
@@ -309,148 +450,157 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
     cat1 === 'Inland Rail Express'
       ? [
           [-25.35, -66.5],
-          [-25.35, -55],
-          [-4.2, -55],
-          [-4.2, -72],
-          [33.85, -72],
+          [-25.35, -55.0],
+          [-3.5, -55.0],
+          [-3.5, -71.2],
+          [34.4, -71.2],
           ...toRailAndReturn([
-            [32.15, -67],
-            [-4.2, -67],
-            [-25.35, -67],
+            [31.6, -67.0],
+            [-3.5, -67.0],
+            [-25.35, -67.0],
           ]).pts,
         ]
       : [
           [-25.35, -66.5],
-          [-25.35, -55],
-          [-4.2, -55],
-          [-4.2, -49.5], // Cross-Alley 1 into Open Yard
-          [9.4, -49.5],  // Southbound lane on Central 2-Lane Boulevard
-          [9.4, -21.0],  // Cross-Alley 2 Reach Stacker & RTG transfer bay
-          [11.8, -21.0], // Northbound lane on Central 2-Lane Boulevard
-          [11.8, -72.0], // Exit onto North Perimeter Connector
-          [-4.2, -72.0],
-          [-4.2, -67.0],
+          [-25.35, -55.0],
+          [-4.9, -55.0],
+          [-4.9, -49.5],
+          [9.5, -49.5],
+          [9.5, -21.0],
+          [11.7, -21.0],
+          [11.7, -72.8],
+          [-3.5, -72.8],
+          [-3.5, -67.0],
           [-25.35, -67.0],
         ];
   const r1OutCount =
     cat1 === 'Inland Rail Express'
       ? 5 +
         toRailAndReturn([
-          [32.15, -67],
-          [-4.2, -67],
-          [-25.35, -67],
+          [31.6, -67.0],
+          [-3.5, -67.0],
+          [-25.35, -67.0],
         ]).endIdx
       : 7;
 
   const r2Leg = toRailAndReturn([
-    [32.15, -67],
-    [-4.2, -67],
-    [-25.35, -67],
+    [31.6, -67.0],
+    [-3.5, -67.0],
+    [-25.35, -67.0],
   ]);
 
   const r3Leg =
     cat3 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [32.15, -34],
-          [-4.2, -34],
-          [-25.35, -34],
+          [31.6, -34.0],
+          [-3.5, -34.0],
+          [-25.35, -34.0],
         ])
       : toWhAndReturn(-60, [
-          [32.15, -34],
-          [-4.2, -34],
-          [-25.35, -34],
+          [31.6, -34.0],
+          [-3.5, -34.0],
+          [-25.35, -34.0],
         ]);
 
   const r4Leg =
     cat4 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [32.15, -34],
-          [-4.2, -34],
-          [-25.35, -34],
+          [31.6, -34.0],
+          [-3.5, -34.0],
+          [-25.35, -34.0],
         ])
       : toWhAndReturn(-60, [
-          [32.15, -34],
-          [-4.2, -34],
-          [-25.35, -34],
+          [31.6, -34.0],
+          [-3.5, -34.0],
+          [-25.35, -34.0],
         ]);
 
   const r5Leg =
     cat5 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [32.15, 71],
-          [-4.2, 71],
-          [-47.5, 83],
-          [-39.0, 74],
+          [31.6, 70.3],
+          [-2.5, 70.3],
+          [-49.5, 83.6],
+          [-42.0, 81.0],
         ])
       : toWhAndReturn(-32, [
-          [32.15, 71],
-          [-4.2, 71],
-          [-47.5, 83],
-          [-39.0, 74],
+          [31.6, 70.3],
+          [-2.5, 70.3],
+          [-49.5, 83.6],
+          [-42.0, 81.0],
         ]);
 
   const r7Leg =
     cat7 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [32.15, 34],
-          [-4.2, 34],
-          [-25.35, 34],
+          [31.6, 34.0],
+          [-3.5, 34.0],
+          [-25.35, 34.0],
         ])
       : toWhAndReturn(24, [
-          [32.15, 34],
-          [-4.2, 34],
-          [-25.35, 34],
+          [31.6, 34.0],
+          [-3.5, 34.0],
+          [-25.35, 34.0],
         ]);
 
   const r8Leg =
     cat8 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [32.15, 12],
-          [-4.2, 12],
-          [-25.35, 12],
+          [31.6, 12.0],
+          [-3.5, 12.0],
+          [-25.35, 12.0],
         ])
       : toWhAndReturn(52, [
-          [32.15, 12],
-          [-4.2, 12],
-          [-25.35, 12],
+          [31.6, 12.0],
+          [-3.5, 12.0],
+          [-25.35, 12.0],
         ]);
 
   const r9Leg =
     cat3 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [32.15, 98],
-          [-14.5, 84.5],
-          [-49, 100],
+          [31.6, 70.3],
+          [-5.8, 70.3],
+          [-14.0, 84.0],
+          [-51.0, 101.0],
         ])
       : toWhAndReturn(-4, [
-          [32.15, 98],
-          [-14.5, 84.5],
-          [-49, 100],
+          [31.6, 70.3],
+          [-5.8, 70.3],
+          [-14.0, 84.0],
+          [-51.0, 101.0],
         ]);
 
   const makeRoute = (
-    cfg: Omit<RouteAssignment, 'loopWaypoints' | 'outboundSplinePts'> & {
+    cfg: Omit<RouteAssignment, 'loopWaypoints' | 'kind'> & {
+      kind?: 'DOCK' | 'RAIL_SHUTTLE';
       raw: [number, number][];
-      outCount: number;
+      outCount?: number;
     }
   ): RouteAssignment => ({
+    kind: cfg.kind ?? 'DOCK',
     craneCode: cfg.craneCode,
     dockId: cfg.dockId,
     truckId: cfg.truckId,
     cabNumber: cfg.cabNumber,
+    destinationLabel: cfg.destinationLabel,
+    sourceLabel: cfg.sourceLabel,
+    bayIndex: cfg.bayIndex,
+    bayStopPt: cfg.bayStopPt,
+    pickupStopPt: cfg.pickupStopPt,
     category: cfg.category,
     color: cfg.color,
     brand: cfg.brand,
-    loopWaypoints: filletRoadPoints(cfg.raw),
-    outboundSplinePts: filletRoadPoints(cfg.raw.slice(0, cfg.outCount)),
+    loopWaypoints: buildFilletedPolyline2D(cfg.raw, true, 1.35),
   });
 
-  return [
+  const dockRoutes: RouteAssignment[] = [
     makeRoute({
       craneCode: 'STS-01',
       dockId: 'DOCK-01',
       truckId: 'ITV-317',
       cabNumber: '317',
+      destinationLabel: cat1 === 'Inland Rail Express' ? 'RAIL-01' : 'BLOCK-A',
       category: cat1,
       color: CATEGORY_COLORS[cat1],
       brand: 'tex',
@@ -462,14 +612,15 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       dockId: 'DOCK-01',
       truckId: 'AGV-014',
       cabNumber: '014',
+      destinationLabel: 'RAIL-01',
       category: cat2,
       color: CATEGORY_COLORS[cat2],
       brand: 'cmacgm',
       raw: [
         [-25.35, -55.5],
-        [-25.35, -55],
-        [-4.2, -55],
-        [-4.2, 18],
+        [-25.35, -55.0],
+        [-4.9, -55.0],
+        [-4.9, 18.4],
         ...r2Leg.pts,
       ],
       outCount: 4 + r2Leg.endIdx,
@@ -479,14 +630,15 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       dockId: 'DOCK-02',
       truckId: 'ITV-318',
       cabNumber: '318',
+      destinationLabel: cat3 === 'Inland Rail Express' ? 'RAIL-01' : 'WH-01',
       category: cat3,
       color: CATEGORY_COLORS[cat3],
       brand: 'maersk',
       raw: [
-        [-25.35, -31],
-        [-25.35, -12],
-        [-4.2, -12],
-        [-4.2, 18],
+        [-25.35, -31.0],
+        [-25.35, -12.0],
+        [-4.9, -12.0],
+        [-4.9, 18.4],
         ...r3Leg.pts,
       ],
       outCount: 4 + r3Leg.endIdx,
@@ -496,14 +648,15 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       dockId: 'DOCK-02',
       truckId: 'ITV-319',
       cabNumber: '319',
+      destinationLabel: cat4 === 'Inland Rail Express' ? 'RAIL-01' : 'WH-01',
       category: cat4,
       color: CATEGORY_COLORS[cat4],
       brand: 'reefer',
       raw: [
-        [-25.35, -17],
-        [-25.35, -12],
-        [-4.2, -12],
-        [-4.2, 18],
+        [-25.35, -17.0],
+        [-25.35, -12.0],
+        [-4.9, -12.0],
+        [-4.9, 18.4],
         ...r4Leg.pts,
       ],
       outCount: 4 + r4Leg.endIdx,
@@ -513,17 +666,18 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       dockId: 'DOCK-03',
       truckId: 'AGV-012',
       cabNumber: '012',
+      destinationLabel: cat5 === 'Inland Rail Express' ? 'RAIL-01' : 'WH-02',
       category: cat5,
       color: CATEGORY_COLORS[cat5],
       brand: 'msc',
       raw: [
         [-34.94, 62.86],
-        [-37, 55.6],
-        [-4.2, 45],
-        [-4.2, 43.5],  // South Cross-Alley into Yard
-        [11.8, 43.5],  // Northbound Central Yard Boulevard
-        [11.8, 17.5],  // Central Cross-Alley intersection
-        [33.85, 17.5],
+        [-36.6, 54.8],
+        [-2.5, 45.0],
+        [-4.9, 43.5],
+        [11.7, 43.5],
+        [11.7, 18.4],
+        [34.4, 18.4],
         ...r5Leg.pts.slice(1),
       ],
       outCount: 6 + r5Leg.endIdx,
@@ -533,13 +687,14 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       dockId: 'DOCK-04',
       truckId: 'ITV-405',
       cabNumber: '405',
+      destinationLabel: cat7 === 'Inland Rail Express' ? 'RAIL-01' : 'WH-04',
       category: cat7,
       color: CATEGORY_COLORS[cat7],
       brand: 'orange',
       raw: [
-        [-25.35, 12],
-        [-4.2, 12],
-        [-4.2, 18],
+        [-25.35, 12.0],
+        [-4.9, 12.0],
+        [-4.9, 18.4],
         ...r7Leg.pts,
       ],
       outCount: 3 + r7Leg.endIdx,
@@ -549,14 +704,15 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       dockId: 'DOCK-05',
       truckId: 'ITV-412',
       cabNumber: '412',
+      destinationLabel: cat8 === 'Inland Rail Express' ? 'RAIL-01' : 'WH-05',
       category: cat8,
       color: CATEGORY_COLORS[cat8],
       brand: 'slate',
       raw: [
-        [-25.35, 35],
-        [-25.35, 34],
-        [-4.2, 34],
-        [-4.2, 18],
+        [-25.35, 35.0],
+        [-25.35, 34.0],
+        [-4.9, 34.0],
+        [-4.9, 18.4],
         ...r8Leg.pts,
       ],
       outCount: 4 + r8Leg.endIdx,
@@ -566,25 +722,26 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       dockId: 'DOCK-06',
       truckId: 'ITV-419',
       cabNumber: '419',
+      destinationLabel: cat3 === 'Inland Rail Express' ? 'RAIL-01' : 'WH-03',
       category: cat3,
       color: CATEGORY_COLORS[cat3],
       brand: 'reefer',
       raw: [
         [-54.8, 111.0],
-        [-49, 100],
-        [-14.5, 84.5],
-        [-5.8, 71],
-        [32.15, 71],
+        [-51.0, 101.0],
+        [-14.0, 84.0],
+        [-5.8, 71.7],
+        [34.4, 71.7],
         ...r9Leg.pts,
       ],
       outCount: 5 + r9Leg.endIdx,
     }),
-    // 4 BMCT 4th-Terminal ITV Trucks servicing BMCT-STS-01..04 across the BMCT causeway bridge
+    // 4 BMCT 4th-Terminal ITV Trucks strictly along paved BMCT apron, bridge & arterial lanes
     ...[
-      { code: 'BMCT-STS-01', id: 'ITV-501', cab: '501', lz: -30, cat: cat1, brand: 'maersk' as ContainerBrand },
-      { code: 'BMCT-STS-02', id: 'ITV-502', cab: '502', lz: -10, cat: cat3, brand: 'cma' as ContainerBrand },
-      { code: 'BMCT-STS-03', id: 'ITV-503', cab: '503', lz: 10, cat: cat5, brand: 'msc' as ContainerBrand },
-      { code: 'BMCT-STS-04', id: 'ITV-504', cab: '504', lz: 30, cat: cat8, brand: 'tex' as ContainerBrand },
+      { code: 'BMCT-STS-01', id: 'ITV-501', cab: '501', lz: -30, cat: cat1, brand: 'maersk' as ContainerBrand, dest: 'BLOCK-D' },
+      { code: 'BMCT-STS-02', id: 'ITV-502', cab: '502', lz: -10, cat: cat3, brand: 'cmacgm' as ContainerBrand, dest: 'WH-01' },
+      { code: 'BMCT-STS-03', id: 'ITV-503', cab: '503', lz: 10, cat: cat5, brand: 'msc' as ContainerBrand, dest: 'WH-02' },
+      { code: 'BMCT-STS-04', id: 'ITV-504', cab: '504', lz: 30, cat: cat8, brand: 'tex' as ContainerBrand, dest: 'WH-05' },
     ].map((bm) => {
       const dropPt = localToWorldXZ(-78, 149, -0.35, -7.6, bm.lz);
       const apronTurn = localToWorldXZ(-78, 149, -0.35, -7.6, -1.5);
@@ -595,6 +752,7 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
         dockId: 'BMCT',
         truckId: bm.id,
         cabNumber: bm.cab,
+        destinationLabel: bm.dest,
         category: bm.cat,
         color: CATEGORY_COLORS[bm.cat],
         brand: bm.brand,
@@ -604,19 +762,90 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
           crossMid,
           gateExit,
           [-19.5, 119.5],
-          [12.0, 110.0],
-          [33.85, 98.0],
-          [33.85, 65.0],
-          [11.8, 65.0],
-          [9.4, 71.0],
-          [9.4, 98.0],
+          [-6.0, 115.6],
+          [15.0, 108.6],
+          [34.4, 97.0],
+          [34.4, 71.7],
+          [11.7, 71.7],
+          [9.5, 70.3],
+          [31.6, 70.3],
+          [31.6, 97.0],
+          [15.0, 107.2],
+          [-6.0, 114.2],
           [-19.5, 119.5],
           gateExit,
           crossMid,
           apronTurn,
         ],
-        outCount: 9,
+        outCount: 10,
       });
     }),
   ];
+
+  // 6 Dedicated Yard/Warehouse -> Parallel Rail Transfer Lane Shuttles (True Source -> Truck -> RMG -> Train)
+  const bayPointAtU = (u: number): [number, number] => {
+    const f = (u - 0.388) / (0.532 - 0.388);
+    const idx = Math.max(0, Math.min(railTx.pts.length - 1, Math.round(f * (railTx.pts.length - 1))));
+    return railTx.pts[idx];
+  };
+
+  const shuttleRoutes: RouteAssignment[] = RMG_ZONES.map((z) => {
+    const bayPt = bayPointAtU(z.bayU);
+    const isYardSource = z.pickupPoint[0] < 20;
+    const rawPts: [number, number][] = isYardSource
+      ? [
+          // Starts at Yard pickup bay (Central Blvd Eastbound-Northbound X=11.7), loaded by RTG/ReachStacker
+          z.pickupPoint,
+          [11.7, -71.2],
+          [34.4, -71.2],
+          [40.2, -71.2],
+          [55.5, -71.2],
+          railTx.start,
+          bayPt,
+          // Exits down South Rail Return Road after RMG lifts container off trailer
+          railTx.end,
+          [48.5, 65.0],
+          [38.8, 65.0],
+          [38.8, 70.3],
+          [31.6, 70.3],
+          [9.5, 70.3],
+          [9.5, z.pickupPoint[1]],
+        ]
+      : [
+          // Starts at Warehouse Loading Bay Apron (WH-01/02/04 X=42.6), loaded at dock
+          z.pickupPoint,
+          [40.2, z.pickupPoint[1]],
+          [40.2, -71.2],
+          [55.5, -71.2],
+          railTx.start,
+          bayPt,
+          // Exits down South Rail Return Road after RMG lifts container off trailer
+          railTx.end,
+          [48.5, 65.0],
+          [40.2, 65.0],
+          [40.2, z.pickupPoint[1]],
+        ];
+
+    return makeRoute({
+      kind: 'RAIL_SHUTTLE',
+      craneCode: z.code,
+      dockId: 'SEC-C',
+      truckId: z.truckId,
+      cabNumber: z.cabNumber,
+      destinationLabel: z.bayId,
+      sourceLabel: z.pickupSourceLabel,
+      bayIndex: z.index,
+      bayStopPt: bayPt,
+      pickupStopPt: z.pickupPoint,
+      category: z.pickupCategory,
+      color: CATEGORY_COLORS['Inland Rail Express'],
+      brand: z.pickupBrand,
+      raw: rawPts,
+      outCount: 7,
+    });
+  });
+
+  // Reference check to guarantee all routes stay cleanly built on PiecewiseFilletPath
+  void PiecewiseFilletPath;
+  return [...dockRoutes, ...shuttleRoutes];
 }

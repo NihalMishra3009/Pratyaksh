@@ -2,10 +2,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
-  CATEGORY_COLORS,
   localToWorldXZ,
   usePortStore,
-  type CargoCategory,
   type VehicleEntity,
 } from '../../store/usePortStore';
 import { buildMergedGeometry } from '../../utils/geoHelpers';
@@ -216,18 +214,11 @@ function InstancedITVFleet({
   );
 }
 
-interface RouteSplineDef {
-  category: CargoCategory;
-  color: string;
-  curve: THREE.CatmullRomCurve3;
-}
-
 export function PortFleet3D() {
   const vehicles = usePortStore((s) => s.vehicles);
   const cranes = usePortStore((s) => s.cranes);
   const docks = usePortStore((s) => s.docks);
   const showVehicles = usePortStore((s) => s.layers.vehicles);
-  const showSplines = usePortStore((s) => s.layers.splines);
   const setSelectedEntity = usePortStore((s) => s.setSelectedEntity);
   const hasTruckGlb = usePublicAssetAvailable('/assets/models/itv_truck.glb');
 
@@ -264,110 +255,6 @@ export function PortFleet3D() {
       workerHeadRef.current.matrixAutoUpdate = false;
     }
   }, [workers]);
-
-  // Glowing category-colored ground logistics splines crossing the white concrete bridges onto mainland yards/warehouses/rail
-  const routeDefs: RouteSplineDef[] = useMemo(
-    () => [
-      {
-        category: 'General Dry',
-        color: CATEGORY_COLORS['General Dry'],
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-14, 0.55, -74),
-          new THREE.Vector3(10, 0.45, -64),
-          new THREE.Vector3(12, 0.14, -22),
-          new THREE.Vector3(-6, 0.14, 18),
-        ]),
-      },
-      {
-        category: 'Reefer / Cold-Chain',
-        color: CATEGORY_COLORS['Reefer / Cold-Chain'],
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-68, 0.55, 8),
-          new THREE.Vector3(-32, 0.45, 34),
-          new THREE.Vector3(18, 0.14, 42),
-          new THREE.Vector3(42, 0.14, 42),
-        ]),
-      },
-      {
-        category: 'High-Value Electronics',
-        color: CATEGORY_COLORS['High-Value Electronics'],
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(12, 0.55, -130),
-          new THREE.Vector3(24, 0.45, -96),
-          new THREE.Vector3(32, 0.14, -40),
-          new THREE.Vector3(42, 0.14, 14),
-        ]),
-      },
-      {
-        category: 'Export / Import CFS',
-        color: CATEGORY_COLORS['Export / Import CFS'],
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-16, 0.14, 18),
-          new THREE.Vector3(24, 0.14, 8),
-          new THREE.Vector3(42, 0.14, -14),
-        ]),
-      },
-      {
-        category: 'Hazardous / Chemical',
-        color: CATEGORY_COLORS['Hazardous / Chemical'],
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-29, 0.55, -39),
-          new THREE.Vector3(-8, 0.45, -28),
-          new THREE.Vector3(28, 0.14, -42),
-          new THREE.Vector3(42, 0.14, -42),
-        ]),
-      },
-      {
-        category: 'General Customs LCL',
-        color: CATEGORY_COLORS['General Customs LCL'],
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-49, 0.55, -13),
-          new THREE.Vector3(-26, 0.45, 8),
-          new THREE.Vector3(26, 0.14, -68),
-          new THREE.Vector3(42, 0.14, -70),
-        ]),
-      },
-      {
-        category: 'Inland Rail Express',
-        color: CATEGORY_COLORS['Inland Rail Express'],
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-14, 0.55, -74),
-          new THREE.Vector3(10, 0.45, -64),
-          new THREE.Vector3(28, 0.14, 34),
-          new THREE.Vector3(56, 0.14, 42),
-          new THREE.Vector3(74, 0.14, 18),
-        ]),
-      },
-    ],
-    []
-  );
-
-  const splineRefs = useRef<THREE.MeshStandardMaterial[]>([]);
-
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    const storeState = usePortStore.getState();
-    const isFlashing = Date.now() < storeState.highlightFlashUntil;
-    const railPriority = storeState.whatIf.railPriority;
-    const activeHighlight = storeState.activeCategoryHighlight;
-
-    for (let idx = 0; idx < routeDefs.length; idx++) {
-      const mat = splineRefs.current[idx];
-      if (!mat) continue;
-      const def = routeDefs[idx];
-      const isRail = railPriority && def.category === 'Inland Rail Express';
-      const isSelected = def.category === activeHighlight || isRail || idx < 4;
-      const pulse = 0.5 + 0.5 * Math.sin(t * (isSelected ? 4.8 : 2.0) + idx);
-
-      mat.emissiveIntensity =
-        isFlashing && def.category === activeHighlight
-          ? 2.6 + pulse * 1.0
-          : isSelected
-            ? 1.55 + pulse * 0.75
-            : 0.55;
-      mat.opacity = isSelected ? 0.85 : 0.28;
-    }
-  });
 
   const vehicleCurves: TruckRouteConfig[] = useMemo(() => {
     const destLookup: Record<string, [number, number]> = {
@@ -442,25 +329,6 @@ export function PortFleet3D() {
           ))
         ) : (
           <InstancedITVFleet vehicles={vehicles} curves={vehicleCurves} />
-        ))}
-
-      {showSplines &&
-        routeDefs.map((def, idx) => (
-          <mesh key={def.category}>
-            <tubeGeometry args={[def.curve, 36, 0.14, 6, false]} />
-            <meshStandardMaterial
-              ref={(el) => {
-                if (el) splineRefs.current[idx] = el;
-              }}
-              color={def.color}
-              emissive={def.color}
-              emissiveIntensity={1.6}
-              toneMapped={false}
-              transparent
-              opacity={0.7}
-              roughness={0.2}
-            />
-          </mesh>
         ))}
     </group>
   );

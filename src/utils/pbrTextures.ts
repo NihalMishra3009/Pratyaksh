@@ -1545,32 +1545,32 @@ export function getYardBoulevardTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#86898D';
+  ctx.fillStyle = '#797E84';
   ctx.fillRect(0, 0, w, h);
 
   // Subtle tire wear along both lanes
-  ctx.fillStyle = 'rgba(42, 44, 48, 0.14)';
-  ctx.fillRect(86, 0, 84, h);
-  ctx.fillRect(342, 0, 84, h);
+  ctx.fillStyle = 'rgba(34, 37, 42, 0.22)';
+  ctx.fillRect(82, 0, 90, h);
+  ctx.fillRect(340, 0, 90, h);
 
-  // Warm yellow & white industrial lane dividers matching yard concrete
-  ctx.fillStyle = 'rgba(234, 179, 8, 0.86)';
-  ctx.fillRect(14, 0, 11, h);
-  ctx.fillRect(w - 25, 0, 11, h);
+  // Thick high-contrast safety yellow & off-white edge lines (crisp at 375m Top View)
+  ctx.fillStyle = '#FACC15';
+  ctx.fillRect(10, 0, 18, h);
+  ctx.fillRect(w - 28, 0, 18, h);
 
-  // Dashed yellow-white center divider
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
-  for (let y = 24; y < h; y += 112) {
-    ctx.fillRect(w / 2 - 6, y, 12, 64);
+  // Bold dashed white center divider
+  ctx.fillStyle = '#F8FAFC';
+  for (let y = 20; y < h; y += 112) {
+    ctx.fillRect(w / 2 - 10, y, 20, 68);
   }
 
   // Painted directional arrows (Southbound ↓ left lane, Northbound ↑ right lane)
   const drawArrow = (cx: number, cy: number, dirY: 1 | -1) => {
-    ctx.fillRect(cx - 8, cy - 42, 16, 84);
+    ctx.fillRect(cx - 11, cy - 44, 22, 88);
     ctx.beginPath();
-    ctx.moveTo(cx, cy + dirY * 68);
-    ctx.lineTo(cx - 28, cy + dirY * 24);
-    ctx.lineTo(cx + 28, cy + dirY * 24);
+    ctx.moveTo(cx, cy + dirY * 76);
+    ctx.lineTo(cx - 34, cy + dirY * 22);
+    ctx.lineTo(cx + 34, cy + dirY * 22);
     ctx.closePath();
     ctx.fill();
   };
@@ -1599,15 +1599,15 @@ export function getYardCrossAlleyTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#7E8286';
+  ctx.fillStyle = '#767B81';
   ctx.fillRect(0, 0, w, h);
 
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
-  ctx.fillRect(0, 16, w, 12);
-  ctx.fillRect(0, h - 28, w, 12);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(0, 14, w, 20);
+  ctx.fillRect(0, h - 34, w, 20);
 
   for (let x = 20; x < w; x += 96) {
-    ctx.fillRect(x, h / 2 - 5, 52, 10);
+    ctx.fillRect(x, h / 2 - 8, 56, 16);
   }
 
   const tex = configureTexture(c, { srgb: true, repeatX: 4, repeatY: 1 });
@@ -1629,24 +1629,24 @@ export function getYardIntersectionHatchTexture(): THREE.CanvasTexture {
   c.height = size;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#6E7277';
+  ctx.fillStyle = '#6B7076';
   ctx.fillRect(0, 0, size, size);
 
   // Stop bars on all 4 approaches
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
-  ctx.fillRect(10, 8, size - 20, 10);
-  ctx.fillRect(10, size - 18, size - 20, 10);
-  ctx.fillRect(8, 10, 10, size - 20);
-  ctx.fillRect(size - 18, 10, 10, size - 20);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(8, 6, size - 16, 14);
+  ctx.fillRect(8, size - 20, size - 16, 14);
+  ctx.fillRect(6, 8, 14, size - 16);
+  ctx.fillRect(size - 20, 8, 14, size - 16);
 
   // Diagonal safety hatch box center
-  ctx.strokeStyle = 'rgba(248, 250, 252, 0.42)';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(44, 44, size - 88, size - 88);
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(42, 42, size - 84, size - 84);
   for (let k = -size; k < size * 2; k += 24) {
     ctx.beginPath();
-    ctx.moveTo(Math.max(44, k), Math.min(size - 44, Math.max(44, 44 - (k - 44))));
-    ctx.lineTo(Math.min(size - 44, k + 120), Math.min(size - 44, 44 + 120));
+    ctx.moveTo(Math.max(42, k), Math.min(size - 42, Math.max(42, 42 - (k - 42))));
+    ctx.lineTo(Math.min(size - 42, k + 120), Math.min(size - 42, 42 + 120));
     ctx.stroke();
   }
 
@@ -1656,7 +1656,7 @@ export function getYardIntersectionHatchTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates a crisp white painted 40ft container ground slot rectangle (alpha-transparent interior).
+ * Generates a crisp thick off-white & safety-yellow 40ft container ground slot rectangle (alpha-transparent interior).
  */
 export function getContainerSlotOutlineTexture(): THREE.CanvasTexture {
   const key = 'container-slot-outline-128';
@@ -1671,16 +1671,225 @@ export function getContainerSlotOutlineTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
 
   ctx.clearRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(234, 179, 8, 0.86)';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(6, 6, w - 12, h - 12);
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.94)';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, w - 14, h - 14);
 
   // Corner twist-lock yellow pad ticks
-  ctx.fillStyle = 'rgba(250, 204, 21, 0.95)';
-  ctx.fillRect(2, 2, 20, 20);
-  ctx.fillRect(w - 22, 2, 20, 20);
-  ctx.fillRect(2, h - 22, 20, 20);
-  ctx.fillRect(w - 22, h - 22, 20, 20);
+  ctx.fillStyle = '#FACC15';
+  ctx.fillRect(2, 2, 24, 26);
+  ctx.fillRect(w - 26, 2, 24, 26);
+  ctx.fillRect(2, h - 28, 24, 26);
+  ctx.fillRect(w - 26, h - 28, 24, 26);
+
+  const tex = configureTexture(c, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Crisp ITV/AGV Cab ID Decal Plate */
+export function getTruckIdBadgeTexture(truckId: string): THREE.CanvasTexture {
+  const key = `truck-id-${truckId}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 96;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  ctx.fillStyle = '#FACC15';
+  ctx.font = '900 44px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truckId, w / 2, h / 2 + 2);
+
+  const tex = configureTexture(c, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** PBR High-Vis Safety Vest Texture (Neon Chartreuse/Orange + Silver Reflective Stripes) */
+export function getSafetyVestTexture(): PbrTextureSet {
+  const key = 'worker-safety-vest';
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#CAEE18';
+  ctx.fillRect(0, 0, s, s);
+  for (let y = 0; y < s; y += 6) {
+    ctx.fillStyle = y % 12 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)';
+    ctx.fillRect(0, y, s, 3);
+  }
+  // Dual silver reflective stripes + dark zipper seam
+  ctx.fillStyle = '#F1F5F9';
+  ctx.fillRect(0, 128, s, 26);
+  ctx.fillRect(0, 186, s, 26);
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(s / 2 - 5, 0, 10, s);
+  // Orange shoulder accent
+  ctx.fillStyle = '#F97316';
+  ctx.fillRect(0, 0, s, 34);
+
+  const b = document.createElement('canvas');
+  b.width = s;
+  b.height = s;
+  const bCtx = b.getContext('2d')!;
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#B8B8B8';
+  bCtx.fillRect(0, 128, s, 26);
+  bCtx.fillRect(0, 186, s, 26);
+
+  const r = document.createElement('canvas');
+  r.width = s;
+  r.height = s;
+  const rCtx = r.getContext('2d')!;
+  rCtx.fillStyle = '#D8D8D8';
+  rCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = '#404040';
+  rCtx.fillRect(0, 128, s, 26);
+  rCtx.fillRect(0, 186, s, 26);
+
+  const out: PbrTextureSet = {
+    map: configureTexture(c, { srgb: true }),
+    bumpMap: configureTexture(b, { srgb: false }),
+    roughnessMap: configureTexture(r, { srgb: false }),
+  };
+  pbrSetCache.set(key, out);
+  return out;
+}
+
+/** PBR Crisply Pressed Supervisor/Manager Uniform Shirt */
+export function getManagerShirtTexture(): THREE.CanvasTexture {
+  const key = 'manager-shirt-256';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#E0F2FE';
+  ctx.fillRect(0, 0, s, s);
+  // Subtle pinstripe + JNPT blue breast pocket badge + dark tie
+  ctx.fillStyle = 'rgba(29, 94, 168, 0.12)';
+  for (let x = 0; x < s; x += 16) ctx.fillRect(x, 0, 2, s);
+  ctx.fillStyle = '#15549A';
+  ctx.fillRect(s / 2 - 8, 12, 16, 150);
+  ctx.fillRect(s / 2 + 28, 66, 38, 30);
+
+  const tex = configureTexture(c, { srgb: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** PBR Dark Industrial Cargo Trousers */
+export function getWorkTrousersTexture(): THREE.CanvasTexture {
+  const key = 'work-trousers-256';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(0, 0, s, s);
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(0, 120, s, 44); // knee reinforcement
+  ctx.fillStyle = '#FACC15';
+  ctx.fillRect(0, 198, s, 14); // lower reflective ankle band
+
+  const tex = configureTexture(c, { srgb: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Photovoltaic Solar Array Grid Texture for Warehouse Rooftops */
+export function getSolarPanelTexture(): THREE.CanvasTexture {
+  const key = 'warehouse-solar-256';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#0F2A4D';
+  ctx.fillRect(0, 0, s, s);
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, s - 4, s - 4);
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo((s / 6) * i, 0);
+    ctx.lineTo((s / 6) * i, s);
+    ctx.stroke();
+  }
+  for (let j = 1; j < 4; j++) {
+    ctx.beginPath();
+    ctx.moveTo(0, (s / 4) * j);
+    ctx.lineTo(s, (s / 4) * j);
+    ctx.stroke();
+  }
+
+  const tex = configureTexture(c, { srgb: true, repeatX: 3, repeatY: 6 });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Crisp Indian Railways Locomotive Cab Numberplate & Train ID Texture */
+export function getLocoNumberplateTexture(
+  locoNumber: string,
+  trainId: string,
+  accentColor = '#FACC15'
+): THREE.CanvasTexture {
+  const key = `loco-plate-${trainId}-${locoNumber}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 96;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 5;
+  ctx.strokeRect(3, 3, w - 6, h - 6);
+
+  ctx.fillStyle = accentColor;
+  ctx.font = '900 32px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(locoNumber, w / 2, 34);
+
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = '800 20px Inter, Arial, sans-serif';
+  ctx.fillText(trainId, w / 2, 70);
 
   const tex = configureTexture(c, { srgb: true, clamp: true });
   textureCache.set(key, tex);

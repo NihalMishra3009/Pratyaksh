@@ -142,9 +142,9 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
           </div>
 
           <div className="border-r border-white/10 pr-2 xl:pr-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Rail</div>
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Rail (4 Tracks)</div>
             <div className="font-mono-tech font-bold text-emerald-300">
-              {railLoadedWagons}/{railTotalWagons}
+              {railLoadedWagons}/{railTotalWagons} TEU
             </div>
           </div>
 

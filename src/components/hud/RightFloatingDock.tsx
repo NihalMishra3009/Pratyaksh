@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertTriangle, Sliders, Train, Warehouse } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePortStore } from '../../store/usePortStore';
+import { liveTrainLocos } from '../three/step3/step3Sync';
 
 function formatSeconds(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -47,14 +48,15 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
     fullView,
     blocks,
     warehouses,
+    trains,
     railLoadedWagons,
     railTotalWagons,
     whatIf,
     timelineMinutes,
     avgTurnaroundSec,
+    selectedEntity,
     setSelectedEntity,
     flyToPose,
-    loadRailWagon,
     dispatchTrain,
     toggleWhatIf,
     setYardCongestion,
@@ -63,14 +65,15 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
       fullView: s.fullView,
       blocks: s.blocks,
       warehouses: s.warehouses,
+      trains: s.trains,
       railLoadedWagons: s.railLoadedWagons,
       railTotalWagons: s.railTotalWagons,
       whatIf: s.whatIf,
       timelineMinutes: s.timelineMinutes,
       avgTurnaroundSec: s.avgTurnaroundSec,
+      selectedEntity: s.selectedEntity,
       setSelectedEntity: s.setSelectedEntity,
       flyToPose: s.flyToPose,
-      loadRailWagon: s.loadRailWagon,
       dispatchTrain: s.dispatchTrain,
       toggleWhatIf: s.toggleWhatIf,
       setYardCongestion: s.setYardCongestion,
@@ -187,46 +190,99 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
         </div>
 
         <div className="mt-1.5 rounded-lg border border-emerald-400/25 bg-emerald-500/10 p-1.5">
-          <div className="flex items-center justify-between text-[10px]">
+          <div className="mb-1 flex items-center justify-between text-[10px]">
             <span className="flex items-center gap-1 font-bold text-white">
               <Train className="h-3.5 w-3.5 text-emerald-300" />
-              ICD Rail Rake (25kV)
+              ICD RAIL TERMINAL (4 TRACKS)
             </span>
             <span className="font-mono-tech font-bold text-emerald-300">
-              {railLoadedWagons}/{railTotalWagons} wagons
+              {railLoadedWagons}/{railTotalWagons} TEU
             </span>
           </div>
-          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
-            <div
-              className="h-full rounded-full bg-emerald-400 transition-all duration-500"
-              style={{ width: `${Math.round((railLoadedWagons / railTotalWagons) * 100)}%` }}
-            />
-          </div>
-          <div className="mt-1.5 grid grid-cols-3 gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedEntity({ kind: 'rail', id: 'RAIL-01' });
-                flyToPose({ position: [102, 24, 68], target: [70, 2, 14] });
-              }}
-              className="cursor-pointer rounded-md border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-1 text-[9px] font-semibold text-cyan-200 transition hover:bg-cyan-500/30"
-            >
-              Focus
-            </button>
-            <button
-              type="button"
-              onClick={loadRailWagon}
-              className="cursor-pointer rounded-md border border-white/15 bg-slate-800/80 px-1.5 py-1 text-[9px] font-semibold text-slate-200 transition hover:bg-slate-700"
-            >
-              +1 Wagon
-            </button>
-            <button
-              type="button"
-              onClick={dispatchTrain}
-              className="cursor-pointer rounded-md bg-emerald-400 px-1.5 py-1 text-[9.5px] font-bold text-slate-950 shadow transition hover:bg-emerald-300 active:scale-[0.98]"
-            >
-              Dispatch
-            </button>
+
+          <div className="space-y-1">
+            {trains.map((tr) => {
+              const free = tr.totalWagons - tr.loadedCount;
+              const pct = Math.round((tr.loadedCount / tr.totalWagons) * 100);
+              const isSel = selectedEntity?.kind === 'rail' && selectedEntity.id === tr.id;
+              const barColor =
+                tr.status === 'DEPARTING'
+                  ? '#10b981'
+                  : tr.status === 'NEAR FULL'
+                    ? '#f59e0b'
+                    : '#22d3ee';
+              const badgeCls =
+                tr.status === 'DEPARTING'
+                  ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                  : tr.status === 'NEAR FULL'
+                    ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                    : tr.status === 'ARRIVING'
+                      ? 'border-cyan-400/40 bg-cyan-500/20 text-cyan-200'
+                      : 'border-sky-400/40 bg-sky-500/20 text-sky-200';
+
+              return (
+                <div
+                  key={tr.id}
+                  className={`rounded-md border p-1 transition ${
+                    isSel
+                      ? 'border-cyan-400/60 bg-cyan-500/20'
+                      : 'border-white/10 bg-slate-900/75 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedEntity({ kind: 'rail', id: tr.id });
+                        const lp = liveTrainLocos.get(tr.id);
+                        if (lp) {
+                          flyToPose({
+                            position: [lp.x + 26, lp.y + 18, lp.z + 28],
+                            target: [lp.x - 4, 1.5, lp.z - 12],
+                          });
+                        } else {
+                          flyToPose({ position: [102, 24, 68], target: [70, 2, 14] });
+                        }
+                      }}
+                      className="min-w-0 flex-1 cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-1">
+                        <span className="text-[9.5px] font-bold text-white">{tr.id}</span>
+                        <span className="truncate text-[8.5px] text-slate-300">· {tr.destination}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-mono-tech text-[8.5px]">
+                        <span className="text-slate-300">
+                          {tr.loadedCount}/{tr.totalWagons} TEU
+                        </span>
+                        <span className="font-bold text-emerald-300">{free} Free</span>
+                        <span className={`rounded border px-1 py-0 text-[7.5px] font-bold ${badgeCls}`}>
+                          {tr.status}
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={tr.status === 'DEPARTING' || tr.status === 'ARRIVING'}
+                      onClick={() => dispatchTrain(tr.id)}
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-bold transition ${
+                        tr.status === 'DEPARTING' || tr.status === 'ARRIVING'
+                          ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+                          : 'cursor-pointer bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                      }`}
+                    >
+                      Dispatch
+                    </button>
+                  </div>
+                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-950">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${pct}%`, backgroundColor: barColor }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>

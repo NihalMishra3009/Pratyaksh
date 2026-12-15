@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer, OrbitControls, PerformanceMonitor, Sky } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls, PerformanceMonitor } from '@react-three/drei';
 import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing';
 import { ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
@@ -20,7 +20,9 @@ import { Step3Ships, EXTRA_SHIPS_INFO, liveVesselPoses } from './step3/Step3Ship
 import { Step3StsCranes } from './step3/Step3StsCranes';
 import { Step3FleetAndSplines } from './step3/Step3FleetAndSplines';
 import { Step3FreightTrain } from './step3/Step3FreightTrain';
+import { liveTruckTelemetry } from './step3/step3Sync';
 import { LandUseZones3D } from './LandUseZones3D';
+import { PortCallouts3D } from './PortCallouts3D';
 
 const _desiredPos = new THREE.Vector3();
 const _desiredTarget = new THREE.Vector3();
@@ -142,6 +144,60 @@ function PerfAndSimDriver() {
   return null;
 }
 
+/** Crisp glowing cyan wireframe cage highlighting any selected ISO container (Yard, Truck, Ship, or Train) */
+function SelectedContainerHighlighter() {
+  const selectedContainer = usePortStore((s) => s.selectedContainer);
+  const groupRef = useRef<THREE.Group>(null);
+  const edgesGeo = useMemo(() => {
+    const box = new THREE.BoxGeometry(0.56, 0.40, 1.48);
+    const edges = new THREE.EdgesGeometry(box);
+    box.dispose();
+    return edges;
+  }, []);
+
+  useFrame((state) => {
+    const g = groupRef.current;
+    if (!g) return;
+    const sc = usePortStore.getState().selectedContainer;
+    if (!sc) {
+      g.visible = false;
+      return;
+    }
+    if (sc.carrierKind === 'truck') {
+      const live = liveTruckTelemetry.get(sc.carrierId);
+      if (live && live.isLoaded) {
+        g.visible = true;
+        g.position.set(live.x, live.y + 0.51, live.z);
+        g.rotation.set(0, live.rotY, 0);
+      } else {
+        g.visible = false;
+      }
+    } else if (sc.worldPos) {
+      g.visible = true;
+      g.position.set(sc.worldPos[0], sc.worldPos[1], sc.worldPos[2]);
+      g.rotation.set(0, sc.rotY ?? 0, 0);
+    } else {
+      g.visible = false;
+    }
+    const pulse = 1.0 + Math.sin(state.clock.elapsedTime * 5.0) * 0.03;
+    g.scale.setScalar(pulse);
+  });
+
+  if (!selectedContainer) return null;
+
+  return (
+    <group ref={groupRef} renderOrder={20}>
+      <lineSegments geometry={edgesGeo}>
+        <lineBasicMaterial color="#22d3ee" toneMapped={false} />
+      </lineSegments>
+      <mesh>
+        <boxGeometry args={[0.53, 0.37, 1.45]} />
+        <meshBasicMaterial color="#22d3ee" transparent opacity={0.22} depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group>
+  );
+}
+
 export function PortScene3D() {
   const initialPose = CAMERA_PRESETS.free.pose;
 
@@ -161,7 +217,7 @@ export function PortScene3D() {
     }))
   );
 
-  const dprRef = useRef(1.25);
+  const [dpr, setDpr] = useState(1.1);
 
   const selectedSectionId =
     selectedEntity?.kind === 'terminal' ? selectedEntity.id : null;
@@ -179,7 +235,7 @@ export function PortScene3D() {
         return;
       }
       if (id === 'SEC-C') {
-        setSelectedEntity({ kind: 'rail', id: 'RAIL-01' });
+        setSelectedEntity({ kind: 'rail', id: 'TRAIN-01' });
         return;
       }
       setSelectedEntity({ kind: 'terminal', id });
@@ -260,11 +316,11 @@ export function PortScene3D() {
   return (
     <Canvas
       shadows
-      dpr={dprRef.current}
+      dpr={dpr}
       camera={{
         position: initialPose.position,
         fov: 42,
-        near: 0.4,
+        near: 1.0,
         far: 4500,
       }}
       gl={{
@@ -277,18 +333,7 @@ export function PortScene3D() {
       className="h-full w-full"
     >
       <color attach="background" args={[nightMode ? '#060e1f' : '#c4d8e8']} />
-      <fogExp2 attach="fog" args={[nightMode ? '#081428' : '#c4d8e8', nightMode ? 0.00095 : 0.00078]} />
-
-      {!nightMode && (
-        <Sky
-          distance={450000}
-          sunPosition={[140, 82, -85]}
-          turbidity={4.2}
-          rayleigh={1.15}
-          mieCoefficient={0.005}
-          mieDirectionalG={0.82}
-        />
-      )}
+      <fogExp2 attach="fog" args={[nightMode ? '#081428' : '#c8dced', nightMode ? 0.00095 : 0.00072]} />
       <Environment resolution={64} environmentIntensity={nightMode ? 0.35 : 0.55}>
         <Lightformer
           form="rect"
@@ -315,23 +360,23 @@ export function PortScene3D() {
         intensity={nightMode ? 1.15 : 2.8}
         color={nightMode ? '#8eb8f0' : '#fff0d4'}
         castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-145}
-        shadow-camera-right={185}
-        shadow-camera-top={205}
-        shadow-camera-bottom={-195}
+        shadow-mapSize={[1536, 1536]}
+        shadow-camera-left={-125}
+        shadow-camera-right={115}
+        shadow-camera-top={165}
+        shadow-camera-bottom={-165}
         shadow-camera-near={20}
-        shadow-camera-far={650}
+        shadow-camera-far={620}
         shadow-bias={-0.0003}
         shadow-normalBias={0.04}
       />
 
       <PerformanceMonitor
         onDecline={() => {
-          dprRef.current = 1.0;
+          setDpr(0.85);
         }}
         onIncline={() => {
-          dprRef.current = 1.35;
+          setDpr(1.15);
         }}
       />
 
@@ -369,26 +414,28 @@ export function PortScene3D() {
       {/* Step 3 Operational Ships, 9 JNPT STS Cranes, ITV Fleet & 16-Wagon Freight Train */}
       {layers.docks && <Step3Ships onSelectShip={handleSelectVessel} />}
       {layers.cranes && <Step3StsCranes onSelectCrane={handleSelectCrane} />}
-      {layers.vehicles && <Step3FleetAndSplines showSplines={layers.splines} />}
+      {layers.vehicles && <Step3FleetAndSplines />}
       {layers.rail && (
-        <Step3FreightTrain onSelectRail={() => setSelectedEntity({ kind: 'rail', id: 'RAIL-01' })} />
+        <Step3FreightTrain onSelectRail={(trainId) => setSelectedEntity({ kind: 'rail', id: trainId || 'TRAIN-01' })} />
       )}
 
       {nightMode && <NightLighting3D />}
       <LandUseZones3D onSelectZone={handleSelectZone} />
+      <PortCallouts3D />
+      <SelectedContainerHighlighter />
 
       {/* Lightweight Contact Shadows (N8AO halfRes), Selective Bloom & ACES Filmic */}
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO
           halfRes
-          aoSamples={6}
-          denoiseSamples={4}
-          aoRadius={2.4}
+          aoSamples={3}
+          denoiseSamples={2}
+          aoRadius={2.0}
           distanceFalloff={1.2}
-          intensity={nightMode ? 1.5 : 2.1}
+          intensity={nightMode ? 1.35 : 1.85}
           quality="performance"
         />
-        <Bloom mipmapBlur luminanceThreshold={nightMode ? 1.02 : 1.2} intensity={nightMode ? 0.72 : 0.45} />
+        <Bloom mipmapBlur levels={3} luminanceThreshold={nightMode ? 1.05 : 1.35} intensity={nightMode ? 0.65 : 0.35} />
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
       </EffectComposer>
     </Canvas>

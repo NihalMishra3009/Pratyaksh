@@ -8,6 +8,7 @@ import { EntityInspectorCard } from './components/hud/EntityInspectorCard';
 import { LandUseLegendOverlay } from './components/hud/LandUseLegendOverlay';
 import { IndiaMapOverlay } from './components/hud/IndiaMapOverlay';
 import { CompareModal } from './components/hud/CompareModal';
+import { PortCalloutsOverlay } from './components/hud/PortCalloutsOverlay';
 
 export function App() {
   return (
@@ -16,6 +17,9 @@ export function App() {
       <div className="absolute inset-0 z-0">
         <PortScene3D />
       </div>
+
+      {/* Zero-Lag Floating Telemetry Overlay */}
+      <PortCalloutsOverlay />
 
       {/* Fixed Translucent Dark-Glass Command HUD (zero edge clipping at 1366x768 & 1440x900) */}
       <TopCommandBar />

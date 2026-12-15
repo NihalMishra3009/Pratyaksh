@@ -1,9 +1,15 @@
-import { EyeOff, Navigation, Truck, X } from 'lucide-react';
-import { getRouteTargetForCategory, localToWorldXZ, usePortStore } from '../../store/usePortStore';
+import { useEffect, useState } from 'react';
+import { Anchor, Box, EyeOff, Navigation, Package, Ship, Train, Truck, X } from 'lucide-react';
+import { localToWorldXZ, usePortStore } from '../../store/usePortStore';
+import {
+  buildDeterministicContainerManifest,
+  buildVesselContainerManifestList,
+} from '../../utils/containerManifest';
 import { TERMINAL_SPECS } from '../../utils/gisProjection';
 import { ALL_BASE_SECTIONS } from '../three/base/jnpaBaseSections';
 import { JNPT_MASTER_ZONES } from '../three/LandUseZones3D';
 import { EXTRA_SHIPS_INFO, liveVesselPoses } from '../three/step3/Step3Ships';
+import { liveTrainLocos, liveTruckTelemetry } from '../three/step3/step3Sync';
 
 export function EntityInspectorCard() {
   const sel = usePortStore((s) => s.selectedEntity);
@@ -13,6 +19,496 @@ export function EntityInspectorCard() {
 
 function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof usePortStore.getState>['selectedEntity']> }) {
   const state = usePortStore();
+  const [, setLivePulse] = useState(0);
+
+  useEffect(() => {
+    if (sel.kind !== 'vehicle' && sel.kind !== 'vessel') return;
+    const id = setInterval(() => setLivePulse((n) => (n + 1) % 1000), 400);
+    return () => clearInterval(id);
+  }, [sel.kind]);
+
+  // Individual ISO Container Manifest Card (Yard, ITV Truck, Freight Train, or Ship Deck)
+  if (sel.kind === 'container' && state.selectedContainer) {
+    const c = state.selectedContainer;
+    const liveTruck = c.carrierKind === 'truck' ? liveTruckTelemetry.get(c.carrierId) : null;
+    const focusX = liveTruck ? liveTruck.x : c.worldPos?.[0] ?? 10;
+    const focusY = liveTruck ? liveTruck.y + 0.6 : c.worldPos?.[1] ?? 1.5;
+    const focusZ = liveTruck ? liveTruck.z : c.worldPos?.[2] ?? 0;
+
+    return (
+      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <Package className="h-3.5 w-3.5 text-cyan-300" />
+              <span className="font-mono-tech text-xs font-extrabold tracking-wide text-white">{c.isoNumber}</span>
+            </div>
+            <div className="mt-0.5 text-[10px] font-medium text-cyan-300">
+              {c.brandLabel} · {c.sizeType}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setSelectedEntity(null)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2.5 rounded-lg border border-cyan-400/25 bg-cyan-500/10 px-2.5 py-1.5">
+          <div className="text-[8.5px] font-semibold uppercase tracking-wider text-cyan-300">Cargo Contents</div>
+          <div className="mt-0.5 text-[11px] font-bold text-white">{c.contents}</div>
+          <div className="mt-0.5 text-[9.5px] text-slate-300">{c.category}</div>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Gross Weight</div>
+            <div className="font-mono-tech text-[10.5px] font-bold text-white">{c.grossWeightMt}</div>
+          </div>
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Customs Seal ID</div>
+            <div className="font-mono-tech text-[10.5px] font-bold text-emerald-300">{c.sealId}</div>
+          </div>
+        </div>
+
+        <div className="mt-2 rounded-md border border-white/10 bg-slate-800/60 px-2 py-1.5">
+          <div className="text-[8px] uppercase text-slate-400">Current Location / Carrier</div>
+          <div className="mt-0.5 text-[10px] font-semibold text-white">{c.locationText}</div>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              state.flyToPose({
+                position: [focusX + 8.5, focusY + 6.5, focusZ + 8.5],
+                target: [focusX, focusY, focusZ],
+              })
+            }
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+          >
+            <Navigation className="h-3 w-3" />
+            Focus Box
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (c.carrierKind === 'truck') {
+                state.setSelectedEntity({ kind: 'vehicle', id: c.carrierId });
+              } else if (c.carrierKind === 'ship') {
+                state.setSelectedEntity({ kind: 'vessel', id: c.carrierId });
+              } else if (c.carrierKind === 'train') {
+                state.setSelectedEntity({ kind: 'rail', id: c.carrierId || 'TRAIN-01' });
+              } else if (c.carrierId === 'BMCT') {
+                state.setSelectedEntity({ kind: 'terminal', id: 'BMCT' });
+              } else {
+                state.setSelectedEntity({ kind: 'block', id: c.carrierId });
+              }
+            }}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-white/15 bg-slate-800/80 px-2 py-1 text-[10px] font-semibold text-slate-200 transition hover:bg-slate-700"
+          >
+            <Box className="h-3 w-3" />
+            Inspect Carrier
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Enhanced Vessel & Cargo Manifest Card with Import/Export Progress & Clickable Container List
+  if (sel.kind === 'vessel') {
+    const v = state.vessels.find((item) => item.id === sel.id);
+    const ex = !v ? EXTRA_SHIPS_INFO[sel.id] : null;
+    if (!v && !ex) return null;
+
+    const shipName = v?.name ?? ex!.name;
+    const sizeClass = v?.sizeClass ?? ex!.sizeClass;
+    const cargoCategory = (v?.cargoCategory ?? ex!.cargoCategory) as Parameters<typeof buildVesselContainerManifestList>[2];
+    const berthLabel = v?.berthLabel ?? ex!.berthLabel;
+    const teu = v?.teu ?? ex!.teu;
+    const unloadPct = Math.round(v?.unloadedPct ?? ex!.unloadedPct);
+    const exportPct = Math.round(v?.exportLoadedPct ?? Math.min(100, unloadPct + 8));
+    const status = v?.status ?? ex!.status;
+    const imo = v?.imo ?? (sel.id === 'BMCT-V1' ? 'IMO 9882104' : sel.id === 'BMCT-V2' ? 'IMO 9819220' : 'IMO 9743118');
+    const flag = v?.flag ?? 'India';
+    const livePose = liveVesselPoses.get(sel.id);
+    const camPose = livePose
+      ? { position: [livePose.x + 18, 12, livePose.z + 18] as [number, number, number], target: [livePose.x, 1.5, livePose.z] as [number, number, number] }
+      : v?.cameraPose ?? null;
+
+    const manifestList = buildVesselContainerManifestList(sel.id, sizeClass, cargoCategory);
+    const freeCompatibleDock =
+      v && v.status === 'ARRIVING'
+        ? state.docks.find((d) => !d.assignedVesselId && (v.sizeClass === 'SMALL' || d.sizeClass === 'BIG'))
+        : null;
+
+    return (
+      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <Ship className="h-3.5 w-3.5 text-cyan-300" />
+              <span className="text-xs font-bold text-white">{shipName}</span>
+            </div>
+            <div className="mt-0.5 font-mono-tech text-[9.5px] font-medium text-cyan-300">
+              {imo} · Flag: {flag} · {sizeClass}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setSelectedEntity(null)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Assigned Dock / Zone</div>
+            <div className="truncate font-mono-tech text-[10px] font-bold text-white">{berthLabel}</div>
+          </div>
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Status / Volume</div>
+            <div className="font-mono-tech text-[10px] font-bold text-emerald-300">
+              {status} · {teu} TEU
+            </div>
+          </div>
+        </div>
+
+        {/* Dual Import Unload & Export Fill Progress Bars */}
+        <div className="mt-2 space-y-1.5 rounded-lg border border-white/10 bg-slate-900/75 p-2">
+          <div>
+            <div className="flex justify-between text-[9px]">
+              <span className="text-slate-300">Import Unload</span>
+              <span className="font-mono-tech font-bold text-cyan-300">
+                {Math.round((teu * unloadPct) / 100)} / {teu} TEU ({unloadPct}%)
+              </span>
+            </div>
+            <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="h-full rounded-full bg-cyan-400 transition-all duration-300" style={{ width: `${unloadPct}%` }} />
+            </div>
+          </div>
+          <div>
+            <div className="flex justify-between text-[9px]">
+              <span className="text-slate-300">Export Load Fill</span>
+              <span className="font-mono-tech font-bold text-emerald-300">{exportPct}%</span>
+            </div>
+            <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="h-full rounded-full bg-emerald-400 transition-all duration-300" style={{ width: `${exportPct}%` }} />
+            </div>
+          </div>
+        </div>
+
+        {/* Scrollable Carrying Containers Manifest (Click any container!) */}
+        <div className="mt-2">
+          <div className="mb-1 flex items-center justify-between text-[9px] font-bold uppercase text-slate-300">
+            <span>Carrying Containers ({manifestList.length})</span>
+            <span className="text-[8.5px] text-cyan-300">Click to inspect</span>
+          </div>
+          <div className="max-h-32 space-y-1 overflow-y-auto hud-scroll pr-1">
+            {manifestList.map((mc) => (
+              <button
+                key={mc.id}
+                type="button"
+                onClick={() =>
+                  state.selectContainer({
+                    ...mc,
+                    worldPos: livePose ? [livePose.x, 2.6, livePose.z] : [0, 2, 0],
+                    rotY: livePose?.rotY ?? 0,
+                  })
+                }
+                className="flex w-full cursor-pointer items-center justify-between rounded border border-white/10 bg-slate-800/60 px-2 py-1 text-left transition hover:border-cyan-400/50 hover:bg-cyan-500/15"
+              >
+                <div>
+                  <div className="font-mono-tech text-[9.5px] font-bold text-white">{mc.isoNumber}</div>
+                  <div className="text-[8.5px] text-slate-400">{mc.contents}</div>
+                </div>
+                <span className="font-mono-tech text-[8.5px] text-cyan-300">{mc.locationText.split('·')[0]}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-2 flex gap-1.5">
+          {camPose && (
+            <button
+              type="button"
+              onClick={() => state.flyToPose(camPose)}
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+            >
+              <Navigation className="h-3 w-3" />
+              Focus Ship
+            </button>
+          )}
+          {v && v.status === 'BERTHED' && (
+            <button
+              type="button"
+              onClick={() => state.departVessel(v.id)}
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/25 px-2 py-1 text-[10px] font-bold text-amber-200 transition hover:bg-amber-500/40"
+            >
+              <Anchor className="h-3 w-3" />
+              Depart to Ocean
+            </button>
+          )}
+          {v && v.status === 'ARRIVING' && freeCompatibleDock && (
+            <button
+              type="button"
+              onClick={() => state.assignVesselToDock(v.id, freeCompatibleDock.id)}
+              className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg bg-emerald-400 px-2 py-1 text-[10px] font-bold text-slate-950 transition hover:bg-emerald-300"
+            >
+              Assign {freeCompatibleDock.id}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Enhanced Live ITV Truck Inspector Card (links directly to Carrying Container Manifest!)
+  if (sel.kind === 'vehicle') {
+    const v = state.vehicles.find((item) => item.id === sel.id);
+    if (!v) return null;
+    const live = liveTruckTelemetry.get(v.id);
+    const isLoaded = live?.isLoaded ?? false;
+
+    return (
+      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <Truck className="h-3.5 w-3.5 text-cyan-300" />
+              <span className="text-xs font-bold text-white">Terminal Tractor {v.id}</span>
+            </div>
+            <div className="mt-0.5 text-[10px] font-medium text-cyan-300">
+              {v.coDriver === 'Auto-Assist' ? 'AGV Autonomous Assist' : `Driver: ${v.driver}`} · {v.assignedCrane}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setSelectedEntity(null)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Live Speed</div>
+            <div className="font-mono-tech text-[10.5px] font-bold text-emerald-300">
+              {live?.speedKmh ?? 0} km/h
+            </div>
+          </div>
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Destination</div>
+            <div className="font-mono-tech text-[10.5px] font-bold text-white">{live?.destination ?? v.destination}</div>
+          </div>
+          <div className="col-span-2 rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Current Route Stage</div>
+            <div className="text-[10px] font-semibold text-white">{live?.stage ?? v.status}</div>
+          </div>
+        </div>
+
+        {/* Clickable Carrying Container Button */}
+        <div className="mt-2 rounded-lg border border-cyan-400/30 bg-cyan-500/12 p-2">
+          <div className="text-[8.5px] font-semibold uppercase text-cyan-300">Carrying Container</div>
+          {isLoaded && live ? (
+            <button
+              type="button"
+              onClick={() =>
+                state.selectContainer(
+                  buildDeterministicContainerManifest({
+                    id: live.containerId,
+                    brand: live.brand,
+                    category: live.category,
+                    carrierKind: 'truck',
+                    carrierId: v.id,
+                    locationText: `Carried by ${v.id} → ${live.destination}`,
+                    worldPos: [live.x, live.y + 0.51, live.z],
+                    rotY: live.rotY,
+                  })
+                )
+              }
+              className="mt-1 flex w-full cursor-pointer items-center justify-between rounded bg-slate-900/70 px-2 py-1 text-left transition hover:bg-cyan-500/20"
+            >
+              <span className="font-mono-tech text-[10.5px] font-bold text-white">{live.containerIso}</span>
+              <span className="text-[9px] font-semibold text-cyan-300">Inspect →</span>
+            </button>
+          ) : (
+            <div className="mt-0.5 font-mono-tech text-[10px] text-slate-400">Empty Skeletal Chassis (Returning)</div>
+          )}
+        </div>
+
+        {live && (
+          <button
+            type="button"
+            onClick={() =>
+              state.flyToPose({
+                position: [live.x + 11, live.y + 8, live.z + 11],
+                target: [live.x, live.y + 0.5, live.z],
+              })
+            }
+            className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+          >
+            <Navigation className="h-3 w-3" />
+            Focus Camera on Truck
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // Ship-Style Train & Rake Manifest Card with Live Space & Scrollable Wagon #01..#16 Carrying Containers
+  if (sel.kind === 'rail') {
+    const tr =
+      state.trains.find((item) => item.id === sel.id) ||
+      state.trains[0];
+    if (!tr) return null;
+
+    const freeSlots = tr.totalWagons - tr.loadedCount;
+    const occPct = Math.round((tr.loadedCount / tr.totalWagons) * 100);
+    const totalWeightMt = tr.wagons
+      .reduce((acc, w) => {
+        if (!w.container) return acc;
+        return acc + (parseFloat(w.container.grossWeightMt) || 24.0);
+      }, 0)
+      .toFixed(1);
+
+    const lp = liveTrainLocos.get(tr.id);
+    const camPose = lp
+      ? {
+          position: [lp.x + 26, lp.y + 18, lp.z + 28] as [number, number, number],
+          target: [lp.x - 4, 1.5, lp.z - 12] as [number, number, number],
+        }
+      : { position: [102, 24, 68] as [number, number, number], target: [70, 2, 14] as [number, number, number] };
+
+    return (
+      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-emerald-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <Train className="h-3.5 w-3.5 text-emerald-300" />
+              <span className="text-xs font-bold text-white">
+                {tr.id} · {tr.corridorCode} ({tr.destination})
+              </span>
+            </div>
+            <div className="mt-0.5 font-mono-tech text-[9.5px] font-medium text-emerald-300">
+              Track 0{tr.trackNumber} · {tr.locoClass} · 25kV OHE
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setSelectedEntity(null)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Occupied / Free</div>
+            <div className="font-mono-tech text-[10px] font-bold text-white">
+              {tr.loadedCount} / {tr.totalWagons} TEU · <span className="text-emerald-300">{freeSlots} Free</span>
+            </div>
+          </div>
+          <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
+            <div className="text-[8px] uppercase text-slate-400">Cargo Weight / Status</div>
+            <div className="font-mono-tech text-[10px] font-bold text-cyan-300">
+              {totalWeightMt} MT · {tr.status}
+            </div>
+          </div>
+        </div>
+
+        {/* Live Rake Load Progress Bar */}
+        <div className="mt-2 rounded-lg border border-white/10 bg-slate-900/75 p-2">
+          <div className="flex justify-between text-[9px]">
+            <span className="text-slate-300">Active RMG Rake Deployment</span>
+            <span className="font-mono-tech font-bold text-emerald-300">{occPct}% Loaded</span>
+          </div>
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+              style={{ width: `${occPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Scrollable Wagon #01..#16 Carrying Containers */}
+        <div className="mt-2">
+          <div className="mb-1 flex items-center justify-between text-[9px] font-bold uppercase text-slate-300">
+            <span>Wagon Rake Manifest (#01–#16)</span>
+            <span className="text-[8.5px] text-emerald-300">Click box to inspect</span>
+          </div>
+          <div className="max-h-36 space-y-1 overflow-y-auto hud-scroll pr-1">
+            {tr.wagons.map((slot) =>
+              slot.container ? (
+                <button
+                  key={slot.wagonIndex}
+                  type="button"
+                  onClick={() =>
+                    state.selectContainer({
+                      ...slot.container!,
+                      worldPos: lp ? [lp.x, 1.2, lp.z - 6] : [68, 1.2, 18],
+                      rotY: lp?.rotY ?? 0,
+                    })
+                  }
+                  className="flex w-full cursor-pointer items-center justify-between rounded border border-white/10 bg-slate-800/65 px-2 py-1 text-left transition hover:border-emerald-400/50 hover:bg-emerald-500/15"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="flex items-center gap-1.5 font-mono-tech text-[9.5px] font-bold text-white">
+                      <span>{slot.container.isoNumber}</span>
+                      <span className="text-[8px] font-semibold text-cyan-300">{slot.container.brand.toUpperCase()}</span>
+                    </div>
+                    <div className="truncate text-[8.5px] text-slate-400">
+                      {slot.container.contents} · {slot.container.grossWeightMt}
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono-tech text-[8.5px] font-bold text-emerald-300">
+                    #{String(slot.wagonIndex).padStart(2, '0')}
+                  </span>
+                </button>
+              ) : (
+                <div
+                  key={slot.wagonIndex}
+                  className="flex items-center justify-between rounded border border-dashed border-white/10 bg-slate-900/50 px-2 py-1 text-[8.5px] text-slate-500"
+                >
+                  <span>[Empty Wagon Slot — Awaiting Crane]</span>
+                  <span className="font-mono-tech">#{String(slot.wagonIndex).padStart(2, '0')}</span>
+                </div>
+              )
+            )}
+          </div>
+        </div>
+
+        <div className="mt-2 flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => state.flyToPose(camPose)}
+            className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+          >
+            <Navigation className="h-3 w-3" />
+            Focus Train
+          </button>
+          <button
+            type="button"
+            disabled={tr.status === 'DEPARTING' || tr.status === 'ARRIVING'}
+            onClick={() => state.dispatchTrain(tr.id)}
+            className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition ${
+              tr.status === 'DEPARTING' || tr.status === 'ARRIVING'
+                ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+                : 'cursor-pointer bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+            }`}
+          >
+            🚂 Dispatch Train Now
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Enhanced Warehouse Interior Capacity & X-Ray Panel
   if (sel.kind === 'warehouse') {
@@ -131,36 +627,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
   let details: { label: string; value: string }[] = [];
   let flyPose: { position: [number, number, number]; target: [number, number, number] } | null = null;
 
-  if (sel.kind === 'vessel') {
-    const v = state.vessels.find((item) => item.id === sel.id);
-    if (v) {
-      const route = getRouteTargetForCategory(v.cargoCategory, state.warehouses, state.blocks, state.whatIf.railPriority);
-      title = v.name;
-      subtitle = `${v.sizeClass} · ${v.berthLabel}`;
-      details = [
-        { label: 'Cargo Category', value: v.cargoCategory },
-        { label: 'Route Target', value: route.label },
-        { label: 'Volume / Unloaded', value: `${v.teu} TEU · ${Math.round(v.unloadedPct)}%` },
-        { label: 'Status', value: v.status },
-      ];
-      flyPose = v.cameraPose;
-    } else {
-      const ex = EXTRA_SHIPS_INFO[sel.id];
-      if (!ex) return null;
-      title = ex.name;
-      subtitle = `${ex.sizeClass} · ${ex.berthLabel}`;
-      details = [
-        { label: 'Cargo Category', value: ex.cargoCategory },
-        { label: 'Vessel ID', value: sel.id },
-        { label: 'Volume / Progress', value: `${ex.teu} TEU · ${ex.unloadedPct}%` },
-        { label: 'Status', value: ex.status },
-      ];
-      const pose = liveVesselPoses.get(sel.id);
-      if (pose) {
-        flyPose = { position: [pose.x + 18, 12, pose.z + 18], target: [pose.x, 1.5, pose.z] };
-      }
-    }
-  } else if (sel.kind === 'dock') {
+  if (sel.kind === 'dock') {
     const d = state.docks.find((item) => item.id === sel.id);
     if (!d) return null;
     const assigned = state.vessels.find((v) => v.id === d.assignedVesselId);
@@ -207,17 +674,6 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
       { label: 'Linked Fleet', value: c.assignedVehicleId },
     ];
     flyPose = { position: [c.x + 14, 14, c.z + 14], target: [c.x, 4, c.z] };
-  } else if (sel.kind === 'vehicle') {
-    const v = state.vehicles.find((item) => item.id === sel.id);
-    if (!v) return null;
-    title = `Tractor ${v.id} (#${v.cabNumber})`;
-    subtitle = `${v.status} · ${v.assignedCrane} → ${v.destination}`;
-    details = [
-      { label: 'Driver', value: v.driver },
-      { label: 'Cargo Category', value: v.cargoCategory },
-      { label: 'Fuel Level', value: `${v.fuelPct}%` },
-      { label: 'Box Brand', value: v.cargoBrand.toUpperCase() },
-    ];
   } else if (sel.kind === 'block') {
     const b = state.blocks.find((item) => item.id === sel.id);
     if (!b) return null;
@@ -231,16 +687,6 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
       { label: 'Congestion', value: `+${state.whatIf.yardCongestion}%` },
     ];
     flyPose = { position: [b.xCenter + 12, 14, b.zCenter + 22], target: [b.xCenter, 2, b.zCenter] };
-  } else if (sel.kind === 'rail') {
-    title = 'JNPT Multi-Track ICD Rail Terminal';
-    subtitle = 'WAG-9 Electric Rake · 25kV OHE · 3 RMGs';
-    details = [
-      { label: 'Wagons Loaded', value: `${state.railLoadedWagons}/${state.railTotalWagons} TEU` },
-      { label: 'Active Track', value: 'Siding 03 · 1,676mm' },
-      { label: 'Dispatches', value: `${state.trainDispatchCount} Rakes` },
-      { label: 'Corridor', value: state.whatIf.railPriority ? 'DFC Express' : 'Panvel Mainline' },
-    ];
-    flyPose = { position: [102, 24, 68], target: [70, 2, 14] };
   } else if (sel.kind === 'zone') {
     const z = JNPT_MASTER_ZONES.find((item) => item.code === sel.id);
     if (!z) return null;
@@ -292,24 +738,6 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
           <Navigation className="h-3 w-3" />
           Focus Camera
         </button>
-      )}
-      {sel.kind === 'rail' && (
-        <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => state.loadRailWagon()}
-            className="cursor-pointer rounded-lg border border-white/15 bg-slate-800/80 px-2 py-1 text-[10px] font-semibold text-slate-200 transition hover:bg-slate-700"
-          >
-            + Load Wagon
-          </button>
-          <button
-            type="button"
-            onClick={() => state.dispatchTrain()}
-            className="cursor-pointer rounded-lg bg-emerald-400 px-2 py-1 text-[10px] font-bold text-slate-950 transition hover:bg-emerald-300"
-          >
-            🚂 Dispatch Rake
-          </button>
-        </div>
       )}
     </div>
   );

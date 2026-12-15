@@ -2,6 +2,33 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
+const SKY_DOME_VERT = /* glsl */ `
+  varying vec3 vDir;
+  void main() {
+    vDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const SKY_DOME_FRAG = /* glsl */ `
+  uniform vec3 uZenith;
+  uniform vec3 uMid;
+  uniform vec3 uHorizon;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  varying vec3 vDir;
+  void main() {
+    float h = clamp(vDir.y, 0.0, 1.0);
+    vec3 sky = mix(uHorizon, uMid, smoothstep(0.0, 0.24, h));
+    sky = mix(sky, uZenith, smoothstep(0.18, 0.85, h));
+    float sunCos = max(dot(normalize(vDir), normalize(uSunDir)), 0.0);
+    float halo = pow(sunCos, 16.0) * 0.26;
+    float disc = smoothstep(0.9993, 0.99985, sunCos) * 1.4;
+    sky += uSunColor * (halo + disc);
+    gl_FragColor = vec4(sky, 1.0);
+  }
+`;
+
 const BIRD_VERT = /* glsl */ `
   uniform float uTime;
   attribute float aPhase;
@@ -164,6 +191,18 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
     return g;
   }, []);
 
+  const skyUniforms = useMemo(
+    () => ({
+      uZenith: { value: new THREE.Color('#1e62b5') },
+      uMid: { value: new THREE.Color('#64a5e4') },
+      uHorizon: { value: new THREE.Color('#d8e8f5') },
+      uSunDir: { value: new THREE.Vector3(140, 82, -85).normalize() },
+      uSunColor: { value: new THREE.Color('#fff4d8') },
+    }),
+    []
+  );
+  const skyMatRef = useRef<THREE.ShaderMaterial>(null);
+
   const birdRef = useRef<THREE.InstancedMesh>(null);
   const cloudRef = useRef<THREE.InstancedMesh>(null);
   const birdMatRef = useRef<THREE.ShaderMaterial>(null);
@@ -171,6 +210,15 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
   useLayoutEffect(() => {
     if (birdMatRef.current) {
       birdMatRef.current.uniforms.uColor.value.set(nightMode ? '#94a3b8' : '#f8fafc');
+    }
+    if (skyMatRef.current) {
+      skyMatRef.current.uniforms.uZenith.value.set(nightMode ? '#030816' : '#1e62b5');
+      skyMatRef.current.uniforms.uMid.value.set(nightMode ? '#081834' : '#64a5e4');
+      skyMatRef.current.uniforms.uHorizon.value.set(nightMode ? '#0d2242' : '#d8e8f5');
+      skyMatRef.current.uniforms.uSunDir.value
+        .set(nightMode ? -95 : 140, nightMode ? 72 : 82, nightMode ? -105 : -85)
+        .normalize();
+      skyMatRef.current.uniforms.uSunColor.value.set(nightMode ? '#cbdcf7' : '#fff4d8');
     }
   }, [nightMode]);
 
@@ -218,7 +266,21 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
 
   return (
     <group name="AtmosphereAndWildlife">
-      {/* 42 GPU-Flapping Coastal Seabirds */}
+      {/* 360° Rayleigh/Mie Coastal Atmospheric Sky Dome */}
+      <mesh renderOrder={-10}>
+        <sphereGeometry args={[2100, 32, 18]} />
+        <shaderMaterial
+          ref={skyMatRef}
+          vertexShader={SKY_DOME_VERT}
+          fragmentShader={SKY_DOME_FRAG}
+          uniforms={skyUniforms}
+          side={THREE.BackSide}
+          depthWrite={false}
+          fog={false}
+        />
+      </mesh>
+
+      {/* GPU-Flapping Coastal Seabirds */}
       <instancedMesh ref={birdRef} geometry={birdGeo} args={[undefined, undefined, birdCount]}>
         <shaderMaterial ref={birdMatRef} {...birdShader} />
       </instancedMesh>
@@ -230,7 +292,7 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
           map={cloudTex}
           color={nightMode ? '#6e8bb5' : '#fffaf0'}
           transparent
-          opacity={nightMode ? 0.24 : 0.68}
+          opacity={nightMode ? 0.28 : 0.78}
           depthWrite={false}
         />
       </instancedMesh>

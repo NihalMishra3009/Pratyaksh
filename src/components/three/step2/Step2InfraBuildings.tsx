@@ -3,7 +3,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import { buildPolylineRibbonGeometry } from '../../../utils/gisProjection';
-import { getMinCorridorDistXZ, getRailTransferCorridor, sampleMainlandHillHeight, sampleSmoothCurve2D } from '../base/JnpaBaseMap';
+import { getMinCorridorDistXZ, getRailTransferCorridor, sampleMainlandHillHeight } from '../base/JnpaBaseMap';
+import { buildFilletedPolyline2D, PiecewiseFilletPath } from '../../../utils/roadFillet';
 import {
   getAsphaltRoadTextures,
   getContainerTextureSet,
@@ -57,105 +58,105 @@ export function Step2InfraBuildings({
   const sezBoxPbrB = useMemo(() => getContainerTextureSet('msc'), []);
   const residentialTex = useMemo(() => getResidentialFacadeTexture(), []);
 
-  // Connected feeder roads, SEZ East corridor, & yellow-black medians (zero orphaned road stubs)
+  // Connected divided highway feeders, Rail Transfer Connectors & SEZ East corridor (zero circular stubs)
   const { feederRoadsGeo, roadMediansGeo } = useMemo(() => {
     const rParts: GeometryPart[] = [];
-    // Service lane feeding WH-01..05 pads cleanly along X=39.5 and curving smoothly to Toll Gate Plaza (45, 114)
+    // Service spine feeding WH-01..05 pads cleanly along X=39.5 and merging cleanly at Toll Gate Plaza (45, 114)
     const whLane = buildPolylineRibbonGeometry(
-      sampleSmoothCurve2D(
+      buildFilletedPolyline2D(
         [
           [33, -72],
           [39.5, -72],
-          [39.5, 72],
           [39.5, 96],
           [45, 114],
         ],
-        150,
-        0.25
+        false,
+        2.2
       ),
-      3.5,
+      3.6,
       0.44,
       0.516
     );
     if (whLane) rParts.push({ geo: whLane, pos: [0, 0, 0] });
 
-    // North & South paved aprons connecting warehouse service lane flush into Rail Transfer Lane (0.00m gap!)
+    // North & South paved aprons connecting warehouse service spine flush into Parallel Rail Transfer Lane (zero track overlap)
     const railTx = getRailTransferCorridor();
     const linkN = buildPolylineRibbonGeometry(
-      sampleSmoothCurve2D(
+      buildFilletedPolyline2D(
         [
           [39.5, -72],
-          [56, -72],
+          [55.5, -72],
           railTx.start,
           railTx.pts[3],
         ],
-        64,
-        0.30
+        false,
+        1.9
       ),
-      2.9,
+      3.0,
       0.44,
       0.517
     );
     const linkS = buildPolylineRibbonGeometry(
-      sampleSmoothCurve2D(
+      buildFilletedPolyline2D(
         [
-          [33, 65],
-          [48, 65],
+          [39.5, 65],
+          [48.5, 65],
           railTx.end,
           railTx.pts[railTx.pts.length - 4],
         ],
-        64,
-        0.30
+        false,
+        1.9
       ),
-      2.9,
+      3.0,
       0.44,
       0.517
     );
-    // Clean Truck Parking & Admin Plaza road connector
-    const adminLoop = buildPolylineRibbonGeometry(
-      sampleSmoothCurve2D(
-        [
-          [33, 98],
-          [44, 98],
-          [52, 96],
-          [56, 90],
-        ],
-        40,
-        0.32
-      ),
-      2.8,
+    // Clean rectangular T-junction entry spurs into Admin Plaza & Central Truck Staging Lot (zero circular loop)
+    const adminEntry = buildPolylineRibbonGeometry(
+      [
+        [33, 84],
+        [44.5, 84],
+      ],
+      3.2,
       0.44,
       0.516
     );
-    // East Logistics Corridor serving Custom Office, Tank Farm South Gate, & SEZ internal loop (strictly east of rail)
+    const stagingEntry = buildPolylineRibbonGeometry(
+      [
+        [39.5, 96],
+        [50, 96],
+      ],
+      3.0,
+      0.44,
+      0.516
+    );
+    // East Logistics Corridor serving Custom Office, Tank Farm South Gate, & SEZ rectangular grid (strictly east of rail)
     const sezRoad = buildPolylineRibbonGeometry(
-      sampleSmoothCurve2D(
+      buildFilletedPolyline2D(
         [
           [86, -15],
-          [164, -15],
           [212, -15],
           [212, -62],
           [164, -62],
           [164, -15],
         ],
-        140,
-        0.24
+        false,
+        2.2
       ),
-      2.9,
+      3.0,
       0.48,
       0.565
     );
     // Port Support Road spur serving Fire Station & Substation strictly south of Tank Farm
     const supportRoad = buildPolylineRibbonGeometry(
-      sampleSmoothCurve2D(
+      buildFilletedPolyline2D(
         [
           [86, -15],
-          [86, -4],
-          [88, 2],
+          [86, 2],
           [108, 2],
         ],
-        40,
-        0.28
+        false,
+        1.8
       ),
       2.7,
       0.44,
@@ -163,39 +164,43 @@ export function Step2InfraBuildings({
     );
     if (linkN) rParts.push({ geo: linkN, pos: [0, 0, 0] });
     if (linkS) rParts.push({ geo: linkS, pos: [0, 0, 0] });
-    if (adminLoop) rParts.push({ geo: adminLoop, pos: [0, 0, 0] });
+    if (adminEntry) rParts.push({ geo: adminEntry, pos: [0, 0, 0] });
+    if (stagingEntry) rParts.push({ geo: stagingEntry, pos: [0, 0, 0] });
     if (sezRoad) rParts.push({ geo: sezRoad, pos: [0, 0, 0] });
     if (supportRoad) rParts.push({ geo: supportRoad, pos: [0, 0, 0] });
 
     const roads = buildMergedGeometry(rParts);
     rParts.forEach((p) => p.geo.dispose());
 
-    const m1 = buildPolylineRibbonGeometry(
+    // Divided 4-lane highway concrete median strips cleanly gapped across intersections
+    const mParts: GeometryPart[] = [];
+    [
       [
-        [33, -72],
+        [33, -70],
+        [33, 14],
+      ],
+      [
+        [33, 22],
+        [33, 61],
+      ],
+      [
+        [33, 75],
         [33, 94],
       ],
-      0.34,
-      0.50,
-      0.60
-    );
-    const m2 = buildPolylineRibbonGeometry(
-      sampleSmoothCurve2D(
+      buildFilletedPolyline2D(
         [
-          [33, 98],
+          [35.2, 100.8],
           [45, 114],
           [72, 136],
+          [125, 178],
         ],
-        80,
-        0.32
+        false,
+        3.2
       ),
-      0.34,
-      0.50,
-      0.60
-    );
-    const mParts: GeometryPart[] = [];
-    if (m1) mParts.push({ geo: m1, pos: [0, 0, 0] });
-    if (m2) mParts.push({ geo: m2, pos: [0, 0, 0] });
+    ].forEach((pts) => {
+      const mg = buildPolylineRibbonGeometry(pts as [number, number][], 0.36, 0.50, 0.61);
+      if (mg) mParts.push({ geo: mg, pos: [0, 0, 0] });
+    });
     const medians = buildMergedGeometry(mParts);
     mParts.forEach((p) => p.geo.dispose());
 
@@ -500,7 +505,10 @@ export function Step2InfraBuildings({
     () => [
       [33, 0.525, 18],
       [33, 0.525, 65],
+      [33, 0.525, 71],
       [36, 0.525, 95],
+      [39.5, 0.525, 18],
+      [39.5, 0.525, 71],
     ],
     []
   );
@@ -549,53 +557,53 @@ export function Step2InfraBuildings({
     glass.translate(0, 0.35, -0.06);
 
     const curves = [
-      // 1. NH-4B <-> Main Blvd loop using strict right/left lane offsets & clean intersection turns (zero U-turns)
-      new THREE.CatmullRomCurve3(
+      // 1. NH-4B <-> Divided Main Blvd piecewise-filleted lane corridor
+      new PiecewiseFilletPath(
         [
-          new THREE.Vector3(165, 0.525, 200.8),
-          new THREE.Vector3(73.2, 0.525, 134.8),
-          new THREE.Vector3(46.2, 0.525, 113.0),
-          new THREE.Vector3(34.3, 0.525, 97.5),
-          new THREE.Vector3(34.3, 0.525, 19.2),
-          new THREE.Vector3(39.5, 0.525, 19.2),
-          new THREE.Vector3(39.5, 0.525, 65.0),
-          new THREE.Vector3(31.7, 0.525, 65.0),
-          new THREE.Vector3(31.7, 0.525, 98.5),
-          new THREE.Vector3(44.0, 0.525, 114.8),
-          new THREE.Vector3(70.8, 0.525, 137.2),
-          new THREE.Vector3(163.5, 0.525, 203.2),
+          [165, 0.525, 200.8],
+          [73.2, 0.525, 134.8],
+          [46.2, 0.525, 113.0],
+          [34.5, 0.525, 97.5],
+          [34.5, 0.525, 18.0],
+          [39.5, 0.525, 18.0],
+          [39.5, 0.525, 65.0],
+          [31.5, 0.525, 65.0],
+          [31.5, 0.525, 98.5],
+          [44.0, 0.525, 114.8],
+          [70.8, 0.525, 137.2],
+          [163.5, 0.525, 203.2],
         ],
         true,
-        'centripetal',
-        0.3
+        1.5,
+        0.525
       ),
-      // 2. SH-54 <-> Connected Township East/North/South Perimeter Street Loop (zero U-turns, clamped y=0.525)
-      new THREE.CatmullRomCurve3(
+      // 2. SH-54 <-> Connected Township East/North/South Street Grid (piecewise-filleted)
+      new PiecewiseFilletPath(
         [
-          new THREE.Vector3(45, 0.525, 114),
-          new THREE.Vector3(41, 0.525, 168),
-          new THREE.Vector3(40, 0.525, 178),
-          new THREE.Vector3(122, 0.525, 178),
-          new THREE.Vector3(122, 0.525, 206),
-          new THREE.Vector3(37, 0.525, 206),
-          new THREE.Vector3(39, 0.525, 168),
-          new THREE.Vector3(44, 0.525, 114),
+          [45.0, 0.525, 114.0],
+          [41.0, 0.525, 168.0],
+          [40.0, 0.525, 178.0],
+          [122.0, 0.525, 178.0],
+          [122.0, 0.525, 206.0],
+          [37.0, 0.525, 206.0],
+          [39.0, 0.525, 168.0],
+          [44.0, 0.525, 114.0],
         ],
         true,
-        'centripetal',
-        0.25
+        1.4,
+        0.525
       ),
-      // 3. SEZ Logistics Perimeter Loop strictly along SEZ paved asphalt ring
-      new THREE.CatmullRomCurve3(
+      // 3. SEZ Logistics Perimeter Rectangular Grid strictly along SEZ paved asphalt
+      new PiecewiseFilletPath(
         [
-          new THREE.Vector3(164, 0.57, -15),
-          new THREE.Vector3(212, 0.57, -15),
-          new THREE.Vector3(212, 0.57, -62),
-          new THREE.Vector3(164, 0.57, -62),
+          [164, 0.57, -15],
+          [212, 0.57, -15],
+          [212, 0.57, -62],
+          [164, 0.57, -62],
         ],
         true,
-        'centripetal',
-        0.25
+        1.6,
+        0.57
       ),
     ];
 
@@ -868,8 +876,7 @@ export function Step2InfraBuildings({
     for (let i = 0; i < movingCarPaths.length; i++) {
       const mc = movingCarPaths[i];
       const u = (mc.offset + t * mc.speed) % 1;
-      mc.curve.getPointAt(u, _carPos);
-      mc.curve.getTangentAt(u, _carTan);
+      mc.curve.sampleAt(u, _carPos, _carTan);
       _carDummy.position.set(_carPos.x, _carPos.y, _carPos.z);
       _carDummy.rotation.set(0, Math.atan2(_carTan.x, _carTan.z), 0);
       _carDummy.scale.set(1, mc.suv ? 1.24 : 1.0, mc.suv ? 1.12 : 1.0);
@@ -1093,7 +1100,7 @@ export function Step2InfraBuildings({
         </mesh>
 
         {/* Zone 3 Tank Farm Control Room, Gatehouse & Staged Liquid Tanker Trucks */}
-        <mesh position={[88, 1.32, -28]} castShadow receiveShadow>
+        <mesh position={[88, 1.32, -28]} receiveShadow>
           <boxGeometry args={[4.2, 1.6, 3.2]} />
           <meshStandardMaterial color="#f1f5f9" roughness={0.62} />
         </mesh>
@@ -1101,11 +1108,11 @@ export function Step2InfraBuildings({
           <boxGeometry args={[4.5, 0.14, 3.5]} />
           <meshStandardMaterial color="#0f5298" roughness={0.45} />
         </mesh>
-        <instancedMesh ref={tankerBodyRef} args={[undefined, undefined, tankerPositions.length]} castShadow>
-          <cylinderGeometry args={[0.36, 0.36, 2.0, 12]} />
+        <instancedMesh ref={tankerBodyRef} args={[undefined, undefined, tankerPositions.length]}>
+          <cylinderGeometry args={[0.36, 0.36, 2.0, 10]} />
           <meshStandardMaterial color="#e2e8f0" roughness={0.28} metalness={0.78} />
         </instancedMesh>
-        <instancedMesh ref={tankerCabRef} args={[undefined, undefined, tankerPositions.length]} castShadow>
+        <instancedMesh ref={tankerCabRef} args={[undefined, undefined, tankerPositions.length]}>
           <boxGeometry args={[0.68, 0.66, 0.65]} />
           <meshStandardMaterial color="#ea580c" roughness={0.45} />
         </instancedMesh>
@@ -1122,7 +1129,7 @@ export function Step2InfraBuildings({
 
         {/* JNPT Custom Office at SE edge east of rail */}
         <group position={[86, 0.5, -14.5]}>
-          <mesh position={[0, 1.1, 0]} castShadow receiveShadow>
+          <mesh position={[0, 1.1, 0]} receiveShadow>
             <boxGeometry args={[5.4, 2.2, 3.6]} />
             <meshStandardMaterial color="#e2e8f0" roughness={0.65} />
           </mesh>
@@ -1134,7 +1141,7 @@ export function Step2InfraBuildings({
 
         {/* Port Fire Station (Red & White Tender Bays) */}
         <group position={[88, 0.48, -1.5]}>
-          <mesh position={[0, 1.0, 0]} castShadow receiveShadow>
+          <mesh position={[0, 1.0, 0]} receiveShadow>
             <boxGeometry args={[6.4, 2.0, 4.2]} />
             <meshStandardMaterial color="#f8fafc" roughness={0.65} />
           </mesh>
@@ -1159,7 +1166,7 @@ export function Step2InfraBuildings({
             <meshStandardMaterial color="#94a3b8" roughness={0.85} />
           </mesh>
           {[-2.6, 0, 2.6].map((tx) => (
-            <mesh key={tx} position={[tx, 0.95, 0]} castShadow>
+            <mesh key={tx} position={[tx, 0.95, 0]}>
               <boxGeometry args={[1.5, 1.6, 2.2]} />
               <meshStandardMaterial color="#64748b" metalness={0.45} roughness={0.5} />
             </mesh>
@@ -1178,7 +1185,6 @@ export function Step2InfraBuildings({
         <instancedMesh
           ref={sezShedWallRef}
           args={[undefined, undefined, sezShedPositions.length]}
-          castShadow
           receiveShadow
         >
           <boxGeometry args={[12.5, 2.0, 9.6]} />
@@ -1194,7 +1200,6 @@ export function Step2InfraBuildings({
         <instancedMesh
           ref={sezBoxARef}
           args={[undefined, undefined, sezBoxesA.length]}
-          castShadow
           receiveShadow
         >
           <boxGeometry args={[0.52, 0.34, 1.28]} />
@@ -1209,7 +1214,6 @@ export function Step2InfraBuildings({
         <instancedMesh
           ref={sezBoxBRef}
           args={[undefined, undefined, sezBoxesB.length]}
-          castShadow
           receiveShadow
         >
           <boxGeometry args={[0.52, 0.34, 1.28]} />
@@ -1238,7 +1242,6 @@ export function Step2InfraBuildings({
         <instancedMesh
           ref={townBlockRef}
           args={[undefined, undefined, townApts.length]}
-          castShadow
           receiveShadow
         >
           <boxGeometry args={[1, 1, 1]} />
@@ -1247,7 +1250,6 @@ export function Step2InfraBuildings({
         <instancedMesh
           ref={townHouseWallRef}
           args={[undefined, undefined, townHouses.length]}
-          castShadow
           receiveShadow
         >
           <boxGeometry args={[3.4, 1.3, 3.0]} />
@@ -1263,7 +1265,7 @@ export function Step2InfraBuildings({
 
         {/* JNPT Township School & Hospital Campus */}
         <group position={[88, 0.54, 191]}>
-          <mesh position={[-5, 1.2, 0]} castShadow receiveShadow>
+          <mesh position={[-5, 1.2, 0]} receiveShadow>
             <boxGeometry args={[7.2, 2.4, 5.2]} />
             <meshStandardMaterial map={residentialTex} color="#f8fafc" roughness={0.7} />
           </mesh>
@@ -1271,7 +1273,7 @@ export function Step2InfraBuildings({
             <boxGeometry args={[7.6, 0.18, 5.6]} />
             <meshStandardMaterial color="#1d4ed8" roughness={0.6} />
           </mesh>
-          <mesh position={[5.5, 1.35, 0]} castShadow receiveShadow>
+          <mesh position={[5.5, 1.35, 0]} receiveShadow>
             <boxGeometry args={[7.6, 2.7, 5.4]} />
             <meshStandardMaterial map={residentialTex} color="#ffffff" roughness={0.68} />
           </mesh>
@@ -1286,7 +1288,7 @@ export function Step2InfraBuildings({
         </group>
 
         {/* SEZ Container Repair Workshop Shed */}
-        <mesh position={[194, 1.35, -18]} castShadow receiveShadow>
+        <mesh position={[194, 1.35, -18]} receiveShadow>
           <boxGeometry args={[9.5, 1.6, 4.5]} />
           <meshStandardMaterial color="#1d4ed8" roughness={0.58} metalness={0.35} />
         </mesh>

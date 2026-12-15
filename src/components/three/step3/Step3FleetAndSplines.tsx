@@ -2,13 +2,26 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { usePortStore } from '../../../store/usePortStore';
+import { buildDeterministicContainerManifest } from '../../../utils/containerManifest';
 import { buildMergedGeometry } from '../../../utils/geoHelpers';
 import {
   getContainerTextureSet,
   getHazardBumperTexture,
+  getSafetyVestTexture,
+  getTruckIdBadgeTexture,
+  getWorkTrousersTexture,
 } from '../../../utils/pbrTextures';
+import { PiecewiseFilletPath } from '../../../utils/roadFillet';
 import { getSharedHumanWorkerGeos } from '../PortPeople3D';
-import { buildActiveRoutes, CYCLE_SEC, evaluateCraneCycle, getCranePhaseOffset } from './step3Sync';
+import {
+  buildActiveRoutes,
+  CYCLE_SEC,
+  evaluateCraneCycle,
+  getCranePhaseOffset,
+  liveRailTransferBays,
+  liveTruckTelemetry,
+  RMG_ZONES,
+} from './step3Sync';
 
 // Indian ITV Terminal Tractor (#317 style) + 40ft Skeletal Trailer centered at (0,0,0) for flush crane drops
 function getSharedItvGeos() {
@@ -58,7 +71,6 @@ function getSharedItvGeos() {
   mirror.dispose();
   stack.dispose();
 
-  // Single wheel axle-pair geometry rotated in useFrame for spinning tires
   const tire = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 8);
   const axleGeo = buildMergedGeometry([
     { geo: tire, pos: [-0.33, 0, 0], rot: [0, 0, Math.PI / 2] },
@@ -74,10 +86,45 @@ const SMOOTH = (t: number) => {
   return c * c * (3 - 2 * c);
 };
 
+function findClosestPathS(path: PiecewiseFilletPath, pt: [number, number]): number {
+  let bestS = 0;
+  let bestD = Infinity;
+  const p = new THREE.Vector3();
+  const steps = 260;
+  for (let i = 0; i < steps; i++) {
+    const s = i / steps;
+    path.sampleAt(s, p);
+    const d = Math.hypot(p.x - pt[0], p.z - pt[1]);
+    if (d < bestD) {
+      bestD = d;
+      bestS = s;
+    }
+  }
+  return bestS;
+}
+
+interface TruckSimState {
+  s: number;
+  speed: number;
+  x: number;
+  y: number;
+  z: number;
+  fx: number;
+  fz: number;
+  rotY: number;
+  hasContainer: boolean;
+  shuttlePhase: 'TO_SOURCE' | 'PICKUP_WAIT' | 'TO_RAIL_BAY' | 'RAIL_BAY_WAIT' | 'EXIT_RETURN';
+  waitTimer: number;
+  cycleCount: number;
+  wheelPhase: number;
+  yielding: boolean;
+}
+
 const _tObj = new THREE.Object3D();
 const _wObj = new THREE.Object3D();
 const _p = new THREE.Vector3();
 const _tan = new THREE.Vector3();
+const _lookTan = new THREE.Vector3();
 const _cCol = new THREE.Color();
 const _targetQuat = new THREE.Quaternion();
 const _upAxis = new THREE.Vector3(0, 1, 0);
@@ -85,40 +132,97 @@ const _lookMat = new THREE.Matrix4();
 const _zeroVec = new THREE.Vector3(0, 0, 0);
 const _localAxleZ = [1.02, -0.28, -0.70];
 
-export function Step3FleetAndSplines({
-  showSplines,
-}: {
-  showSplines: boolean;
-}) {
+export function Step3FleetAndSplines() {
   const railPriority = usePortStore((s) => s.whatIf.railPriority);
   const nightMode = usePortStore((s) => s.nightMode);
+  const showTruckIds = usePortStore((s) => s.layers.truckIds);
   const routes = useMemo(() => buildActiveRoutes(railPriority), [railPriority]);
 
   const itvGeos = useMemo(() => getSharedItvGeos(), []);
   const workerGeos = useMemo(() => getSharedHumanWorkerGeos(), []);
+  const vestPbr = useMemo(() => getSafetyVestTexture(), []);
+  const trousersTex = useMemo(() => getWorkTrousersTexture(), []);
   const itvBumperTex = useMemo(() => getHazardBumperTexture('itv'), []);
   const jerseyTex = useMemo(() => getHazardBumperTexture('jersey'), []);
   const boxPbr = useMemo(() => getContainerTextureSet('tex'), []);
+  const cabIdTextures = useMemo(
+    () => routes.map((r) => getTruckIdBadgeTexture(r.truckId)),
+    [routes]
+  );
+  const badgeMeshRefs = useRef<(THREE.Group | null)[]>([]);
+  const truckCargoInfoRef = useRef<
+    { loaded: boolean; iso: string; id: string; wx: number; wy: number; wz: number; rotY: number }[]
+  >(routes.map(() => ({ loaded: false, iso: '', id: '', wx: 0, wy: 0, wz: 0, rotY: 0 })));
 
-  // Build smooth curved forward loop for trucks + crisp road-clamped curved telemetry spline tube
+  // Piecewise-linear + tight corner-fillet paths (zero Catmull-Rom container clipping or rail drift)
   const routeCurves = useMemo(() => {
     const mapY = (x: number) => (x < -58 ? 0.68 : x < -5.8 ? 0.665 : 0.52);
     return routes.map((r) => {
-      const elevPts = r.loopWaypoints.map(([x, z]) => new THREE.Vector3(x, mapY(x), z));
-      const loopCurve = new THREE.CatmullRomCurve3(elevPts, true, 'centripetal', 0.35);
+      const elevPts: [number, number, number][] = r.loopWaypoints.map(([x, z]) => [x, mapY(x), z]);
+      const loopCurve = new PiecewiseFilletPath(elevPts, true, 1.35, 0.52);
 
-      const outPts = r.outboundSplinePts.map(([x, z]) => new THREE.Vector3(x, mapY(x) + 0.09, z));
-      const outCurve = new THREE.CatmullRomCurve3(outPts, false, 'centripetal', 0.35);
-      const tubeGeo = new THREE.TubeGeometry(outCurve, 120, 0.055, 6, false);
+      const sPickup = r.pickupStopPt ? findClosestPathS(loopCurve, r.pickupStopPt) : 0;
+      const sBay = r.bayStopPt ? findClosestPathS(loopCurve, r.bayStopPt) : 0.48;
 
-      return { ...r, loopCurve, tubeGeo };
+      return { ...r, loopCurve, sPickup, sBay };
     });
   }, [routes]);
 
-  // Persistent quaternions per truck for silky slerp heading
+  // Persistent per-truck simulation state for deterministic radar & intersection queuing
+  const truckSimStates = useMemo<TruckSimState[]>(() => {
+    const tmpP = new THREE.Vector3();
+    const tmpT = new THREE.Vector3();
+    return routeCurves.map((rc, i) => {
+      let initS = 0.0;
+      let initPhase: TruckSimState['shuttlePhase'] = 'TO_SOURCE';
+      let hasContainer = false;
+
+      if (rc.kind === 'RAIL_SHUTTLE') {
+        const bayIdx = rc.bayIndex ?? 0;
+        // Stagger initial positions cleanly between pickup & bay across the 6 shuttles
+        const stagger = (bayIdx * 0.16) % 0.72;
+        if (bayIdx % 2 === 0) {
+          initS = (rc.sPickup + 0.05 + stagger * 0.35) % 1;
+          initPhase = 'TO_RAIL_BAY';
+          hasContainer = true;
+        } else {
+          initS = (rc.sBay + 0.06 + stagger * 0.35) % 1;
+          initPhase = 'TO_SOURCE';
+          hasContainer = false;
+        }
+      } else {
+        const phase = getCranePhaseOffset(rc.craneCode);
+        initS = (phase + i * 0.03) % 1;
+      }
+
+      rc.loopCurve.sampleAt(initS, tmpP, tmpT);
+      return {
+        s: initS,
+        speed: 0,
+        x: tmpP.x,
+        y: tmpP.y,
+        z: tmpP.z,
+        fx: tmpT.x,
+        fz: tmpT.z,
+        rotY: Math.atan2(tmpT.x, tmpT.z),
+        hasContainer,
+        shuttlePhase: initPhase,
+        waitTimer: 0,
+        cycleCount: i + 1,
+        wheelPhase: 0,
+        yielding: false,
+      };
+    });
+  }, [routeCurves]);
+
   const truckQuats = useMemo(
-    () => routeCurves.map(() => new THREE.Quaternion()),
-    [routeCurves]
+    () =>
+      truckSimStates.map((st) => {
+        const q = new THREE.Quaternion();
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), st.rotY);
+        return q;
+      }),
+    [truckSimStates]
   );
 
   const workerPositions = useMemo<[number, number, number, number][]>(
@@ -164,7 +268,6 @@ export function Step3FleetAndSplines({
   const barrierRef = useRef<THREE.InstancedMesh>(null);
   const truckHeadRef = useRef<THREE.InstancedMesh>(null);
   const truckTailRef = useRef<THREE.InstancedMesh>(null);
-  const splineMatRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
 
   const truckLightsGeos = useMemo(() => {
     const lamp = new THREE.BoxGeometry(0.11, 0.08, 0.06);
@@ -231,88 +334,224 @@ export function Step3FleetAndSplines({
     const t = state.clock.elapsedTime;
     const store = usePortStore.getState();
 
-    // Subtle pulsing digital-twin telemetry spline glow
-    const pulse = 1.15 + 0.35 * Math.sin(t * 2.6);
-    for (let s = 0; s < splineMatRefs.current.length; s++) {
-      const m = splineMatRefs.current[s];
-      if (m) m.emissiveIntensity = pulse;
-    }
+    const total = routeCurves.length;
 
-    for (let i = 0; i < routeCurves.length; i++) {
+    // Pass 1: Update each truck's target kinematics & state machine
+    for (let i = 0; i < total; i++) {
       const rc = routeCurves[i];
+      const st = truckSimStates[i];
       const isBmct = rc.dockId === 'BMCT';
-      const dock = isBmct ? null : store.docks.find((d) => d.id === rc.dockId);
-      const crane = isBmct ? null : store.cranes.find((c) => c.code === rc.craneCode);
-      const isActive = isBmct || (Boolean(dock?.assignedVesselId) && crane?.status === 'ACTIVE');
+      const isShuttle = rc.kind === 'RAIL_SHUTTLE';
+      const dock = isBmct || isShuttle ? null : store.docks.find((d) => d.id === rc.dockId);
+      const crane = isBmct || isShuttle ? null : store.cranes.find((c) => c.code === rc.craneCode);
+      const isActive = isShuttle || isBmct || (Boolean(dock?.assignedVesselId) && crane?.status === 'ACTIVE');
 
       if (!isActive) {
-        rc.loopCurve.getPointAt(0.06, _p);
-        rc.loopCurve.getTangentAt(0.06, _tan).normalize();
-        _tObj.position.copy(_p);
-        _tObj.rotation.set(0, Math.atan2(_tan.x, _tan.z), 0);
-        _tObj.scale.setScalar(1);
-        _tObj.updateMatrix();
-        cabRef.current?.setMatrixAt(i, _tObj.matrix);
-        bumperRef.current?.setMatrixAt(i, _tObj.matrix);
-        darkRef.current?.setMatrixAt(i, _tObj.matrix);
-        truckHeadRef.current?.setMatrixAt(i, _tObj.matrix);
-        truckTailRef.current?.setMatrixAt(i, _tObj.matrix);
-
-        for (let a = 0; a < 3; a++) {
-          _wObj.position.set(
-            _p.x + Math.sin(_tObj.rotation.y) * _localAxleZ[a],
-            _p.y + 0.16,
-            _p.z + Math.cos(_tObj.rotation.y) * _localAxleZ[a]
-          );
-          _wObj.rotation.copy(_tObj.rotation);
-          _wObj.scale.setScalar(1);
-          _wObj.updateMatrix();
-          wheelAxleRef.current?.setMatrixAt(i * 3 + a, _wObj.matrix);
-        }
-
-        _tObj.scale.setScalar(0);
-        _tObj.updateMatrix();
-        cargoRef.current?.setMatrixAt(i, _tObj.matrix);
+        st.s = 0.06;
+        st.speed = 0;
+        st.hasContainer = false;
+        rc.loopCurve.sampleAt(st.s, _p, _tan);
+        st.x = _p.x;
+        st.y = _p.y;
+        st.z = _p.z;
+        st.fx = _tan.x;
+        st.fz = _tan.z;
+        st.rotY = Math.atan2(_tan.x, _tan.z);
         continue;
       }
 
-      const cycle = evaluateCraneCycle(
-        t,
-        rc.craneCode,
-        isBmct ? 'BIG' : (dock?.sizeClass ?? 'BIG'),
-        false,
-        isBmct
-      );
-      const phase = getCranePhaseOffset(rc.craneCode);
-      const cycleIndex = Math.floor(t / CYCLE_SEC + phase);
-      const u = cycle.u;
+      // Compute forward target speed (world units/sec) before collision radar
+      let desiredSpeed = 4.2;
+      let forceStop = false;
 
-      // Record delivery cleanly once per loop as truck visits Yard / Warehouse / Rail around u = 0.24
-      if (u >= 0.23 && u <= 0.26 && deliveredCycleRef.current[rc.truckId] !== cycleIndex) {
-        deliveredCycleRef.current[rc.truckId] = cycleIndex;
-        store.recordDelivery(rc.category);
-      }
+      if (isShuttle) {
+        const bayIdx = rc.bayIndex ?? 0;
+        const bayState = liveRailTransferBays[bayIdx];
+        const zone = RMG_ZONES[bayIdx];
 
-      let loopT = 0.0;
-      let isMoving = false;
-
-      if (u >= 0.72 && u <= 0.87) {
-        loopT = 0.0; // Dead stopped directly beneath crane spreader (origin = trailer center)
-        isMoving = false;
+        if (st.shuttlePhase === 'TO_SOURCE') {
+          st.hasContainer = false;
+          const distArc = ((rc.sPickup - st.s + 1) % 1) * rc.loopCurve.totalLength;
+          if (distArc < 1.35) {
+            st.s = rc.sPickup;
+            st.shuttlePhase = 'PICKUP_WAIT';
+            st.waitTimer = 2.1;
+            forceStop = true;
+          } else if (distArc < 4.5) {
+            desiredSpeed = 2.4 * SMOOTH(distArc / 4.5) + 0.7;
+          }
+        } else if (st.shuttlePhase === 'PICKUP_WAIT') {
+          forceStop = true;
+          st.waitTimer -= dt;
+          if (st.waitTimer <= 0) {
+            st.hasContainer = true;
+            st.cycleCount += 1;
+            st.shuttlePhase = 'TO_RAIL_BAY';
+          }
+        } else if (st.shuttlePhase === 'TO_RAIL_BAY') {
+          st.hasContainer = true;
+          const distArc = ((rc.sBay - st.s + 1) % 1) * rc.loopCurve.totalLength;
+          if (distArc < 1.35) {
+            st.s = rc.sBay;
+            st.shuttlePhase = 'RAIL_BAY_WAIT';
+            st.waitTimer = 0.85;
+            const cId = `SH-${rc.truckId}-C${st.cycleCount}`;
+            const manifest = buildDeterministicContainerManifest({
+              id: cId,
+              brand: rc.brand,
+              category: rc.category,
+              carrierKind: 'truck',
+              carrierId: rc.truckId,
+              locationText: `Staged on ${rc.truckId} at ${zone.bayId} for ${zone.code}`,
+            });
+            bayState.truckId = rc.truckId;
+            bayState.cabNumber = rc.cabNumber;
+            bayState.brand = rc.brand;
+            bayState.category = rc.category;
+            bayState.containerIso = manifest.isoNumber;
+            bayState.containerId = cId;
+            bayState.readyForPickup = true;
+            bayState.pickedUp = false;
+            bayState.pickupU = zone.bayU;
+            bayState.truckX = st.x;
+            bayState.truckZ = st.z;
+            forceStop = true;
+          } else if (distArc < 4.5) {
+            desiredSpeed = 2.4 * SMOOTH(distArc / 4.5) + 0.7;
+          }
+        } else if (st.shuttlePhase === 'RAIL_BAY_WAIT') {
+          forceStop = true;
+          bayState.truckX = st.x;
+          bayState.truckZ = st.z;
+          if (bayState.pickedUp) {
+            // Container is now locked onto the RMG spreader overhead!
+            st.hasContainer = false;
+            st.waitTimer -= dt;
+            if (st.waitTimer <= 0) {
+              bayState.readyForPickup = false;
+              bayState.truckId = null;
+              store.recordDelivery('Inland Rail Express');
+              st.shuttlePhase = 'EXIT_RETURN';
+            }
+          }
+        } else {
+          // EXIT_RETURN: drive empty down South Return Road clear of rail lane -> TO_SOURCE
+          st.hasContainer = false;
+          const distFromBay = ((st.s - rc.sBay + 1) % 1) * rc.loopCurve.totalLength;
+          if (distFromBay > 22.0) {
+            st.shuttlePhase = 'TO_SOURCE';
+          }
+        }
       } else {
-        const elapsed = u > 0.87 ? u - 0.87 : 0.13 + u;
-        loopT = SMOOTH(elapsed / 0.85);
-        isMoving = true;
+        // DOCK / BMCT Truck synchronized gently with its STS crane
+        const cycle = evaluateCraneCycle(
+          t,
+          rc.craneCode,
+          isBmct ? 'BIG' : (dock?.sizeClass ?? 'BIG'),
+          false,
+          isBmct
+        );
+        const phase = getCranePhaseOffset(rc.craneCode);
+        const cycleIndex = Math.floor(t / CYCLE_SEC + phase);
+        st.cycleCount = cycleIndex;
+        st.hasContainer = cycle.truckHasContainer;
+
+        const u = cycle.u;
+        if (u >= 0.23 && u <= 0.26 && deliveredCycleRef.current[rc.truckId] !== cycleIndex) {
+          deliveredCycleRef.current[rc.truckId] = cycleIndex;
+          store.recordDelivery(rc.category);
+        }
+
+        if (u >= 0.72 && u <= 0.87 && (st.s < 0.05 || st.s > 0.90)) {
+          st.s = 0.0;
+          forceStop = true;
+        } else {
+          const elapsed = u > 0.87 ? u - 0.87 : 0.13 + u;
+          const desiredS = SMOOTH(elapsed / 0.85);
+          const fwdArcNorm = (desiredS - st.s + 1) % 1;
+          if (fwdArcNorm > 0.88) {
+            forceStop = true;
+          } else {
+            const nominal = rc.loopCurve.totalLength / (CYCLE_SEC * 0.85);
+            const catchUp = (fwdArcNorm * rc.loopCurve.totalLength) / 0.9;
+            desiredSpeed = Math.min(5.2, Math.max(nominal * 0.8, nominal * 0.4 + catchUp * 0.6));
+          }
+        }
       }
 
-      const safeT = Math.max(0.0001, Math.min(0.9999, loopT));
-      rc.loopCurve.getPointAt(safeT, _p);
-      rc.loopCurve.getTangentAt(safeT, _tan).normalize();
+      // Corner curvature slowdown for realistic heavy terminal tractor physics
+      const lookAheadS = (st.s + 0.015) % 1;
+      rc.loopCurve.sampleAt(lookAheadS, _p, _lookTan);
+      const cornerDot = Math.max(0.45, Math.min(1.0, st.fx * _lookTan.x + st.fz * _lookTan.z));
+      desiredSpeed *= 0.68 + 0.32 * cornerDot;
 
-      // Smooth quaternion slerp along tangent
+      // Forward Radar + Intersection Priority Yield Controller across all trucks
+      let radarFactor = forceStop ? 0 : 1;
+      st.yielding = false;
+
+      if (!forceStop) {
+        for (let j = 0; j < total; j++) {
+          if (j === i) continue;
+          const other = truckSimStates[j];
+          const dx = other.x - st.x;
+          const dz = other.z - st.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist >= 7.2 || dist < 0.001) continue;
+
+          const fwdProj = dx * st.fx + dz * st.fz;
+          const latDist = Math.abs(-st.fz * dx + st.fx * dz);
+          const headingDot = st.fx * other.fx + st.fz * other.fz;
+
+          // 1. Same-lane trailing radar cone (prevents bumper-to-bumper collisions)
+          if (fwdProj > 0.4 && latDist < 1.05 && headingDot > 0.4) {
+            if (fwdProj < 3.05) {
+              radarFactor = 0;
+              st.yielding = true;
+              break;
+            } else if (fwdProj < 6.4) {
+              const brake = SMOOTH((fwdProj - 3.05) / 3.35);
+              if (brake < radarFactor) radarFactor = brake;
+            }
+          }
+
+          // 2. Perpendicular intersection yield (strict tie-breaker prevents mutual deadlocks)
+          if (dist < 4.6 && fwdProj > 0.25 && headingDot < 0.45 && headingDot > -0.65) {
+            const otherClosing = (st.x - other.x) * other.fx + (st.z - other.z) * other.fz;
+            if (otherClosing > 0.1 && !other.yielding && (other.speed > st.speed + 0.3 || j < i)) {
+              radarFactor = Math.min(radarFactor, dist < 3.1 ? 0 : 0.22);
+              st.yielding = true;
+            }
+          }
+        }
+      }
+
+      const targetVel = desiredSpeed * radarFactor;
+      const dampLambda = targetVel < st.speed ? 8.5 : 4.2;
+      st.speed = THREE.MathUtils.damp(st.speed, targetVel, dampLambda, dt);
+      if (forceStop && targetVel === 0) st.speed = THREE.MathUtils.damp(st.speed, 0, 11.0, dt);
+
+      st.s = (st.s + (st.speed * dt) / rc.loopCurve.totalLength) % 1;
+      rc.loopCurve.sampleAt(st.s, _p, _tan);
+      st.x = _p.x;
+      st.y = _p.y;
+      st.z = _p.z;
+      st.fx = _tan.x;
+      st.fz = _tan.z;
+      st.rotY = Math.atan2(_tan.x, _tan.z);
+      st.wheelPhase += st.speed * dt * 2.2;
+    }
+
+    // Pass 2: Apply transforms, spinning wheels, containers, badges & live telemetry
+    for (let i = 0; i < total; i++) {
+      const rc = routeCurves[i];
+      const st = truckSimStates[i];
+      const badgeGrp = badgeMeshRefs.current[i];
+
+      _p.set(st.x, st.y, st.z);
+      _tan.set(st.fx, 0, st.fz);
       _lookMat.lookAt(_tan, _zeroVec, _upAxis);
       _targetQuat.setFromRotationMatrix(_lookMat);
-      truckQuats[i].slerp(_targetQuat, Math.min(1, dt * 8.0));
+      truckQuats[i].slerp(_targetQuat, Math.min(1, dt * 9.0));
 
       _tObj.position.copy(_p);
       _tObj.quaternion.copy(truckQuats[i]);
@@ -325,55 +564,157 @@ export function Step3FleetAndSplines({
       truckHeadRef.current?.setMatrixAt(i, _tObj.matrix);
       truckTailRef.current?.setMatrixAt(i, _tObj.matrix);
 
-      // Spinning tires aligned to smoothed truck orientation
-      const wheelSpin = isMoving ? t * 7.0 : 0;
+      if (badgeGrp) {
+        badgeGrp.position.set(st.x, st.y + (st.hasContainer ? 1.18 : 1.04), st.z);
+        badgeGrp.quaternion.copy(state.camera.quaternion);
+      }
+
       for (let a = 0; a < 3; a++) {
         _wObj.position.set(0, 0.16, _localAxleZ[a]).applyQuaternion(truckQuats[i]).add(_p);
         _wObj.quaternion.copy(truckQuats[i]);
-        _wObj.rotateX(wheelSpin);
+        _wObj.rotateX(st.wheelPhase);
         _wObj.scale.setScalar(1);
         _wObj.updateMatrix();
         wheelAxleRef.current?.setMatrixAt(i * 3 + a, _wObj.matrix);
       }
 
-      // Carried corrugated container locked flush onto trailer bed at origin (0, 0.51, 0)
-      if (cycle.truckHasContainer) {
-        _tObj.position.set(_p.x, _p.y + 0.51, _p.z);
+      const containerId = `${rc.kind === 'RAIL_SHUTTLE' ? 'SH' : 'TRK'}-${rc.truckId}-C${st.cycleCount}`;
+      const manifest = buildDeterministicContainerManifest({
+        id: containerId,
+        brand: rc.brand,
+        category: rc.category,
+        carrierKind: 'truck',
+        carrierId: rc.truckId,
+        locationText:
+          rc.kind === 'RAIL_SHUTTLE'
+            ? `Shuttle ${rc.truckId}: ${rc.sourceLabel} → ${rc.destinationLabel} (${rc.craneCode})`
+            : `Carried by ${rc.truckId} → ${rc.destinationLabel}`,
+      });
+
+      const stage =
+        rc.kind === 'RAIL_SHUTTLE'
+          ? st.shuttlePhase === 'PICKUP_WAIT'
+            ? `Loading at ${rc.sourceLabel}`
+            : st.shuttlePhase === 'RAIL_BAY_WAIT'
+              ? `Parked at ${rc.destinationLabel} for ${rc.craneCode}`
+              : st.hasContainer
+                ? `Hauling ${rc.sourceLabel} → ${rc.destinationLabel}`
+                : `Returning empty → ${rc.sourceLabel}`
+          : st.speed < 0.25
+            ? st.yielding
+              ? 'Yielding at Queue / Junction'
+              : `Locked under ${rc.craneCode}`
+            : st.hasContainer
+              ? `Outbound → ${rc.destinationLabel}`
+              : `Empty Return → ${rc.craneCode}`;
+
+      const speedKmh = Math.round(st.speed * 6.2);
+
+      liveTruckTelemetry.set(rc.truckId, {
+        truckId: rc.truckId,
+        cabNumber: rc.cabNumber,
+        x: st.x,
+        y: st.y,
+        z: st.z,
+        rotY: st.rotY,
+        speedKmh,
+        stage,
+        isLoaded: st.hasContainer,
+        destination: rc.destinationLabel,
+        category: rc.category,
+        brand: rc.brand,
+        containerIso: st.hasContainer ? manifest.isoNumber : 'Empty Chassis',
+        containerId,
+      });
+
+      if (st.hasContainer) {
+        _tObj.position.set(st.x, st.y + 0.51, st.z);
         _tObj.quaternion.copy(truckQuats[i]);
         _tObj.scale.setScalar(1);
         _cCol.set(rc.brand === 'tex' ? '#ffffff' : rc.color);
         cargoRef.current?.setColorAt(i, _cCol);
+        truckCargoInfoRef.current[i] = {
+          loaded: true,
+          iso: manifest.isoNumber,
+          id: containerId,
+          wx: st.x,
+          wy: st.y + 0.51,
+          wz: st.z,
+          rotY: st.rotY,
+        };
       } else {
-        _tObj.position.set(_p.x, -20, _p.z);
+        _tObj.position.set(st.x, -20, st.z);
         _tObj.scale.setScalar(0);
+        truckCargoInfoRef.current[i] = {
+          loaded: false,
+          iso: 'EMPTY',
+          id: containerId,
+          wx: st.x,
+          wy: -20,
+          wz: st.z,
+          rotY: st.rotY,
+        };
       }
       _tObj.updateMatrix();
       cargoRef.current?.setMatrixAt(i, _tObj.matrix);
     }
 
     [cabRef, bumperRef, darkRef, wheelAxleRef, cargoRef, truckHeadRef, truckTailRef].forEach((r) => {
-      if (r.current) r.current.instanceMatrix.needsUpdate = true;
+      if (r.current) {
+        r.current.instanceMatrix.needsUpdate = true;
+        if (!r.current.boundingSphere || r.current.boundingSphere.radius < 1500) {
+          r.current.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
+        }
+      }
     });
     if (cargoRef.current?.instanceColor) cargoRef.current.instanceColor.needsUpdate = true;
   });
 
   const count = routeCurves.length;
 
+  const handleTruckClick = (e: { stopPropagation: () => void; instanceId?: number }) => {
+    if (e.instanceId === undefined) return;
+    e.stopPropagation();
+    const rc = routeCurves[e.instanceId];
+    if (rc) {
+      usePortStore.getState().setSelectedEntity({ kind: 'vehicle', id: rc.truckId });
+    }
+  };
+
+  const handleTruckCargoClick = (e: { stopPropagation: () => void; instanceId?: number }) => {
+    if (e.instanceId === undefined) return;
+    e.stopPropagation();
+    const rc = routeCurves[e.instanceId];
+    const info = truckCargoInfoRef.current[e.instanceId];
+    if (!rc || !info || !info.loaded) return;
+    const manifest = buildDeterministicContainerManifest({
+      id: info.id,
+      brand: rc.brand,
+      category: rc.category,
+      carrierKind: 'truck',
+      carrierId: rc.truckId,
+      locationText: `Carried by ${rc.truckId} → ${rc.destinationLabel}`,
+      worldPos: [info.wx, info.wy, info.wz],
+      rotY: info.rotY,
+    });
+    usePortStore.getState().selectContainer(manifest);
+  };
+
   return (
     <group name="Step3-ITVFleet-Workers-Splines">
-      <instancedMesh ref={cabRef} geometry={itvGeos.cabGeo} args={[undefined, undefined, count]} castShadow>
+      <instancedMesh ref={cabRef} geometry={itvGeos.cabGeo} args={[undefined, undefined, count]} castShadow frustumCulled={false} onClick={handleTruckClick}>
         <meshStandardMaterial color="#F8FAFC" roughness={0.45} metalness={0.12} />
       </instancedMesh>
-      <instancedMesh ref={bumperRef} geometry={itvGeos.bumperGeo} args={[undefined, undefined, count]}>
+      <instancedMesh ref={bumperRef} geometry={itvGeos.bumperGeo} args={[undefined, undefined, count]} frustumCulled={false} onClick={handleTruckClick}>
         <meshStandardMaterial map={itvBumperTex} roughness={0.5} />
       </instancedMesh>
-      <instancedMesh ref={darkRef} geometry={itvGeos.darkGeo} args={[undefined, undefined, count]}>
+      <instancedMesh ref={darkRef} geometry={itvGeos.darkGeo} args={[undefined, undefined, count]} frustumCulled={false} onClick={handleTruckClick}>
         <meshStandardMaterial color="#1E293B" roughness={0.62} metalness={0.4} />
       </instancedMesh>
-      <instancedMesh ref={wheelAxleRef} geometry={itvGeos.axleGeo} args={[undefined, undefined, count * 3]}>
+      <instancedMesh ref={wheelAxleRef} geometry={itvGeos.axleGeo} args={[undefined, undefined, count * 3]} frustumCulled={false}>
         <meshStandardMaterial color="#0F172A" roughness={0.88} />
       </instancedMesh>
-      <instancedMesh ref={cargoRef} args={[undefined, undefined, count]} castShadow receiveShadow>
+      <instancedMesh ref={cargoRef} args={[undefined, undefined, count]} castShadow receiveShadow frustumCulled={false} onClick={handleTruckCargoClick}>
         <boxGeometry args={[0.48, 0.34, 1.24]} />
         <meshStandardMaterial
           map={boxPbr.map}
@@ -385,12 +726,32 @@ export function Step3FleetAndSplines({
         />
       </instancedMesh>
 
-      {/* 12 Articulated High-Vis Port Supervisors */}
+      {/* Crisp Roof/Overhead Truck ID Badges (GPU Textured Plates — zero DOM lag) */}
+      {showTruckIds &&
+        routeCurves.map((rc, idx) => (
+          <group
+            key={`id-${rc.truckId}`}
+            ref={(el) => {
+              badgeMeshRefs.current[idx] = el;
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              usePortStore.getState().setSelectedEntity({ kind: 'vehicle', id: rc.truckId });
+            }}
+          >
+            <mesh>
+              <planeGeometry args={[1.25, 0.46]} />
+              <meshBasicMaterial map={cabIdTextures[idx]} transparent />
+            </mesh>
+          </group>
+        ))}
+
+      {/* 12 Articulated PBR-Textured Quayside Port Supervisors */}
       <instancedMesh ref={workerPantsRef} geometry={workerGeos.leg} args={[undefined, undefined, workerPositions.length]}>
-        <meshStandardMaterial color="#1E293B" roughness={0.85} />
+        <meshStandardMaterial map={trousersTex} roughness={0.85} />
       </instancedMesh>
       <instancedMesh ref={workerVestRef} geometry={workerGeos.torso} args={[undefined, undefined, workerPositions.length]}>
-        <meshStandardMaterial color="#D9F99D" emissive="#A3E635" emissiveIntensity={0.35} roughness={0.6} />
+        <meshStandardMaterial map={vestPbr.map} bumpMap={vestPbr.bumpMap} bumpScale={0.03} roughnessMap={vestPbr.roughnessMap} roughness={0.58} />
       </instancedMesh>
       <instancedMesh ref={workerHatRef} geometry={workerGeos.hat} args={[undefined, undefined, workerPositions.length]}>
         <meshStandardMaterial color="#FFFFFF" roughness={0.4} />
@@ -420,24 +781,6 @@ export function Step3FleetAndSplines({
         <boxGeometry args={[0.28, 0.36, 4.2]} />
         <meshStandardMaterial map={jerseyTex} roughness={0.68} />
       </instancedMesh>
-
-      {/* Thin Semi-Transparent Pulsing Ground Telemetry Splines */}
-      {showSplines &&
-        routeCurves.map((rc, idx) => (
-          <mesh key={rc.craneCode} geometry={rc.tubeGeo}>
-            <meshStandardMaterial
-              ref={(el) => {
-                splineMatRefs.current[idx] = el;
-              }}
-              color={rc.color}
-              emissive={rc.color}
-              emissiveIntensity={1.2}
-              transparent
-              opacity={0.72}
-              toneMapped={false}
-            />
-          </mesh>
-        ))}
     </group>
   );
 }

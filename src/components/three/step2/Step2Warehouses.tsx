@@ -6,9 +6,13 @@ import { usePortStore } from '../../../store/usePortStore';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import {
   getContainerTextureSet,
+  getManagerShirtTexture,
+  getSafetyVestTexture,
+  getSolarPanelTexture,
   getWarehouseFacadeTextures,
   getWarehouseLabelTexture,
   getWarehouseRoofTextures,
+  getWorkTrousersTexture,
   getZebraCrosswalkTexture,
 } from '../../../utils/pbrTextures';
 
@@ -419,6 +423,9 @@ function getSharedWh2Geos() {
 
 function WarehouseInterior({ wh, isXray }: { wh: Step2WarehouseInfo; isXray: boolean }) {
   const geos = useMemo(() => getSharedWh2Geos(), []);
+  const vestPbr = useMemo(() => getSafetyVestTexture(), []);
+  const shirtTex = useMemo(() => getManagerShirtTexture(), []);
+  const trousersTex = useMemo(() => getWorkTrousersTexture(), []);
   const crateMeshRef = useRef<THREE.InstancedMesh>(null);
   const workerGroupRef = useRef<THREE.Group>(null);
   const interiorForkRef = useRef<THREE.Group>(null);
@@ -494,33 +501,33 @@ function WarehouseInterior({ wh, isXray }: { wh: Step2WarehouseInfo; isXray: boo
         <meshStandardMaterial color={wh.color} roughness={0.52} metalness={0.2} />
       </instancedMesh>
 
-      {/* Interior Manager & High-Vis Cargo Workers checking racks inside X-ray */}
+      {/* Interior Manager & PBR-Textured High-Vis Cargo Workers checking racks inside X-ray */}
       <group ref={workerGroupRef}>
         {[-1.0, 1.0].map((ax, idx) => (
           <group key={ax} position={[ax, 0.08, idx === 0 ? -3.0 : 2.8]}>
             <mesh position={[-0.04, 0.14, 0]}>
-              <cylinderGeometry args={[0.03, 0.03, 0.28, 6]} />
-              <meshStandardMaterial color="#1E293B" />
+              <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
+              <meshStandardMaterial map={trousersTex} roughness={0.85} />
             </mesh>
             <mesh position={[0.04, 0.14, 0]}>
-              <cylinderGeometry args={[0.03, 0.03, 0.28, 6]} />
-              <meshStandardMaterial color="#1E293B" />
+              <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
+              <meshStandardMaterial map={trousersTex} roughness={0.85} />
             </mesh>
             <mesh position={[0, 0.36, 0]}>
               <boxGeometry args={[0.18, 0.24, 0.11]} />
-              <meshStandardMaterial color="#D9F99D" emissive="#A3E635" emissiveIntensity={0.45} />
+              <meshStandardMaterial map={vestPbr.map} bumpMap={vestPbr.bumpMap} bumpScale={0.03} roughnessMap={vestPbr.roughnessMap} roughness={0.58} />
             </mesh>
             <mesh position={[-0.11, 0.35, 0.01]} rotation={[0.14, 0, 0.14]}>
               <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-              <meshStandardMaterial color="#D9F99D" emissive="#A3E635" emissiveIntensity={0.45} />
+              <meshStandardMaterial map={vestPbr.map} roughness={0.6} />
             </mesh>
             <mesh position={[0.11, 0.35, 0.01]} rotation={[0.14, 0, -0.14]}>
               <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-              <meshStandardMaterial color="#D9F99D" emissive="#A3E635" emissiveIntensity={0.45} />
+              <meshStandardMaterial map={vestPbr.map} roughness={0.6} />
             </mesh>
             <mesh position={[0, 0.53, 0]}>
               <sphereGeometry args={[0.065, 8, 6]} />
-              <meshStandardMaterial color="#FFFFFF" />
+              <meshStandardMaterial color="#FFFFFF" roughness={0.4} />
             </mesh>
             <mesh position={[0, 0.54, 0.055]}>
               <boxGeometry args={[0.11, 0.015, 0.055]} />
@@ -528,27 +535,27 @@ function WarehouseInterior({ wh, isXray }: { wh: Step2WarehouseInfo; isXray: boo
             </mesh>
           </group>
         ))}
-        {/* Interior Warehouse Manager with Tablet */}
+        {/* Interior Warehouse Manager with Uniform Shirt & Tablet */}
         <group position={[-1.0, 0.08, 0.4]}>
           <mesh position={[-0.04, 0.14, 0]}>
-            <cylinderGeometry args={[0.03, 0.03, 0.28, 6]} />
-            <meshStandardMaterial color="#1E293B" />
+            <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
+            <meshStandardMaterial map={trousersTex} roughness={0.85} />
           </mesh>
           <mesh position={[0.04, 0.14, 0]}>
-            <cylinderGeometry args={[0.03, 0.03, 0.28, 6]} />
-            <meshStandardMaterial color="#1E293B" />
+            <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
+            <meshStandardMaterial map={trousersTex} roughness={0.85} />
           </mesh>
           <mesh position={[0, 0.36, 0]}>
             <boxGeometry args={[0.18, 0.24, 0.11]} />
-            <meshStandardMaterial color="#E0F2FE" />
+            <meshStandardMaterial map={shirtTex} roughness={0.55} />
           </mesh>
           <mesh position={[-0.11, 0.35, 0.01]} rotation={[0.14, 0, 0.14]}>
             <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-            <meshStandardMaterial color="#E0F2FE" />
+            <meshStandardMaterial map={shirtTex} roughness={0.55} />
           </mesh>
           <mesh position={[0.11, 0.35, 0.01]} rotation={[0.14, 0, -0.14]}>
             <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-            <meshStandardMaterial color="#E0F2FE" />
+            <meshStandardMaterial map={shirtTex} roughness={0.55} />
           </mesh>
           <mesh position={[0, 0.53, 0]}>
             <sphereGeometry args={[0.065, 8, 6]} />
@@ -564,6 +571,14 @@ function WarehouseInterior({ wh, isXray }: { wh: Step2WarehouseInfo; isXray: boo
           </mesh>
         </group>
       </group>
+
+      {/* Suspended Interior Aisle Markers (A1 / A2 / A3) visible in X-Ray mode */}
+      {[-2.0, 0, 2.0].map((ax, aIdx) => (
+        <mesh key={`aisle-tag-${aIdx}`} position={[ax, 2.02, -5.8]}>
+          <boxGeometry args={[0.62, 0.26, 0.06]} />
+          <meshStandardMaterial color="#0F172A" emissive={wh.color} emissiveIntensity={0.45} />
+        </mesh>
+      ))}
 
       {/* Interior Orange Aisle Forklift with Cargo Pallet */}
       <group ref={interiorForkRef} position={[1.0, 0.08, 0]}>
@@ -717,6 +732,12 @@ export function Step2Warehouses({
   const navyBoxPbr = useMemo(() => getContainerTextureSet('cmacgm'), []);
   const whiteBoxPbr = useMemo(() => getContainerTextureSet('reefer'), []);
   const zebraTex = useMemo(() => getZebraCrosswalkTexture(), []);
+  const solarTex = useMemo(() => getSolarPanelTexture(), []);
+
+  const solarArrayRef = useRef<THREE.InstancedMesh>(null);
+  const turbineRef = useRef<THREE.InstancedMesh>(null);
+  const extPalletRef = useRef<THREE.InstancedMesh>(null);
+  const _tSpin = useMemo(() => new THREE.Object3D(), []);
 
   const scannerPostsGeo = useMemo(() => {
     const post = new THREE.BoxGeometry(0.45, 2.3, 0.45);
@@ -804,7 +825,39 @@ export function Step2Warehouses({
       dummy.scale.setScalar(1);
       dummy.updateMatrix();
       zebraRef.current?.setMatrixAt(idx, dummy.matrix);
+
+      // Rooftop Solar PV Panel Array (mounted cleanly on east & west pitched roof slopes)
+      dummy.position.set(wh.xCenter + 1.9, PAD_TOP_Y + 2.79, wh.zCenter);
+      dummy.rotation.set(0, 0, -Math.atan2(0.62, 3.8));
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      solarArrayRef.current?.setMatrixAt(idx * 2, dummy.matrix);
+
+      dummy.position.set(wh.xCenter - 1.9, PAD_TOP_Y + 2.79, wh.zCenter);
+      dummy.rotation.set(0, 0, Math.atan2(0.62, 3.8));
+      dummy.updateMatrix();
+      solarArrayRef.current?.setMatrixAt(idx * 2 + 1, dummy.matrix);
+
+      // Exterior staged cargo pallets on elevated dock platform near bay -1.2
+      dummy.position.set(wh.xCenter - 4.25, PAD_TOP_Y + 0.52, wh.zCenter - 1.15);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      extPalletRef.current?.setMatrixAt(idx * 2, dummy.matrix);
+
+      dummy.position.set(wh.xCenter - 4.25, PAD_TOP_Y + 0.52, wh.zCenter + 1.95);
+      dummy.updateMatrix();
+      extPalletRef.current?.setMatrixAt(idx * 2 + 1, dummy.matrix);
     });
+
+    if (solarArrayRef.current) {
+      solarArrayRef.current.instanceMatrix.needsUpdate = true;
+      solarArrayRef.current.matrixAutoUpdate = false;
+    }
+    if (extPalletRef.current) {
+      extPalletRef.current.instanceMatrix.needsUpdate = true;
+      extPalletRef.current.matrixAutoUpdate = false;
+    }
 
     [
       wallsRef,
@@ -840,6 +893,24 @@ export function Step2Warehouses({
       onSelectWarehouse(STEP2_WAREHOUSES[e.instanceId].id);
     }
   };
+
+  useFrame((state) => {
+    if (!turbineRef.current) return;
+    const t = state.clock.elapsedTime;
+    const offsets = [-5.8, -2.0, 2.0, 5.8];
+    let idx = 0;
+    for (let w = 0; w < STEP2_WAREHOUSES.length; w++) {
+      const wh = STEP2_WAREHOUSES[w];
+      for (let k = 0; k < offsets.length; k++) {
+        _tSpin.position.set(wh.xCenter + 0.1, PAD_TOP_Y + 3.44, wh.zCenter + offsets[k]);
+        _tSpin.rotation.set(0, t * 2.2 + w + k, 0);
+        _tSpin.scale.setScalar(1);
+        _tSpin.updateMatrix();
+        turbineRef.current.setMatrixAt(idx++, _tSpin.matrix);
+      }
+    }
+    turbineRef.current.instanceMatrix.needsUpdate = true;
+  });
 
   return (
     <group name="Step2-Warehouses-WH01-to-WH05">
@@ -1006,6 +1077,30 @@ export function Step2Warehouses({
       >
         <planeGeometry args={[2.0, 1.3]} />
         <meshStandardMaterial map={zebraTex} roughness={0.82} />
+      </instancedMesh>
+
+      {/* Rooftop Solar PV Panel Arrays + Spinning Ventilator Turbines + Staged Cargo Pallets */}
+      <instancedMesh
+        ref={solarArrayRef}
+        args={[undefined, undefined, STEP2_WAREHOUSES.length * 2]}
+        onClick={(e) => {
+          if (e.instanceId !== undefined) {
+            e.stopPropagation();
+            const wh = STEP2_WAREHOUSES[Math.floor(e.instanceId / 2)];
+            if (wh) onSelectWarehouse(wh.id);
+          }
+        }}
+      >
+        <boxGeometry args={[2.6, 0.06, 12.2]} />
+        <meshStandardMaterial map={solarTex} roughness={0.28} metalness={0.55} />
+      </instancedMesh>
+      <instancedMesh ref={turbineRef} args={[undefined, undefined, STEP2_WAREHOUSES.length * 4]}>
+        <cylinderGeometry args={[0.24, 0.28, 0.22, 8]} />
+        <meshStandardMaterial color="#CBD5E1" metalness={0.72} roughness={0.32} />
+      </instancedMesh>
+      <instancedMesh ref={extPalletRef} args={[undefined, undefined, STEP2_WAREHOUSES.length * 2]} castShadow>
+        <boxGeometry args={[0.42, 0.28, 0.48]} />
+        <meshStandardMaterial color="#D4A373" roughness={0.84} />
       </instancedMesh>
 
       {/* Painted zebra crosswalks + illuminated fascia signs */}

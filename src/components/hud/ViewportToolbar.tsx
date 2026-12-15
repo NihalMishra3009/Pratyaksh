@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, Gauge, Layers, Map as MapIcon, Maximize2, Minimize2, Route, Tag } from 'lucide-react';
+import { ChevronDown, Gauge, Layers, Map as MapIcon, Maximize2, Minimize2, Tag } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { CAMERA_PRESETS, usePortStore, type CameraPresetId } from '../../store/usePortStore';
 import { registerPerfDom } from '../../utils/perfMonitor';
@@ -40,6 +40,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
     { key: 'rail', label: 'Railways' },
     { key: 'roads', label: 'Roads' },
     { key: 'nature', label: 'Mangroves & Hill' },
+    { key: 'truckIds', label: 'Truck IDs' },
   ];
 
   return (
@@ -74,19 +75,6 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
         >
           <MapIcon className="h-3 w-3" />
           Zones 1–8
-        </button>
-
-        <div className="h-3.5 w-px shrink-0 bg-white/15" />
-
-        <button
-          type="button"
-          onClick={() => toggleLayer('splines')}
-          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
-            layers.splines ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-400 hover:bg-white/10'
-          }`}
-        >
-          <Route className="h-3 w-3" />
-          Route Splines
         </button>
 
         <div className="h-3.5 w-px shrink-0 bg-white/15" />

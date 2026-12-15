@@ -7,6 +7,8 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
   const {
     fullView,
     showCallouts,
+    showLabels,
+    trains,
     vessels,
     blocks,
     warehouses,
@@ -18,6 +20,8 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
     useShallow((s) => ({
       fullView: s.fullView,
       showCallouts: s.layers.callouts,
+      showLabels: s.layers.labels,
+      trains: s.trains,
       vessels: s.vessels,
       blocks: s.blocks,
       warehouses: s.warehouses,
@@ -34,7 +38,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
   const yardOccupied = Math.max(40, Math.min(yardTotal, yardOccupiedRaw + congestionAdjust));
   const yardFreePct = Math.round(((yardTotal - yardOccupied) / yardTotal) * 100);
 
-  const hidden = fullView || !showCallouts;
+  const hidden = fullView || (!showCallouts && !showLabels);
   const v1 = vessels.find((v) => v.dockId === 'DOCK-01');
   const v2 = vessels.find((v) => v.dockId === 'DOCK-02');
   const wh1 = warehouses.find((w) => w.id === 'WH-01')!;
@@ -49,6 +53,35 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         hidden ? 'opacity-0' : 'opacity-100'
       }`}
     >
+      {/* 4 Multi-Track Train Telemetry Badges (Toggleable via Labels) */}
+      {trains.map((tr) => {
+        const free = tr.totalWagons - tr.loadedCount;
+        const dotColor =
+          tr.status === 'DEPARTING'
+            ? 'bg-emerald-500'
+            : tr.status === 'NEAR FULL'
+              ? 'bg-amber-400'
+              : tr.status === 'ARRIVING'
+                ? 'bg-cyan-400'
+                : 'bg-sky-500';
+        return (
+          <button
+            key={tr.id}
+            type="button"
+            ref={(el) => registerCalloutDom(tr.id, el)}
+            onClick={() => setSelectedEntity({ kind: 'rail', id: tr.id })}
+            style={{ opacity: 0, willChange: 'transform, opacity' }}
+            className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/75 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
+          >
+            <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${dotColor}`} />
+            {tr.id} ·{' '}
+            <span className="font-mono-tech">
+              {tr.loadedCount}/{tr.totalWagons} TEU · {free} FREE
+            </span>
+          </button>
+        );
+      })}
+
       <button
         type="button"
         ref={(el) => registerCalloutDom('dock01', el)}

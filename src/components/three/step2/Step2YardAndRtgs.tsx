@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { buildDeterministicContainerManifest } from '../../../utils/containerManifest';
 import { usePortStore } from '../../../store/usePortStore';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import {
@@ -46,6 +47,9 @@ interface ContainerSlot {
   z: number;
   rotY: number;
   blockId: 'BLOCK-A' | 'BLOCK-B' | 'BLOCK-C' | 'BLOCK-D' | 'BMCT';
+  rowIdx: number;
+  bayIdx: number;
+  tierIdx: number;
   fillOrder: number;
 }
 
@@ -215,12 +219,10 @@ function ContainerBrandBatch({
   brand,
   slots,
   sharedBoxGeo,
-  onSelectSlotBlock,
 }: {
   brand: ContainerBrand;
   slots: ContainerSlot[];
   sharedBoxGeo: THREE.BoxGeometry;
-  onSelectSlotBlock?: (blockId: ContainerSlot['blockId']) => void;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const pbr = useMemo(() => getContainerTextureSet(brand), [brand]);
@@ -257,6 +259,9 @@ function ContainerBrandBatch({
       inst.setMatrixAt(idx, _occDummy.matrix);
     }
     inst.instanceMatrix.needsUpdate = true;
+    if (!inst.boundingSphere || inst.boundingSphere.radius < 1500) {
+      inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
+    }
   });
 
   if (slots.length === 0) return null;
@@ -268,11 +273,22 @@ function ContainerBrandBatch({
       args={[undefined, undefined, slots.length]}
       castShadow
       receiveShadow
+      frustumCulled={false}
       onClick={(e) => {
-        if (e.instanceId === undefined || !onSelectSlotBlock) return;
+        if (e.instanceId === undefined) return;
         e.stopPropagation();
-        const slot = slots[e.instanceId];
-        if (slot) onSelectSlotBlock(slot.blockId);
+        const s = slots[e.instanceId];
+        if (!s) return;
+        const manifest = buildDeterministicContainerManifest({
+          id: `YARD-${s.blockId}-${brand}-${s.rowIdx}-${s.bayIdx}-${s.tierIdx}`,
+          brand,
+          carrierKind: 'yard',
+          carrierId: s.blockId,
+          locationText: `Stacked in ${s.blockId === 'BMCT' ? 'BMCT Yard' : s.blockId} · Row ${s.rowIdx} · Bay ${s.bayIdx} · Tier ${s.tierIdx}`,
+          worldPos: [s.x, s.y, s.z],
+          rotY: s.rotY,
+        });
+        usePortStore.getState().selectContainer(manifest);
       }}
     >
       <meshStandardMaterial
@@ -358,8 +374,8 @@ export function Step2YardAndRtgs({
           const z = band.zStart + bay * band.bayPitch;
           colOffsets.forEach((ox, rIdx) => {
             const x = col.cx + ox;
-            // Always paint yellow rectangular bay outline under every slot
-            gSlots.push({ x, y: yardTopY + 0.008, z, rotY: 0 });
+            // Always paint off-white/yellow rectangular bay outline cleanly above slab (zero zoom Z-fighting)
+            gSlots.push({ x, y: yardTopY + 0.025, z, rotY: 0 });
 
             const rnd = hashDet(bIdx * 971 + cColIdx * 239 + bay * 37 + rIdx * 11);
             // Leave ~8% open slots so painted bay lines show naturally inside towering 3-5 tier stacks
@@ -387,6 +403,9 @@ export function Step2YardAndRtgs({
                 z,
                 rotY: 0,
                 blockId: band.blockId,
+                rowIdx: cColIdx * 6 + rIdx + 1,
+                bayIdx: bay + 1,
+                tierIdx: t + 1,
                 fillOrder,
               });
             }
@@ -427,7 +446,7 @@ export function Step2YardAndRtgs({
           bmctColOffsets.forEach((cx, cIdx) => {
             const lx = rlx + cx;
             const [wx, wz] = toBmct(lx, lz);
-            gSlots.push({ x: wx, y: bmctY + 0.008, z: wz, rotY: bmctRot });
+            gSlots.push({ x: wx, y: bmctY + 0.025, z: wz, rotY: bmctRot });
             const rnd = hashDet(blkIdx * 701 + rIdx * 173 + bay * 29 + cIdx * 11 + 42);
             if (rnd < 0.14) return;
             const tiers = 2 + Math.floor(rnd * 3.1);
@@ -441,6 +460,9 @@ export function Step2YardAndRtgs({
                 z: wz,
                 rotY: bmctRot,
                 blockId: 'BMCT',
+                rowIdx: rIdx * 3 + cIdx + 1,
+                bayIdx: blkIdx * 20 + bay + 1,
+                tierIdx: t + 1,
                 fillOrder: 0.1,
               });
             }
@@ -540,11 +562,11 @@ export function Step2YardAndRtgs({
     });
 
     const badges = [
-      { id: 'BLOCK-A', sec: 'SEC-A', pos: [10.6, yardTopY + 0.03, -24.5] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-A') },
-      { id: 'BLOCK-B', sec: 'SEC-A', pos: [10.6, yardTopY + 0.03, 14.0] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-B') },
-      { id: 'BLOCK-C', sec: 'SEC-A', pos: [10.6, yardTopY + 0.03, 40.2] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-C') },
-      { id: 'BLOCK-D', sec: 'SEC-B', pos: [10.6, yardTopY + 0.03, 46.8] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-D') },
-      { id: 'BMCT-YARD', sec: 'BMCT', pos: [toBmct(4.2, -1)[0], bmctY + 0.03, toBmct(4.2, -1)[1]] as [number, number, number], rotY: bmctRot, tex: getBlockSignTexture('BMCT 4TH') },
+      { id: 'BLOCK-A', sec: 'SEC-A', pos: [10.6, yardTopY + 0.06, -24.5] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-A') },
+      { id: 'BLOCK-B', sec: 'SEC-A', pos: [10.6, yardTopY + 0.06, 14.0] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-B') },
+      { id: 'BLOCK-C', sec: 'SEC-A', pos: [10.6, yardTopY + 0.06, 40.2] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-C') },
+      { id: 'BLOCK-D', sec: 'SEC-B', pos: [10.6, yardTopY + 0.06, 46.8] as [number, number, number], rotY: 0, tex: getBlockSignTexture('BLOCK-D') },
+      { id: 'BMCT-YARD', sec: 'BMCT', pos: [toBmct(4.2, -1)[0], bmctY + 0.06, toBmct(4.2, -1)[1]] as [number, number, number], rotY: bmctRot, tex: getBlockSignTexture('BMCT 4TH') },
     ];
 
     // Bare skeletal chassis trailers & yard tractors staged along cross-alley bays (matching Ref 2)
@@ -607,7 +629,7 @@ export function Step2YardAndRtgs({
 
     if (runwayRef.current) {
       runways.forEach((rw, i) => {
-        dummy.position.set(rw.x, rw.rotY !== 0 ? 0.695 : 0.498, rw.z);
+        dummy.position.set(rw.x, rw.rotY !== 0 ? 0.708 : 0.522, rw.z);
         dummy.rotation.set(0, rw.rotY, 0);
         dummy.scale.set(1, 1, rw.len);
         dummy.updateMatrix();
@@ -762,7 +784,7 @@ export function Step2YardAndRtgs({
     <group name="Step2-OpenContainerYard">
       {/* Central 2-Lane Yard Boulevard (X=10.6, Z=-72..+85) with painted directional arrows */}
       <mesh
-        position={[10.6, 0.502, 6.5]}
+        position={[10.6, 0.534, 6.5]}
         rotation={[-Math.PI / 2, 0, 0]}
         receiveShadow
         onClick={(e) => {
@@ -771,37 +793,45 @@ export function Step2YardAndRtgs({
         }}
       >
         <planeGeometry args={[4.6, 157]} />
-        <meshStandardMaterial map={blvdTex} roughness={0.84} polygonOffset polygonOffsetFactor={-1} />
+        <meshStandardMaterial map={blvdTex} roughness={0.84} polygonOffset polygonOffsetFactor={-4} polygonOffsetUnits={-4} />
       </mesh>
 
       {/* 4 Perpendicular Cross-Alleys + Hatched Intersection Buffers */}
       {crossAlleys.map((al) => (
         <mesh
           key={`alley-${al.z}`}
-          position={[10.5, 0.501, al.z]}
+          position={[10.5, 0.528, al.z]}
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
         >
           <planeGeometry args={[32.8, al.w]} />
-          <meshStandardMaterial map={crossTex} roughness={0.85} polygonOffset polygonOffsetFactor={-1} />
+          <meshStandardMaterial map={crossTex} roughness={0.85} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
         </mesh>
       ))}
       {hatchIntersections.map((hi) => (
         <mesh
           key={`hatch-${hi.z}`}
-          position={[hi.x, 0.505, hi.z]}
+          position={[hi.x, 0.542, hi.z]}
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
         >
           <planeGeometry args={[hi.w, hi.d]} />
-          <meshStandardMaterial map={hatchTex} roughness={0.84} polygonOffset polygonOffsetFactor={-2} />
+          <meshStandardMaterial map={hatchTex} roughness={0.84} polygonOffset polygonOffsetFactor={-5} polygonOffsetUnits={-5} />
         </mesh>
       ))}
 
-      {/* Painted Yellow Ground Container Slot Outlines under every bay (1 draw call) */}
-      <instancedMesh ref={slotOutlineRef} args={[undefined, undefined, groundSlots.length]}>
-        <planeGeometry args={[0.50, 1.48]} />
-        <meshBasicMaterial map={slotOutlineTex} transparent opacity={0.85} depthWrite={false} />
+      {/* Painted Off-White & Safety-Yellow Ground Container Slot Outlines visible at ALL zoom levels */}
+      <instancedMesh ref={slotOutlineRef} args={[undefined, undefined, groundSlots.length]} frustumCulled={false}>
+        <planeGeometry args={[0.53, 1.51]} />
+        <meshBasicMaterial
+          map={slotOutlineTex}
+          transparent
+          opacity={0.92}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-3}
+          polygonOffsetUnits={-3}
+        />
       </instancedMesh>
 
       {/* Staged Skeletal Flatbed Trailers & Empty Yard Tractors along Cross-Alleys */}
@@ -815,27 +845,18 @@ export function Step2YardAndRtgs({
       </instancedMesh>
 
       {/* Yellow/White RTG Tire Runway Strips straddling 6-Row Blocks */}
-      <instancedMesh ref={runwayRef} args={[undefined, undefined, runways.length]} receiveShadow>
-        <boxGeometry args={[0.38, 0.025, 1]} />
-        <meshStandardMaterial color="#eab308" roughness={0.78} />
+      <instancedMesh ref={runwayRef} args={[undefined, undefined, runways.length]} receiveShadow frustumCulled={false}>
+        <boxGeometry args={[0.44, 0.036, 1]} />
+        <meshStandardMaterial color="#facc15" roughness={0.78} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />
       </instancedMesh>
 
-      {/* 2,600+ Instanced Weathered 3–5 Tier Corrugated ISO Containers synced to Live Block Store */}
+      {/* 2,600+ Instanced Weathered 3–5 Tier Corrugated ISO Containers (Every container clickable!) */}
       {ACTIVE_BRANDS.map((brand) => (
         <ContainerBrandBatch
           key={brand}
           brand={brand}
           slots={slotsByBrand.get(brand) || []}
           sharedBoxGeo={sharedBoxGeo}
-          onSelectSlotBlock={(blockId) => {
-            if (blockId === 'BMCT') {
-              onSelectSection('BMCT');
-            } else if (onSelectBlock) {
-              onSelectBlock(blockId);
-            } else {
-              onSelectSection('SEC-A');
-            }
-          }}
         />
       ))}
 
@@ -970,7 +991,7 @@ export function Step2YardAndRtgs({
           }}
         >
           <planeGeometry args={[4.2, 1.05]} />
-          <meshBasicMaterial map={b.tex} transparent />
+          <meshBasicMaterial map={b.tex} transparent polygonOffset polygonOffsetFactor={-6} polygonOffsetUnits={-6} />
         </mesh>
       ))}
     </group>

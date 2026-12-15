@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useShallow } from 'zustand/react/shallow';
 import { localToWorldXZ, usePortStore } from '../../../store/usePortStore';
+import { buildDeterministicContainerManifest } from '../../../utils/containerManifest';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import {
   getContainerTextureSet,
@@ -341,14 +342,14 @@ function ChannelTrafficDriver() {
     () =>
       new THREE.CatmullRomCurve3(
         [
-          new THREE.Vector3(-125, -0.35, -950),
-          new THREE.Vector3(-118, -0.35, -480),
-          new THREE.Vector3(-115, -0.35, -180),
-          new THREE.Vector3(-115, -0.35, -35),
-          new THREE.Vector3(-122, -0.35, 65),
-          new THREE.Vector3(-148, -0.35, 220),
-          new THREE.Vector3(-165, -0.35, 520),
-          new THREE.Vector3(-165, -0.35, 950),
+          new THREE.Vector3(-195, -0.35, -950),
+          new THREE.Vector3(-185, -0.35, -480),
+          new THREE.Vector3(-175, -0.35, -180),
+          new THREE.Vector3(-175, -0.35, -35),
+          new THREE.Vector3(-180, -0.35, 65),
+          new THREE.Vector3(-192, -0.35, 220),
+          new THREE.Vector3(-205, -0.35, 520),
+          new THREE.Vector3(-210, -0.35, 950),
         ],
         false,
         'centripetal',
@@ -405,16 +406,18 @@ interface DeckContainerSpec {
   lx: number;
   ly: number;
   lz: number;
+  bay: number;
+  col: number;
+  tier: number;
+  unloadThreshold: number;
 }
 
 function ShipDeckContainerPool({
   vesselIds,
   vesselsMeta,
-  onSelectShip,
 }: {
   vesselIds: string[];
   vesselsMeta: { id: string; sizeClass: 'BIG' | 'SMALL' }[];
-  onSelectShip: (vesselId: string) => void;
 }) {
   const specsByBrand = useMemo(() => {
     const map = new Map<ContainerBrand, DeckContainerSpec[]>();
@@ -448,7 +451,18 @@ function ShipDeckContainerPool({
             const lx = startX + c * colSpacing;
             const lz = bayZs[b];
             const ly = hullH + 0.78 + t * 0.365;
-            map.get(DECK_BRANDS[brandIdx])!.push({ vesselId: v.id, lx, ly, lz });
+            // Lower tiers stay filled or get re-loaded as export boxes; upper tiers unload cleanly
+            const unloadThreshold = t >= 2 ? 0.35 + ((b * cols + c) / (bayZs.length * cols)) * 0.6 : 1.5;
+            map.get(DECK_BRANDS[brandIdx])!.push({
+              vesselId: v.id,
+              lx,
+              ly,
+              lz,
+              bay: b + 1,
+              col: c + 1,
+              tier: t + 1,
+              unloadThreshold,
+            });
           }
         }
       }
@@ -461,7 +475,7 @@ function ShipDeckContainerPool({
     <group>
       {specsByBrand.map(([brand, specs]) =>
         specs.length > 0 ? (
-          <DeckBrandInstanced key={brand} brand={brand} specs={specs} onSelectShip={onSelectShip} />
+          <DeckBrandInstanced key={brand} brand={brand} specs={specs} />
         ) : null
       )}
     </group>
@@ -471,11 +485,9 @@ function ShipDeckContainerPool({
 function DeckBrandInstanced({
   brand,
   specs,
-  onSelectShip,
 }: {
   brand: ContainerBrand;
   specs: DeckContainerSpec[];
-  onSelectShip: (vesselId: string) => void;
 }) {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const pbr = useMemo(() => getContainerTextureSet(brand), [brand]);
@@ -483,17 +495,30 @@ function DeckBrandInstanced({
   useFrame(() => {
     const inst = meshRef.current;
     if (!inst) return;
+    const storeVessels = usePortStore.getState().vessels;
+
     for (let i = 0; i < specs.length; i++) {
       const s = specs[i];
       const pose = liveVesselPoses.get(s.vesselId);
       if (!pose) continue;
+
+      const v = storeVessels.find((item) => item.id === s.vesselId);
+      let visible = true;
+      if (v && v.status === 'BERTHED') {
+        const ratio = v.unloadedPct / 100;
+        // Thin middle unload phase, then refill export cargo as exportLoadedPct catches up
+        if (ratio > s.unloadThreshold && (v.exportLoadedPct / 100) < s.unloadThreshold * 0.85) {
+          visible = false;
+        }
+      }
+
       const c = Math.cos(pose.rotY);
       const sn = Math.sin(pose.rotY);
       const wx = pose.x + s.lx * c + s.lz * sn;
       const wz = pose.z - s.lx * sn + s.lz * c;
-      _deckObj.position.set(wx, pose.y + s.ly, wz);
+      _deckObj.position.set(wx, visible ? pose.y + s.ly : -50, wz);
       _deckObj.rotation.set(0, pose.rotY, 0);
-      _deckObj.scale.setScalar(1);
+      _deckObj.scale.setScalar(visible ? 1 : 0);
       _deckObj.updateMatrix();
       inst.setMatrixAt(i, _deckObj.matrix);
     }
@@ -514,7 +539,30 @@ function DeckBrandInstanced({
       onClick={(e) => {
         if (e.instanceId === undefined || !specs[e.instanceId]) return;
         e.stopPropagation();
-        onSelectShip(specs[e.instanceId].vesselId);
+        const s = specs[e.instanceId];
+        const pose = liveVesselPoses.get(s.vesselId);
+        const c = Math.cos(pose?.rotY ?? 0);
+        const sn = Math.sin(pose?.rotY ?? 0);
+        const wx = (pose?.x ?? 0) + s.lx * c + s.lz * sn;
+        const wz = (pose?.z ?? 0) - s.lx * sn + s.lz * c;
+        const wy = (pose?.y ?? -0.35) + s.ly;
+
+        const store = usePortStore.getState();
+        const v = store.vessels.find((item) => item.id === s.vesselId);
+        const ex = EXTRA_SHIPS_INFO[s.vesselId];
+        const shipName = v?.name ?? ex?.name ?? s.vesselId;
+
+        const manifest = buildDeterministicContainerManifest({
+          id: `SHIP-${s.vesselId}-B${s.bay}-R${s.col}-T${s.tier}`,
+          brand,
+          category: v?.cargoCategory,
+          carrierKind: 'ship',
+          carrierId: s.vesselId,
+          locationText: `Aboard ${shipName} · Bay ${String(s.bay).padStart(2, '0')} · Row ${s.col} · Tier ${s.tier}`,
+          worldPos: [wx, wy, wz],
+          rotY: pose?.rotY ?? 0,
+        });
+        store.selectContainer(manifest);
       }}
     >
       <boxGeometry args={[0.52, 0.34, 1.24]} />
@@ -700,12 +748,13 @@ function VesselMotionAndNameplate({
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const curPos = useRef({ x: initialX, z: initialZ, rotY: initialRotY });
-  const targetGoalRef = useRef({ x: initialX, z: initialZ });
+  const targetGoalRef = useRef({ x: initialX, z: initialZ, status: 'INIT' });
   const approachRef = useRef<{
     curve: THREE.CatmullRomCurve3 | null;
     progress: number;
+    speed: number;
     active: boolean;
-  }>({ curve: null, progress: 1, active: false });
+  }>({ curve: null, progress: 1, speed: 0.22, active: false });
 
   if (!liveVesselPoses.has(id)) {
     liveVesselPoses.set(id, { x: initialX, y: -0.35, z: initialZ, rotY: initialRotY, roll: 0 });
@@ -720,26 +769,68 @@ function VesselMotionAndNameplate({
     const v = usePortStore.getState().vessels.find((item) => item.id === id);
     if (!v) return;
 
-    // Detect newly assigned dock berth -> swing cleanly through deep water channel (X <= target.x - 18)
+    // Handle transitions across Ocean Approach -> Berth -> Ocean Departure
     if (
-      Math.hypot(v.x - targetGoalRef.current.x, v.z - targetGoalRef.current.z) > 4.0
+      Math.hypot(v.x - targetGoalRef.current.x, v.z - targetGoalRef.current.z) > 4.0 ||
+      v.status !== targetGoalRef.current.status
     ) {
       targetGoalRef.current.x = v.x;
       targetGoalRef.current.z = v.z;
+      targetGoalRef.current.status = v.status;
+
       const startX = curPos.current.x;
       const startZ = curPos.current.z;
-      const channelX = Math.min(startX, v.x - 18);
-      const midZ = (startZ + v.z) * 0.5;
-      approachRef.current = {
-        curve: new THREE.CatmullRomCurve3([
-          new THREE.Vector3(startX, 0, startZ),
-          new THREE.Vector3(channelX, 0, midZ),
-          new THREE.Vector3(v.x - 12, 0, v.z - 8),
-          new THREE.Vector3(v.x, 0, v.z),
-        ]),
-        progress: 0,
-        active: true,
-      };
+
+      if (v.status === 'DEPARTING') {
+        // Sail out away from port along each vessel's unique divergent open-sea outbound course
+        const dx = v.x - startX;
+        const dz = v.z - startZ;
+        const clearX = startX - 32;
+        const clearZ = startZ + dz * 0.05;
+        const midX = startX + dx * 0.42 - 22;
+        const midZ = startZ + dz * 0.42;
+        approachRef.current = {
+          curve: new THREE.CatmullRomCurve3([
+            new THREE.Vector3(startX, 0, startZ),
+            new THREE.Vector3(clearX, 0, clearZ),
+            new THREE.Vector3(midX, 0, midZ),
+            new THREE.Vector3(v.x, 0, v.z),
+          ]),
+          progress: 0,
+          speed: 0.045,
+          active: true,
+        };
+      } else if (v.status === 'ARRIVING' && (Math.abs(startZ) > 260 || startX < -220)) {
+        // Fresh voyage entering smoothly from deep open-sea northern approach corridor
+        const enterX = -155 - (seed % 3) * 28;
+        curPos.current.x = enterX;
+        curPos.current.z = -480;
+        approachRef.current = {
+          curve: new THREE.CatmullRomCurve3([
+            new THREE.Vector3(enterX, 0, -480),
+            new THREE.Vector3(-126 - (seed % 2) * 14, 0, -210),
+            new THREE.Vector3(v.x - 16, 0, v.z - 40),
+            new THREE.Vector3(v.x, 0, v.z),
+          ]),
+          progress: 0,
+          speed: 0.085,
+          active: true,
+        };
+      } else {
+        const channelX = Math.min(startX, v.x - 20);
+        const midZ = (startZ + v.z) * 0.5;
+        approachRef.current = {
+          curve: new THREE.CatmullRomCurve3([
+            new THREE.Vector3(startX, 0, startZ),
+            new THREE.Vector3(channelX, 0, midZ),
+            new THREE.Vector3(v.x - 14, 0, v.z - 10),
+            new THREE.Vector3(v.x, 0, v.z),
+          ]),
+          progress: 0,
+          speed: 0.22,
+          active: true,
+        };
+      }
     }
 
     let isMoving = false;
@@ -747,13 +838,16 @@ function VesselMotionAndNameplate({
 
     if (approachRef.current.active && approachRef.current.curve) {
       isMoving = true;
-      approachRef.current.progress = Math.min(1, approachRef.current.progress + dt * 0.22);
+      approachRef.current.progress = Math.min(
+        1,
+        approachRef.current.progress + dt * approachRef.current.speed
+      );
       const ease = 0.5 - 0.5 * Math.cos(Math.PI * approachRef.current.progress);
       approachRef.current.curve.getPointAt(ease, _approachPt);
       approachRef.current.curve.getTangentAt(Math.min(0.98, ease), _approachTan).normalize();
       curPos.current.x = _approachPt.x;
       curPos.current.z = _approachPt.z;
-      if (approachRef.current.progress < 0.72) {
+      if (v.status === 'DEPARTING' || approachRef.current.progress < 0.72) {
         targetRotY = Math.atan2(_approachTan.x, _approachTan.z);
       }
       if (approachRef.current.progress >= 1) {
@@ -953,7 +1047,6 @@ export function Step3Ships({
       <ShipDeckContainerPool
         vesselIds={[...vesselIds, 'CH-01', 'CH-02', 'CH-03', 'BMCT-V1', 'BMCT-V2']}
         vesselsMeta={allShipMeta}
-        onSelectShip={onSelectShip}
       />
       <MooringRopes />
     </group>

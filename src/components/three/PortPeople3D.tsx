@@ -2,6 +2,11 @@ import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { buildMergedGeometry } from '../../utils/geoHelpers';
+import {
+  getManagerShirtTexture,
+  getSafetyVestTexture,
+  getWorkTrousersTexture,
+} from '../../utils/pbrTextures';
 import { STEP2_WAREHOUSES } from './step2/Step2Warehouses';
 
 const PAD_Y = 0.54;
@@ -106,6 +111,9 @@ const _pObj = new THREE.Object3D();
 export function PortPeople3D() {
   const forkGeos = useMemo(() => getSharedForkliftGeos(), []);
   const personGeos = useMemo(() => getSharedHumanWorkerGeos(), []);
+  const vestPbr = useMemo(() => getSafetyVestTexture(), []);
+  const shirtTex = useMemo(() => getManagerShirtTexture(), []);
+  const trousersTex = useMemo(() => getWorkTrousersTexture(), []);
 
   // 5 Warehouse Managers (strictly on elevated dock platform) + 15 Loading Apron Cargo Workers
   const { managers, workers, forklifts } = useMemo(() => {
@@ -244,12 +252,12 @@ export function PortPeople3D() {
 
   return (
     <group name="WarehouseStaff-Managers-Forklifts">
-      {/* 5 Warehouse Managers (White/Blue Shirts + Clipboards) */}
+      {/* 5 Warehouse Managers (PBR Uniform Shirts + Industrial Trousers + Clipboards) */}
       <instancedMesh ref={mgrLegRef} geometry={personGeos.leg} args={[undefined, undefined, managers.length]}>
-        <meshStandardMaterial color="#1E293B" roughness={0.85} />
+        <meshStandardMaterial map={trousersTex} roughness={0.85} />
       </instancedMesh>
       <instancedMesh ref={mgrTorsoRef} geometry={personGeos.torso} args={[undefined, undefined, managers.length]}>
-        <meshStandardMaterial color="#E0F2FE" roughness={0.55} />
+        <meshStandardMaterial map={shirtTex} roughness={0.55} />
       </instancedMesh>
       <instancedMesh ref={mgrHatRef} geometry={personGeos.hat} args={[undefined, undefined, managers.length]}>
         <meshStandardMaterial color="#FFFFFF" roughness={0.4} />
@@ -258,12 +266,18 @@ export function PortPeople3D() {
         <meshStandardMaterial color="#38BDF8" emissive="#0284C7" emissiveIntensity={0.45} />
       </instancedMesh>
 
-      {/* 15 High-Vis Warehouse Loading Bay Workers */}
+      {/* 15 PBR High-Vis Warehouse Loading Bay Workers */}
       <instancedMesh ref={wrkLegRef} geometry={personGeos.leg} args={[undefined, undefined, workers.length]}>
-        <meshStandardMaterial color="#1E293B" roughness={0.85} />
+        <meshStandardMaterial map={trousersTex} roughness={0.85} />
       </instancedMesh>
       <instancedMesh ref={wrkVestRef} geometry={personGeos.torso} args={[undefined, undefined, workers.length]}>
-        <meshStandardMaterial color="#D9F99D" emissive="#A3E635" emissiveIntensity={0.35} roughness={0.6} />
+        <meshStandardMaterial
+          map={vestPbr.map}
+          bumpMap={vestPbr.bumpMap}
+          bumpScale={0.03}
+          roughnessMap={vestPbr.roughnessMap}
+          roughness={0.58}
+        />
       </instancedMesh>
       <instancedMesh ref={wrkHatRef} geometry={personGeos.hat} args={[undefined, undefined, workers.length]}>
         <meshStandardMaterial color="#FFFFFF" roughness={0.4} />

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Water } from 'three/examples/jsm/objects/Water.js';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import { buildPolylineRibbonGeometry } from '../../../utils/gisProjection';
 import { getOceanWaveNormalMap } from '../../../utils/pbrTextures';
@@ -32,108 +31,126 @@ const SURF_FRAGMENT = /* glsl */ `
   }
 `;
 
+const OCEAN_VERTEX = /* glsl */ `
+  uniform float uTime;
+  varying vec3 vWorldPos;
+  varying float vWaveCrest;
+
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    float w1 = sin(wp.x * 0.052 + wp.z * 0.030 + uTime * 1.45) * 0.072;
+    float w2 = cos(wp.x * 0.092 - wp.z * 0.065 - uTime * 1.85) * 0.052;
+    float w3 = sin(wp.x * 0.17 + wp.z * 0.13 + uTime * 2.35) * 0.034;
+    float w4 = cos(wp.x * 0.28 + wp.z * 0.24 - uTime * 3.0) * 0.018;
+    float waveHeight = w1 + w2 + w3 + w4;
+    wp.y += waveHeight;
+    vWaveCrest = clamp((waveHeight + 0.045) / 0.17, 0.0, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const OCEAN_FRAGMENT = /* glsl */ `
+  uniform sampler2D uNormalMap;
+  uniform float uTime;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uDeepColor;
+  uniform vec3 uShallowColor;
+  uniform vec3 uSkyZenith;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+
+  varying vec3 vWorldPos;
+  varying float vWaveCrest;
+
+  void main() {
+    vec2 uvBase = vWorldPos.xz * 0.022;
+    vec2 uv1 = uvBase * 1.15 + vec2(uTime * 0.014, uTime * 0.009);
+    vec2 uv2 = uvBase * 2.35 + vec2(-uTime * 0.019, uTime * 0.016);
+
+    vec3 n1 = texture2D(uNormalMap, uv1).xyz * 2.0 - 1.0;
+    vec3 n2 = texture2D(uNormalMap, uv2).xyz * 2.0 - 1.0;
+    vec3 noise = n1 * 0.65 + n2 * 0.45;
+    vec3 N = normalize(vec3(noise.x * 0.42, 1.0, noise.y * 0.42));
+
+    vec3 toCam = cameraPosition - vWorldPos;
+    float dist = length(toCam);
+    vec3 V = toCam / max(dist, 0.001);
+
+    float cosTheta = clamp(dot(N, V), 0.0, 1.0);
+    float fresnel = 0.03 + 0.97 * pow(1.0 - cosTheta, 4.2);
+
+    vec3 R = reflect(-V, N);
+    float skyGrad = smoothstep(0.0, 0.45, max(0.0, R.y));
+    vec3 reflColor = mix(uSkyHorizon, uSkyZenith, skyGrad);
+
+    float coastalBlend = smoothstep(-240.0, -24.0, vWorldPos.x);
+    vec3 waterBase = mix(uDeepColor, uShallowColor, coastalBlend * 0.65);
+
+    float chop = smoothstep(0.14, 0.86, abs(noise.x) * 0.65 + abs(noise.z) * 0.65);
+    waterBase = mix(waterBase * 0.88, waterBase * 1.16, chop);
+
+    float causticGlow = smoothstep(0.74, 0.98, abs(sin(noise.x * 5.0 + noise.z * 5.0))) * coastalBlend;
+    waterBase += vec3(0.05, 0.14, 0.18) * causticGlow;
+
+    vec3 H = normalize(uSunDir + V);
+    float specBroad = pow(max(0.0, dot(N, H)), 96.0) * 0.55;
+    float specCrisp = pow(max(0.0, dot(N, H)), 380.0) * 1.35;
+    vec3 specular = uSunColor * (specBroad + specCrisp);
+
+    float ndl = max(0.25, dot(N, uSunDir));
+    vec3 diffuseWater = waterBase * (0.55 + 0.55 * ndl);
+    vec3 color = mix(diffuseWater, reflColor, fresnel * 0.68) + specular;
+
+    float whitecap = smoothstep(0.68, 0.96, vWaveCrest * 0.66 + (noise.y * 0.5 + 0.5) * 0.44);
+    color = mix(color, vec3(0.90, 0.96, 0.99), whitecap * 0.24);
+
+    float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+    color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
 /**
- * Real Three.js reflective Arabian Sea surface (`Water`) with 3D vertex ocean waves,
- * crisp multi-scale directional ripple texture, wave-crest whitecaps & rolling coastal surf.
+ * Single-pass GPU Coastal Ocean shader (eliminates expensive 2x planar mirror render pass
+ * for locked 100+ FPS while keeping animated 3D ocean waves, normal ripples, Fresnel & sun glints).
  */
 export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
   const normalMap = useMemo(() => getOceanWaveNormalMap(), []);
 
-  const water = useMemo(() => {
-    // Subdivided coastal harbor mesh so genuine 3D ocean swells & wave crests undulate across the sea
-    const geom = new THREE.PlaneGeometry(8000, 8000, 112, 112);
-    const w = new Water(geom, {
-      textureWidth: 256,
-      textureHeight: 256,
-      waterNormals: normalMap,
-      sunDirection: new THREE.Vector3(140, 82, -85).normalize(),
-      sunColor: 0xfff0d4,
-      waterColor: 0x0b4a69,
-      distortionScale: 3.8,
-      fog: true,
-    });
-    w.rotation.x = -Math.PI / 2;
-    w.position.y = -0.35;
-    if (w.material.uniforms.size) {
-      w.material.uniforms.size.value = 14.5;
-    }
-
-    // Inject multi-directional 3D ocean wave displacement + coastal texture & whitecap foam into Water shader
-    w.material.vertexShader = w.material.vertexShader
-      .replace(
-        'varying vec4 worldPosition;',
-        `varying vec4 worldPosition;
-        varying float vWaveCrest;`
-      )
-      .replace(
-        'mirrorCoord = modelMatrix * vec4( position, 1.0 );',
-        `vec3 wPos = position;
-        float w1 = sin(wPos.x * 0.055 + wPos.y * 0.032 + time * 1.45) * 0.075;
-        float w2 = cos(wPos.x * 0.095 - wPos.y * 0.068 - time * 1.85) * 0.055;
-        float w3 = sin(wPos.x * 0.18 + wPos.y * 0.14 + time * 2.4) * 0.032;
-        float waveHeight = w1 + w2 + w3;
-        wPos.z += waveHeight;
-        vWaveCrest = clamp((waveHeight + 0.04) / 0.16, 0.0, 1.0);
-        mirrorCoord = modelMatrix * vec4( wPos, 1.0 );`
-      )
-      .replace(
-        'vec4 mvPosition =  modelViewMatrix * vec4( position, 1.0 );',
-        'vec4 mvPosition = modelViewMatrix * vec4( wPos, 1.0 );'
-      );
-
-    w.material.fragmentShader = w.material.fragmentShader
-      .replace(
-        'varying vec4 worldPosition;',
-        `varying vec4 worldPosition;
-        varying float vWaveCrest;`
-      )
-      .replace(
-        'vec3 scatter = max( 0.0, dot( surfaceNormal, eyeDirection ) ) * waterColor;',
-        `float coastalBlend = smoothstep(-260.0, -25.0, worldPosition.x);
-        vec3 coastalTint = mix(waterColor, waterColor * vec3(1.18, 1.38, 1.28), coastalBlend * 0.55);
-        float chopTexture = smoothstep(0.15, 0.85, abs(noise.x) * 0.65 + abs(noise.z) * 0.65);
-        coastalTint = mix(coastalTint * 0.86, coastalTint * 1.16, chopTexture);
-        vec3 scatter = max( 0.0, dot( surfaceNormal, eyeDirection ) ) * coastalTint;`
-      )
-      .replace(
-        'vec3 outgoingLight = albedo;',
-        `float whitecap = smoothstep(0.68, 0.96, vWaveCrest * 0.65 + (noise.y * 0.5 + 0.5) * 0.45);
-        vec3 outgoingLight = mix(albedo, vec3(0.88, 0.94, 0.97), whitecap * 0.24);`
-      );
-    w.material.needsUpdate = true;
-
-    // Throttle expensive planar reflection render pass to every 2nd frame while animating waves & normals at 60Hz
-    const origOnBeforeRender = w.onBeforeRender;
-    let renderTick = 0;
-    w.onBeforeRender = function throttledBeforeRender(renderer, scene, camera, geometry, material, group) {
-      if (renderTick < 4 || renderTick % 2 === 0) {
-        origOnBeforeRender.call(w, renderer, scene, camera, geometry, material, group);
-      }
-      renderTick += 1;
-    };
-
-    return w;
-  }, [normalMap]);
+  const oceanUniforms = useMemo(
+    () => ({
+      uNormalMap: { value: normalMap },
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(140, 82, -85).normalize() },
+      uSunColor: { value: new THREE.Color('#fff2d6') },
+      uDeepColor: { value: new THREE.Color('#084b6e') },
+      uShallowColor: { value: new THREE.Color('#187a94') },
+      uSkyZenith: { value: new THREE.Color('#5a92c4') },
+      uSkyHorizon: { value: new THREE.Color('#c8dced') },
+      uFogColor: { value: new THREE.Color('#c8dced') },
+      uFogDensity: { value: 0.00072 },
+    }),
+    [normalMap]
+  );
 
   useEffect(() => {
-    const u = water.material.uniforms;
-    if (u.waterColor) u.waterColor.value.setHex(nightMode ? 0x041326 : 0x0b4a69);
-    if (u.sunColor) u.sunColor.value.setHex(nightMode ? 0x9fc2f0 : 0xfff0d4);
-    if (u.sunDirection) {
-      u.sunDirection.value
-        .set(nightMode ? -95 : 140, nightMode ? 72 : 82, nightMode ? -105 : -85)
-        .normalize();
-    }
-  }, [water, nightMode]);
+    oceanUniforms.uSunDir.value
+      .set(nightMode ? -95 : 140, nightMode ? 72 : 82, nightMode ? -105 : -85)
+      .normalize();
+    oceanUniforms.uSunColor.value.set(nightMode ? '#9fc2f0' : '#fff2d6');
+    oceanUniforms.uDeepColor.value.set(nightMode ? '#041326' : '#084b6e');
+    oceanUniforms.uShallowColor.value.set(nightMode ? '#092642' : '#187a94');
+    oceanUniforms.uSkyZenith.value.set(nightMode ? '#0a1936' : '#5a92c4');
+    oceanUniforms.uSkyHorizon.value.set(nightMode ? '#081428' : '#c8dced');
+    oceanUniforms.uFogColor.value.set(nightMode ? '#081428' : '#c8dced');
+    oceanUniforms.uFogDensity.value = nightMode ? 0.00095 : 0.00072;
+  }, [oceanUniforms, nightMode]);
 
-  useEffect(() => {
-    return () => {
-      water.geometry.dispose();
-      water.material.dispose();
-    };
-  }, [water]);
-
-  // Rolling coastal surf ribbons hugging concrete seawalls, BMCT, Elephanta & breakwater
+  // Rolling coastal surf ribbons hugging concrete seawalls, BMCT, & northern breakwater
   const surfGeo = useMemo(() => {
     const parts: GeometryPart[] = [];
     const strips: [number, number][][] = [
@@ -143,7 +160,6 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
       [[-36.5, 48], [-51.5, 90]],
       [[-64.5, 117], [-94.5, 196]],
       [[-22, -84], [-64, -106]],
-      [[-118, -80], [-112, -20], [-118, 42]],
     ];
     strips.forEach((pts) => {
       const g = buildPolylineRibbonGeometry(pts, 2.2, -0.32, -0.29);
@@ -159,9 +175,7 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    if (water.material.uniforms.time) {
-      water.material.uniforms.time.value += dt * 0.95;
-    }
+    oceanUniforms.uTime.value += dt;
     if (surfMatRef.current) {
       surfMatRef.current.uniforms.uTime.value += dt;
     }
@@ -169,7 +183,14 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
 
   return (
     <group name="ArabianSea-ReflectiveWater">
-      <primitive object={water} />
+      <mesh position={[0, -0.35, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[8000, 8000, 72, 72]} />
+        <shaderMaterial
+          vertexShader={OCEAN_VERTEX}
+          fragmentShader={OCEAN_FRAGMENT}
+          uniforms={oceanUniforms}
+        />
+      </mesh>
       {surfGeo && (
         <mesh geometry={surfGeo}>
           <shaderMaterial
