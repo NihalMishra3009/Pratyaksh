@@ -6,7 +6,7 @@ export interface PerfSnapshot {
 
 declare global {
   interface Window {
-    __PORTSYNC_PERF__?: PerfSnapshot;
+    __PRATYAKSH_PERF__?: PerfSnapshot;
   }
 }
 
@@ -26,7 +26,7 @@ export function registerPerfDom(el: HTMLElement | null) {
 }
 
 export function publishPerfSnapshot(snapshot: PerfSnapshot) {
-  window.__PORTSYNC_PERF__ = snapshot;
+  window.__PRATYAKSH_PERF__ = snapshot;
   if (perfDomEl) {
     const trisK = (snapshot.triangles / 1000).toFixed(1);
     perfDomEl.textContent = `${snapshot.fps} FPS · ${snapshot.drawCalls} draws · ${trisK}k tris`;

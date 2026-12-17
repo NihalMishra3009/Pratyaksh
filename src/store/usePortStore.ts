@@ -394,11 +394,11 @@ const INITIAL_VESSELS: VesselEntity[] = [
     sizeClass: 'BIG',
     cargoCategory: 'High-Value Electronics',
     dockId: null,
-    berthLabel: 'Elephanta Channel',
-    x: -74,
-    z: 12,
-    rotY: -0.32,
-    eta: 'Arriving',
+    berthLabel: 'Deep Water Approach Channel',
+    x: -132,
+    z: -115,
+    rotY: 0.08,
+    eta: 'Approaching',
     teu: 210,
     priority: 'High',
     unloadedPct: 0,
@@ -406,7 +406,7 @@ const INITIAL_VESSELS: VesselEntity[] = [
     remainingTime: 'Needs BIG Dock',
     status: 'ARRIVING',
     stateTicks: 0,
-    cameraPose: { position: [-42, 28, 36], target: [-74, 2, 12] },
+    cameraPose: { position: [-88, 28, -85], target: [-132, 2, -115] },
   },
   {
     id: 'V-04',
@@ -902,7 +902,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   eventStream: [
     { id: 'E-1', time: '02:48:12', tag: 'CRANE', message: 'STS-01 & STS-02 unloading MV OCEAN TITAN at NSICT Pier → Open Yard.' },
     { id: 'E-2', time: '02:49:04', tag: 'STORAGE', message: 'WH-01 Cold Storage Hub receiving Reefer boxes via NSFT Approach Bridge.' },
-    { id: 'E-3', time: '02:50:19', tag: 'AI', message: 'GOES AI ready: Assign MV AURORA (BIG) to GTI Deep Berth (DOCK-03) + WH-02.' },
+    { id: 'E-3', time: '02:50:19', tag: 'AI', message: 'PRATYAKSH AI ready: Assign MV AURORA (BIG) to GTI Deep Berth (DOCK-03) + WH-02.' },
   ],
 
   setCameraPreset: (preset) =>

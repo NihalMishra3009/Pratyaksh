@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer, OrbitControls, PerformanceMonitor } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls, PerformanceMonitor, Sky } from '@react-three/drei';
 import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing';
 import { ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
@@ -217,7 +217,7 @@ export function PortScene3D() {
     }))
   );
 
-  const [dpr, setDpr] = useState(1.1);
+  const [dpr, setDpr] = useState<[number, number]>([1, 2]);
 
   const selectedSectionId =
     selectedEntity?.kind === 'terminal' ? selectedEntity.id : null;
@@ -315,7 +315,7 @@ export function PortScene3D() {
 
   return (
     <Canvas
-      shadows
+      shadows="percentage"
       dpr={dpr}
       camera={{
         position: initialPose.position,
@@ -324,16 +324,28 @@ export function PortScene3D() {
         far: 4500,
       }}
       gl={{
-        antialias: false,
+        antialias: true,
         powerPreference: 'high-performance',
         stencil: false,
-        toneMapping: THREE.NoToneMapping,
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 1.05,
+        outputColorSpace: THREE.SRGBColorSpace,
       }}
       onPointerMissed={() => setSelectedEntity(null)}
       className="h-full w-full"
     >
       <color attach="background" args={[nightMode ? '#060e1f' : '#c4d8e8']} />
       <fogExp2 attach="fog" args={[nightMode ? '#081428' : '#c8dced', nightMode ? 0.00095 : 0.00072]} />
+      {!nightMode && (
+        <Sky
+          distance={450000}
+          sunPosition={[140, 82, -85]}
+          turbidity={4.2}
+          rayleigh={1.35}
+          mieCoefficient={0.004}
+          mieDirectionalG={0.82}
+        />
+      )}
       <Environment resolution={64} environmentIntensity={nightMode ? 0.35 : 0.55}>
         <Lightformer
           form="rect"
@@ -360,23 +372,23 @@ export function PortScene3D() {
         intensity={nightMode ? 1.15 : 2.8}
         color={nightMode ? '#8eb8f0' : '#fff0d4'}
         castShadow
-        shadow-mapSize={[1536, 1536]}
+        shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-125}
         shadow-camera-right={115}
         shadow-camera-top={165}
         shadow-camera-bottom={-165}
         shadow-camera-near={20}
         shadow-camera-far={620}
-        shadow-bias={-0.0003}
+        shadow-bias={-0.0004}
         shadow-normalBias={0.04}
       />
 
       <PerformanceMonitor
         onDecline={() => {
-          setDpr(0.85);
+          setDpr([1, 1.1]);
         }}
         onIncline={() => {
-          setDpr(1.15);
+          setDpr([1, 1.5]);
         }}
       />
 

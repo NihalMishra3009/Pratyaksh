@@ -231,7 +231,7 @@ export function buildPolylineRibbonGeometry(
     const pz = dx * halfW;
 
     positions.push(cx - px, yTop, cz - pz, cx + px, yTop, cz + pz);
-    uvs.push(0, accLen * 0.2, 1, accLen * 0.2);
+    uvs.push(0, accLen / Math.max(0.5, width), 1, accLen / Math.max(0.5, width));
 
     if (i < pts.length - 1) {
       const b = i * 2;

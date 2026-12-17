@@ -65,47 +65,51 @@ const OCEAN_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
   varying float vWaveCrest;
 
+  vec2 rotateUV(vec2 uv, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c);
+  }
+
   void main() {
-    vec2 uvBase = vWorldPos.xz * 0.022;
-    vec2 uv1 = uvBase * 1.15 + vec2(uTime * 0.014, uTime * 0.009);
-    vec2 uv2 = uvBase * 2.35 + vec2(-uTime * 0.019, uTime * 0.016);
+    // Two non-harmonic scrolling UV scales + FBM detail to eliminate all visible tiling
+    vec2 uvBase = vWorldPos.xz * 0.015;
+    vec2 uv1 = uvBase * 1.0 + vec2(uTime * 0.03, uTime * 0.02);
+    vec2 uv2 = rotateUV(uvBase * 0.37, 0.62) + vec2(-uTime * 0.02, uTime * 0.025);
 
     vec3 n1 = texture2D(uNormalMap, uv1).xyz * 2.0 - 1.0;
     vec3 n2 = texture2D(uNormalMap, uv2).xyz * 2.0 - 1.0;
-    vec3 noise = n1 * 0.65 + n2 * 0.45;
-    vec3 N = normalize(vec3(noise.x * 0.42, 1.0, noise.y * 0.42));
+    vec3 noise = n1 * 0.58 + n2 * 0.42;
+    vec3 N = normalize(vec3(noise.x * 0.38, 1.0, noise.y * 0.38));
 
     vec3 toCam = cameraPosition - vWorldPos;
     float dist = length(toCam);
     vec3 V = toCam / max(dist, 0.001);
 
     float cosTheta = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = 0.03 + 0.97 * pow(1.0 - cosTheta, 4.2);
+    float fresnel = 0.025 + 0.975 * pow(1.0 - cosTheta, 4.6);
 
     vec3 R = reflect(-V, N);
-    float skyGrad = smoothstep(0.0, 0.45, max(0.0, R.y));
+    float skyGrad = smoothstep(0.0, 0.42, max(0.0, R.y));
     vec3 reflColor = mix(uSkyHorizon, uSkyZenith, skyGrad);
 
-    float coastalBlend = smoothstep(-240.0, -24.0, vWorldPos.x);
-    vec3 waterBase = mix(uDeepColor, uShallowColor, coastalBlend * 0.65);
+    float coastalBlend = smoothstep(-260.0, -24.0, vWorldPos.x);
+    vec3 waterBase = mix(uDeepColor, uShallowColor, coastalBlend * 0.62);
 
-    float chop = smoothstep(0.14, 0.86, abs(noise.x) * 0.65 + abs(noise.z) * 0.65);
-    waterBase = mix(waterBase * 0.88, waterBase * 1.16, chop);
-
-    float causticGlow = smoothstep(0.74, 0.98, abs(sin(noise.x * 5.0 + noise.z * 5.0))) * coastalBlend;
-    waterBase += vec3(0.05, 0.14, 0.18) * causticGlow;
+    float chop = smoothstep(0.16, 0.88, abs(noise.x) * 0.6 + abs(noise.z) * 0.6);
+    waterBase = mix(waterBase * 0.86, waterBase * 1.14, chop);
 
     vec3 H = normalize(uSunDir + V);
-    float specBroad = pow(max(0.0, dot(N, H)), 96.0) * 0.55;
-    float specCrisp = pow(max(0.0, dot(N, H)), 380.0) * 1.35;
+    float specBroad = pow(max(0.0, dot(N, H)), 110.0) * 0.48;
+    float specCrisp = pow(max(0.0, dot(N, H)), 460.0) * 1.45;
     vec3 specular = uSunColor * (specBroad + specCrisp);
 
-    float ndl = max(0.25, dot(N, uSunDir));
-    vec3 diffuseWater = waterBase * (0.55 + 0.55 * ndl);
-    vec3 color = mix(diffuseWater, reflColor, fresnel * 0.68) + specular;
+    float ndl = max(0.28, dot(N, uSunDir));
+    vec3 diffuseWater = waterBase * (0.54 + 0.52 * ndl);
+    vec3 color = mix(diffuseWater, reflColor, fresnel * 0.72) + specular;
 
-    float whitecap = smoothstep(0.68, 0.96, vWaveCrest * 0.66 + (noise.y * 0.5 + 0.5) * 0.44);
-    color = mix(color, vec3(0.90, 0.96, 0.99), whitecap * 0.24);
+    float whitecap = smoothstep(0.74, 0.97, vWaveCrest * 0.62 + (noise.y * 0.5 + 0.5) * 0.38);
+    color = mix(color, vec3(0.88, 0.95, 0.99), whitecap * 0.16);
 
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
     color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -127,8 +131,8 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(140, 82, -85).normalize() },
       uSunColor: { value: new THREE.Color('#fff2d6') },
-      uDeepColor: { value: new THREE.Color('#084b6e') },
-      uShallowColor: { value: new THREE.Color('#187a94') },
+      uDeepColor: { value: new THREE.Color('#072233') },
+      uShallowColor: { value: new THREE.Color('#0f5269') },
       uSkyZenith: { value: new THREE.Color('#5a92c4') },
       uSkyHorizon: { value: new THREE.Color('#c8dced') },
       uFogColor: { value: new THREE.Color('#c8dced') },
@@ -142,8 +146,8 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
       .set(nightMode ? -95 : 140, nightMode ? 72 : 82, nightMode ? -105 : -85)
       .normalize();
     oceanUniforms.uSunColor.value.set(nightMode ? '#9fc2f0' : '#fff2d6');
-    oceanUniforms.uDeepColor.value.set(nightMode ? '#041326' : '#084b6e');
-    oceanUniforms.uShallowColor.value.set(nightMode ? '#092642' : '#187a94');
+    oceanUniforms.uDeepColor.value.set(nightMode ? '#041326' : '#072233');
+    oceanUniforms.uShallowColor.value.set(nightMode ? '#092642' : '#0f5269');
     oceanUniforms.uSkyZenith.value.set(nightMode ? '#0a1936' : '#5a92c4');
     oceanUniforms.uSkyHorizon.value.set(nightMode ? '#081428' : '#c8dced');
     oceanUniforms.uFogColor.value.set(nightMode ? '#081428' : '#c8dced');
@@ -159,7 +163,6 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
       [[-32.5, 0], [-32.5, 48]],
       [[-36.5, 48], [-51.5, 90]],
       [[-64.5, 117], [-94.5, 196]],
-      [[-22, -84], [-64, -106]],
     ];
     strips.forEach((pts) => {
       const g = buildPolylineRibbonGeometry(pts, 2.2, -0.32, -0.29);

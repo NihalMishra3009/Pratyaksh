@@ -55,7 +55,7 @@ function CompareModalInner() {
             <Sparkles className="h-5 w-5 text-cyan-300" />
             <div>
               <h3 className="text-sm font-bold text-white">
-                Manual Dispatch vs. PortSync AI Orchestration
+                Manual Dispatch vs. PRATYAKSH AI Orchestration
               </h3>
               <p className="text-[11px] text-slate-400">
                 JNPT Nhava Sheva Terminal · Live Twin Counterfactual Benchmark
@@ -77,7 +77,7 @@ function CompareModalInner() {
               <tr>
                 <th className="px-3.5 py-2.5">Operational Metric</th>
                 <th className="px-3.5 py-2.5">Manual Dispatch</th>
-                <th className="px-3.5 py-2.5 text-cyan-300">PortSync AI</th>
+                <th className="px-3.5 py-2.5 text-cyan-300">PRATYAKSH AI</th>
                 <th className="px-3.5 py-2.5 text-emerald-300">Net Impact</th>
               </tr>
             </thead>

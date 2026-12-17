@@ -101,9 +101,9 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
         </div>
         <div className="leading-tight">
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-sm font-extrabold tracking-wide text-white">PORTSYNC</span>
+            <span className="text-sm font-extrabold tracking-wide text-white">PRATYAKSH</span>
             <span className="rounded border border-cyan-400/30 bg-cyan-500/20 px-1.5 py-0.5 font-mono-tech text-[10px] font-bold text-cyan-300">
-              v2.4
+              AI/ML
             </span>
             <span className="hidden items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-300 sm:inline-flex">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -112,7 +112,7 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
             </span>
           </div>
           <p className="whitespace-nowrap text-[9px] font-semibold tracking-wider text-slate-300/90 uppercase">
-            JNPA GIS DIGITAL TWIN · 18.95°N 72.95°E
+            PREDICTIVE AI/ML DIGITAL TWIN · 18.95°N 72.95°E
           </p>
         </div>
       </div>

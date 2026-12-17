@@ -33,7 +33,7 @@ function configureTexture(
   }: { srgb?: boolean; repeatX?: number; repeatY?: number; clamp?: boolean } = {}
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -556,12 +556,17 @@ export function getAsphaltRoadTextures(repeatX = 2, repeatY = 12): PbrTextureSet
   rough.height = size;
   const rCtx = rough.getContext('2d')!;
 
-  ctx.fillStyle = '#4B5058';
+  ctx.fillStyle = '#2b2e33';
   ctx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#7E7E7E';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#CFCFCF';
+  rCtx.fillStyle = '#D4D4D4';
   rCtx.fillRect(0, 0, size, size);
+
+  // Subtle weathered tire wear tracks along both lanes
+  ctx.fillStyle = 'rgba(24, 26, 30, 0.36)';
+  ctx.fillRect(size * 0.24, 0, size * 0.14, size);
+  ctx.fillRect(size * 0.62, 0, size * 0.14, size);
 
   for (let i = 0; i < 6000; i++) {
     const x = hash2d(i, 5) * size;
@@ -1534,7 +1539,7 @@ export function getResidentialFacadeTexture(): THREE.CanvasTexture {
  * solid edge lines, and bidirectional white arrows (matching Ref 2).
  */
 export function getYardBoulevardTexture(): THREE.CanvasTexture {
-  const key = 'yard-boulevard-512';
+  const key = 'yard-boulevard-512-v2';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -1545,32 +1550,41 @@ export function getYardBoulevardTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#797E84';
+  ctx.fillStyle = '#2b2e33';
   ctx.fillRect(0, 0, w, h);
 
+  for (let i = 0; i < 4200; i++) {
+    const gx = hash2d(i * 1.7, 3.1) * w;
+    const gy = hash2d(i * 2.3, 7.9) * h;
+    const v = Math.floor(36 + hash2d(i, 11.4) * 24);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
   // Subtle tire wear along both lanes
-  ctx.fillStyle = 'rgba(34, 37, 42, 0.22)';
+  ctx.fillStyle = 'rgba(20, 22, 26, 0.34)';
   ctx.fillRect(82, 0, 90, h);
   ctx.fillRect(340, 0, 90, h);
 
-  // Thick high-contrast safety yellow & off-white edge lines (crisp at 375m Top View)
-  ctx.fillStyle = '#FACC15';
-  ctx.fillRect(10, 0, 18, h);
-  ctx.fillRect(w - 28, 0, 18, h);
+  // Crisp solid white edge lines
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.90)';
+  ctx.fillRect(14, 0, 12, h);
+  ctx.fillRect(w - 26, 0, 12, h);
 
-  // Bold dashed white center divider
-  ctx.fillStyle = '#F8FAFC';
+  // Crisp dashed white center divider
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
   for (let y = 20; y < h; y += 112) {
-    ctx.fillRect(w / 2 - 10, y, 20, 68);
+    ctx.fillRect(w / 2 - 8, y, 16, 64);
   }
 
   // Painted directional arrows (Southbound ↓ left lane, Northbound ↑ right lane)
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.65)';
   const drawArrow = (cx: number, cy: number, dirY: 1 | -1) => {
-    ctx.fillRect(cx - 11, cy - 44, 22, 88);
+    ctx.fillRect(cx - 10, cy - 40, 20, 80);
     ctx.beginPath();
-    ctx.moveTo(cx, cy + dirY * 76);
-    ctx.lineTo(cx - 34, cy + dirY * 22);
-    ctx.lineTo(cx + 34, cy + dirY * 22);
+    ctx.moveTo(cx, cy + dirY * 68);
+    ctx.lineTo(cx - 30, cy + dirY * 20);
+    ctx.lineTo(cx + 30, cy + dirY * 20);
     ctx.closePath();
     ctx.fill();
   };
@@ -1585,10 +1599,10 @@ export function getYardBoulevardTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates a perpendicular Yard Cross-Alley concrete road texture with white edge lines & dashes.
+ * Generates a perpendicular Yard Cross-Alley asphalt road texture with white edge lines & dashes.
  */
 export function getYardCrossAlleyTexture(): THREE.CanvasTexture {
-  const key = 'yard-cross-alley-512';
+  const key = 'yard-cross-alley-512-v2';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -1599,15 +1613,23 @@ export function getYardCrossAlleyTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#767B81';
+  ctx.fillStyle = '#2b2e33';
   ctx.fillRect(0, 0, w, h);
 
-  ctx.fillStyle = '#F8FAFC';
-  ctx.fillRect(0, 14, w, 20);
-  ctx.fillRect(0, h - 34, w, 20);
+  for (let i = 0; i < 2400; i++) {
+    const gx = hash2d(i * 2.1, 5.3) * w;
+    const gy = hash2d(i * 3.7, 1.9) * h;
+    const v = Math.floor(36 + hash2d(i, 9.7) * 24);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+  ctx.fillRect(0, 16, w, 14);
+  ctx.fillRect(0, h - 30, w, 14);
 
   for (let x = 20; x < w; x += 96) {
-    ctx.fillRect(x, h / 2 - 8, 56, 16);
+    ctx.fillRect(x, h / 2 - 6, 52, 12);
   }
 
   const tex = configureTexture(c, { srgb: true, repeatX: 4, repeatY: 1 });
@@ -1616,10 +1638,10 @@ export function getYardCrossAlleyTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates an intersection stop-bar & diagonal hatched buffer zone decal (////).
+ * Generates a seamless dark weathered asphalt intersection texture matching boulevard & cross-alleys.
  */
 export function getYardIntersectionHatchTexture(): THREE.CanvasTexture {
-  const key = 'yard-intersection-hatch-256';
+  const key = 'yard-intersection-hatch-256-v2';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -1629,26 +1651,23 @@ export function getYardIntersectionHatchTexture(): THREE.CanvasTexture {
   c.height = size;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#6B7076';
+  ctx.fillStyle = '#2b2e33';
   ctx.fillRect(0, 0, size, size);
 
-  // Stop bars on all 4 approaches
-  ctx.fillStyle = '#F8FAFC';
-  ctx.fillRect(8, 6, size - 16, 14);
-  ctx.fillRect(8, size - 20, size - 16, 14);
-  ctx.fillRect(6, 8, 14, size - 16);
-  ctx.fillRect(size - 20, 8, 14, size - 16);
-
-  // Diagonal safety hatch box center
-  ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
-  ctx.lineWidth = 7;
-  ctx.strokeRect(42, 42, size - 84, size - 84);
-  for (let k = -size; k < size * 2; k += 24) {
-    ctx.beginPath();
-    ctx.moveTo(Math.max(42, k), Math.min(size - 42, Math.max(42, 42 - (k - 42))));
-    ctx.lineTo(Math.min(size - 42, k + 120), Math.min(size - 42, 42 + 120));
-    ctx.stroke();
+  for (let i = 0; i < 900; i++) {
+    const gx = hash2d(i * 1.9, 4.1) * size;
+    const gy = hash2d(i * 2.7, 6.3) * size;
+    const v = Math.floor(36 + hash2d(i, 8.2) * 24);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(gx, gy, 2, 2);
   }
+
+  // Subtle white stop bars on approaches
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+  ctx.fillRect(24, 6, size - 48, 8);
+  ctx.fillRect(24, size - 14, size - 48, 8);
+  ctx.fillRect(6, 24, 8, size - 48);
+  ctx.fillRect(size - 14, 24, 8, size - 48);
 
   const tex = configureTexture(c, { srgb: true, clamp: true });
   textureCache.set(key, tex);
@@ -1894,4 +1913,77 @@ export function getLocoNumberplateTexture(
   const tex = configureTexture(c, { srgb: true, clamp: true });
   textureCache.set(key, tex);
   return tex;
+}
+
+/** Realistic coastal soil, gravel embankment & dry scrub PBR texture set */
+export function getCoastalTerrainTextures(variant: 'mainland' | 'mangrove' = 'mainland'): PbrTextureSet {
+  const key = `coastal-terrain-${variant}`;
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const s = 512;
+  const colC = document.createElement('canvas');
+  colC.width = s;
+  colC.height = s;
+  const ctx = colC.getContext('2d')!;
+
+  const bumpC = document.createElement('canvas');
+  bumpC.width = s;
+  bumpC.height = s;
+  const bCtx = bumpC.getContext('2d')!;
+
+  const roughC = document.createElement('canvas');
+  roughC.width = s;
+  roughC.height = s;
+  const rCtx = roughC.getContext('2d')!;
+
+  ctx.fillStyle = variant === 'mainland' ? '#5c6352' : '#43523c';
+  ctx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = '#e8e8e8';
+  rCtx.fillRect(0, 0, s, s);
+
+  // Subtle organic earth/gravel mottling
+  for (let i = 0; i < 420; i++) {
+    const x = hash2d(i * 1.3, 4.7) * s;
+    const y = hash2d(i * 2.9, 8.1) * s;
+    const rad = 10 + hash2d(i * 5.1, 2.3) * 34;
+    const tone = hash2d(i * 3.7, 9.2);
+    if (variant === 'mainland') {
+      ctx.fillStyle =
+        tone > 0.62
+          ? 'rgba(112, 108, 92, 0.22)'
+          : tone > 0.3
+            ? 'rgba(78, 86, 66, 0.24)'
+            : 'rgba(128, 122, 104, 0.16)';
+    } else {
+      ctx.fillStyle =
+        tone > 0.55 ? 'rgba(62, 78, 54, 0.28)' : 'rgba(84, 78, 62, 0.22)';
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine gravel & soil micro-grain
+  for (let i = 0; i < 3800; i++) {
+    const x = hash2d(i * 7.1, 1.9) * s;
+    const y = hash2d(i * 4.3, 6.4) * s;
+    const sz = 1 + hash2d(i, 3.2) * 2.2;
+    const v = Math.floor(105 + hash2d(i * 2.1, 5.5) * 60);
+    ctx.fillStyle = `rgba(${v}, ${v - 4}, ${v - 10}, 0.18)`;
+    ctx.fillRect(x, y, sz, sz);
+    const bv = Math.floor(100 + hash2d(i * 3.3, 7.7) * 56);
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(x, y, sz, sz);
+  }
+
+  const set: PbrTextureSet = {
+    map: configureTexture(colC, { srgb: true, repeatX: 0.045, repeatY: 0.045 }),
+    bumpMap: configureTexture(bumpC, { srgb: false, repeatX: 0.045, repeatY: 0.045 }),
+    roughnessMap: configureTexture(roughC, { srgb: false, repeatX: 0.045, repeatY: 0.045 }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
 }
