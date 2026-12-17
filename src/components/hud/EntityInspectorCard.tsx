@@ -267,23 +267,36 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     );
   }
 
-  // Enhanced Live ITV Truck Inspector Card (links directly to Carrying Container Manifest!)
+  // Enhanced Live ITV Truck Inspector Card (works for ALL 18 fleet/BMCT/shuttle trucks)
   if (sel.kind === 'vehicle') {
     const v = state.vehicles.find((item) => item.id === sel.id);
-    if (!v) return null;
-    const live = liveTruckTelemetry.get(v.id);
+    const live = liveTruckTelemetry.get(sel.id);
+    if (!v && !live) return null;
     const isLoaded = live?.isLoaded ?? false;
+    const truckId = v?.id ?? live?.truckId ?? sel.id;
+    const statusBadge = live?.statusBadge ?? 'IN TRANSIT';
+    const badgeColor =
+      statusBadge === 'IN TRANSIT'
+        ? 'border-cyan-400/40 bg-cyan-500/20 text-cyan-200'
+        : statusBadge === 'LOADING' || statusBadge === 'UNLOADING'
+          ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+          : statusBadge === 'YIELDING'
+            ? 'border-rose-400/40 bg-rose-500/20 text-rose-200'
+            : 'border-slate-500/40 bg-slate-700/40 text-slate-300';
 
     return (
-      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-slate-700/50 bg-slate-950/85 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
               <Truck className="h-3.5 w-3.5 text-cyan-300" />
-              <span className="text-xs font-bold text-white">Terminal Tractor {v.id}</span>
+              <span className="text-xs font-bold text-white">{truckId}</span>
+              <span className={`rounded border px-1.5 py-0.5 font-mono-tech text-[8.5px] font-bold ${badgeColor}`}>
+                {statusBadge}
+              </span>
             </div>
             <div className="mt-0.5 text-[10px] font-medium text-cyan-300">
-              {v.coDriver === 'Auto-Assist' ? 'AGV Autonomous Assist' : `Driver: ${v.driver}`} · {v.assignedCrane}
+              {v ? (v.coDriver === 'Auto-Assist' ? 'AGV Autonomous Assist' : `Driver: ${v.driver}`) : `Cab #${live?.cabNumber ?? ''}`} · {live?.craneCode ?? v?.assignedCrane}
             </div>
           </div>
           <button
@@ -298,23 +311,28 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
         <div className="mt-2 grid grid-cols-2 gap-1.5">
           <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
             <div className="text-[8px] uppercase text-slate-400">Live Speed</div>
-            <div className="font-mono-tech text-[10.5px] font-bold text-emerald-300">
+            <div className="font-mono-tech text-[10.5px] font-bold tabular-nums text-emerald-300">
               {live?.speedKmh ?? 0} km/h
             </div>
           </div>
           <div className="rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
-            <div className="text-[8px] uppercase text-slate-400">Destination</div>
-            <div className="font-mono-tech text-[10.5px] font-bold text-white">{live?.destination ?? v.destination}</div>
+            <div className="text-[8px] uppercase text-slate-400">Vessel / Terminal</div>
+            <div className="truncate text-[9.5px] font-semibold text-white">{live?.vesselName ?? 'Port Fleet'}</div>
           </div>
           <div className="col-span-2 rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
-            <div className="text-[8px] uppercase text-slate-400">Current Route Stage</div>
-            <div className="text-[10px] font-semibold text-white">{live?.stage ?? v.status}</div>
+            <div className="text-[8px] uppercase text-slate-400">Live Route (Origin → Destination)</div>
+            <div className="text-[10px] font-semibold text-cyan-200">
+              {live?.originLabel ?? v?.assignedCrane} → {live?.destination ?? v?.destination}
+            </div>
           </div>
         </div>
 
-        {/* Clickable Carrying Container Button */}
+        {/* Clickable Carrying Container & Cargo Details */}
         <div className="mt-2 rounded-lg border border-cyan-400/30 bg-cyan-500/12 p-2">
-          <div className="text-[8.5px] font-semibold uppercase text-cyan-300">Carrying Container</div>
+          <div className="flex items-center justify-between text-[8.5px] font-semibold uppercase text-cyan-300">
+            <span>Container & Cargo</span>
+            {live && <span className="text-slate-300">{live.category}</span>}
+          </div>
           {isLoaded && live ? (
             <button
               type="button"
@@ -325,8 +343,8 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
                     brand: live.brand,
                     category: live.category,
                     carrierKind: 'truck',
-                    carrierId: v.id,
-                    locationText: `Carried by ${v.id} → ${live.destination}`,
+                    carrierId: truckId,
+                    locationText: `Carried by ${truckId} → ${live.destination}`,
                     worldPos: [live.x, live.y + 0.51, live.z],
                     rotY: live.rotY,
                   })
@@ -338,7 +356,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
               <span className="text-[9px] font-semibold text-cyan-300">Inspect →</span>
             </button>
           ) : (
-            <div className="mt-0.5 font-mono-tech text-[10px] text-slate-400">Empty Skeletal Chassis (Returning)</div>
+            <div className="mt-0.5 font-mono-tech text-[10px] text-slate-400">Empty Return (Skeletal Chassis)</div>
           )}
         </div>
 
@@ -351,7 +369,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
                 target: [live.x, live.y + 0.5, live.z],
               })
             }
-            className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+            className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35 active:scale-[0.98]"
           >
             <Navigation className="h-3 w-3" />
             Focus Camera on Truck

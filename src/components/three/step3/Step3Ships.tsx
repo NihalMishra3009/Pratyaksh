@@ -40,8 +40,7 @@ interface ShipGeos {
   darkSteel: THREE.BufferGeometry;
   lifeboats: THREE.BufferGeometry;
   nameplates: THREE.BufferGeometry;
-  wakeCollar: THREE.BufferGeometry;
-  vWakeGeo: THREE.BufferGeometry;
+  sternWakeGeo: THREE.BufferGeometry;
   radarBar: THREE.BufferGeometry;
   radarY: number;
   radarZ: number;
@@ -215,20 +214,10 @@ export function getSharedShipGeos(sizeClass: 'BIG' | 'SMALL'): ShipGeos {
   ]);
   np.dispose();
 
-  const wakeRing = createHullGeometry(length + 0.9, beam + 0.85, 0.05, 1.0);
-  const wakeCollar = buildMergedGeometry([{ geo: wakeRing, pos: [0, 0.02, 0] }]);
-  wakeRing.dispose();
-
-  // Animated V-shaped white bow wake + stern foam trail shown when ships cruise in channel/berthing
-  const vWing = new THREE.PlaneGeometry(beam * 0.42, length * 1.15);
-  const sternFoam = new THREE.PlaneGeometry(beam * 0.72, length * 0.85);
-  const vWakeGeo = buildMergedGeometry([
-    { geo: vWing, pos: [-beam * 0.56, 0.06, -length * 0.08], rot: [-Math.PI / 2, 0, -0.22] },
-    { geo: vWing, pos: [beam * 0.56, 0.06, -length * 0.08], rot: [-Math.PI / 2, 0, 0.22] },
-    { geo: sternFoam, pos: [0, 0.05, -length * 0.86], rot: [-Math.PI / 2, 0, 0] },
-  ]);
-  vWing.dispose();
-  sternFoam.dispose();
+  // Subtle tapered V-wake behind stern (strictly hidden when docked or moving laterally)
+  const sternWakeGeo = new THREE.PlaneGeometry(beam * 0.95, length * 0.95, 6, 10);
+  sternWakeGeo.rotateX(-Math.PI / 2);
+  sternWakeGeo.translate(0, 0.05, -length * 0.92);
 
   const radarBar = new THREE.BoxGeometry(isSmall ? 0.55 : 0.85, 0.07, 0.1);
 
@@ -239,8 +228,7 @@ export function getSharedShipGeos(sizeClass: 'BIG' | 'SMALL'): ShipGeos {
     darkSteel,
     lifeboats,
     nameplates,
-    wakeCollar,
-    vWakeGeo,
+    sternWakeGeo,
     radarBar,
     radarY,
     radarZ,
@@ -252,9 +240,17 @@ export function getSharedShipGeos(sizeClass: 'BIG' | 'SMALL'): ShipGeos {
   return out;
 }
 
+export type ShipNavState =
+  | 'APPROACHING'
+  | 'ALIGNING'
+  | 'DOCKING'
+  | 'DOCKED'
+  | 'UNDOCKING'
+  | 'DEPARTING';
+
 export const liveVesselPoses = new Map<
   string,
-  { x: number; y: number; z: number; rotY: number; roll: number; moving?: boolean }
+  { x: number; y: number; z: number; rotY: number; roll: number; moving?: boolean; speedNorm?: number; navState?: ShipNavState }
 >();
 
 const CHANNEL_CRUISERS = [
@@ -378,17 +374,21 @@ function ChannelTrafficDriver() {
         rotY,
         roll: Math.sin(t * 0.55 + i) * 0.005,
         moving: true,
+        speedNorm: 1.0,
+        navState: 'APPROACHING',
       });
     }
     for (let j = 0; j < BMCT_BERTH_SHIPS.length; j++) {
       const bs = BMCT_BERTH_SHIPS[j];
       liveVesselPoses.set(bs.id, {
         x: bs.x,
-        y: -0.35 + Math.sin(t * 0.66 + j * 1.8) * 0.04,
+        y: -0.35 + Math.sin(t * 0.9 + j * 1.8) * 0.016,
         z: bs.z,
         rotY: bs.rotY,
-        roll: Math.sin(t * 0.52 + j) * 0.004,
+        roll: Math.sin(t * 0.7 + j) * 0.0016,
         moving: false,
+        speedNorm: 0,
+        navState: 'DOCKED',
       });
     }
   });
@@ -399,7 +399,6 @@ function ChannelTrafficDriver() {
 const _deckObj = new THREE.Object3D();
 const _shipObj = new THREE.Object3D();
 const _approachPt = new THREE.Vector3();
-const _approachTan = new THREE.Vector3();
 
 interface DeckContainerSpec {
   vesselId: string;
@@ -578,7 +577,36 @@ function DeckBrandInstanced({
   );
 }
 
-/** Instanced procedural hulls, bridges, wakes & radars grouped by sizeClass (cuts ~40 draws) */
+const STERN_WAKE_VERTEX = /* glsl */ `
+  attribute float aWakeAlpha;
+  varying vec2 vUv;
+  varying float vWakeAlpha;
+  void main() {
+    vUv = uv;
+    vWakeAlpha = aWakeAlpha;
+    vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const STERN_WAKE_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vWakeAlpha;
+  void main() {
+    if (vWakeAlpha <= 0.01) discard;
+    float along = clamp(vUv.y, 0.0, 1.0);
+    float centerDist = abs(vUv.x - 0.5) * 2.0;
+    float wakeHalfWidth = mix(0.88, 0.28, along);
+    float radialMask = 1.0 - smoothstep(wakeHalfWidth * 0.3, wakeHalfWidth, centerDist);
+    float axialMask = smoothstep(0.0, 0.55, along) * (1.0 - smoothstep(0.90, 1.0, along));
+    float ripple = sin(vUv.y * 24.0 + uTime * 4.5 + centerDist * 5.0) * 0.5 + 0.5;
+    float alpha = radialMask * axialMask * (0.14 + 0.28 * ripple) * vWakeAlpha;
+    gl_FragColor = vec4(0.86, 0.95, 1.0, alpha);
+  }
+`;
+
+/** Instanced procedural hulls, bridges, stern wakes & radars grouped by sizeClass */
 function SizeClassInstancedHulls({
   sizeClass,
   vesselIds,
@@ -589,8 +617,7 @@ function SizeClassInstancedHulls({
   onSelectShip: (vesselId: string) => void;
 }) {
   const geos = useMemo(() => getSharedShipGeos(sizeClass), [sizeClass]);
-  const wakeRef = useRef<THREE.InstancedMesh>(null);
-  const vWakeRef = useRef<THREE.InstancedMesh>(null);
+  const sternWakeRef = useRef<THREE.InstancedMesh>(null);
   const lowRef = useRef<THREE.InstancedMesh>(null);
   const upRef = useRef<THREE.InstancedMesh>(null);
   const bridgeRef = useRef<THREE.InstancedMesh>(null);
@@ -598,8 +625,15 @@ function SizeClassInstancedHulls({
   const boatRef = useRef<THREE.InstancedMesh>(null);
   const radarRef = useRef<THREE.InstancedMesh>(null);
 
-  useFrame((state) => {
+  const wakeAlphas = useMemo(() => new Float32Array(Math.max(1, vesselIds.length)), [vesselIds.length]);
+  const wakeAttr = useMemo(() => new THREE.InstancedBufferAttribute(wakeAlphas, 1), [wakeAlphas]);
+  const wakeUniforms = useMemo(() => ({ uTime: { value: 0 } }), []);
+
+  useFrame((state, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime;
+    wakeUniforms.uTime.value = t;
+
     for (let i = 0; i < vesselIds.length; i++) {
       const id = vesselIds[i];
       const pose = liveVesselPoses.get(id);
@@ -610,18 +644,24 @@ function SizeClassInstancedHulls({
       _shipObj.scale.setScalar(1);
       _shipObj.updateMatrix();
 
-      wakeRef.current?.setMatrixAt(i, _shipObj.matrix);
       lowRef.current?.setMatrixAt(i, _shipObj.matrix);
       upRef.current?.setMatrixAt(i, _shipObj.matrix);
       bridgeRef.current?.setMatrixAt(i, _shipObj.matrix);
       darkRef.current?.setMatrixAt(i, _shipObj.matrix);
       boatRef.current?.setMatrixAt(i, _shipObj.matrix);
 
-      // Animated V-wake visible only while vessel is actively cruising/berthing/departing
-      const wakePulse = pose.moving ? 0.94 + Math.sin(t * 4.2 + i) * 0.08 : 0;
-      _shipObj.scale.set(wakePulse, wakePulse, wakePulse);
+      // Wake ONLY when moving forward (speedNorm > 0.05); strictly 0 when docking/docked
+      const targetAlpha = pose.speedNorm !== undefined && pose.speedNorm > 0.05 ? pose.speedNorm : 0.0;
+      wakeAlphas[i] = THREE.MathUtils.damp(wakeAlphas[i], targetAlpha, 3.0, dt);
+      if (wakeAlphas[i] <= 0.01) {
+        _shipObj.scale.setScalar(0);
+      } else {
+        _shipObj.position.set(pose.x, -0.34, pose.z);
+        _shipObj.rotation.set(0, pose.rotY, 0);
+        _shipObj.scale.setScalar(1);
+      }
       _shipObj.updateMatrix();
-      vWakeRef.current?.setMatrixAt(i, _shipObj.matrix);
+      sternWakeRef.current?.setMatrixAt(i, _shipObj.matrix);
 
       // Rotating radar bar on mast
       const c = Math.cos(pose.rotY);
@@ -635,7 +675,9 @@ function SizeClassInstancedHulls({
       radarRef.current?.setMatrixAt(i, _shipObj.matrix);
     }
 
-    [wakeRef, vWakeRef, lowRef, upRef, bridgeRef, darkRef, boatRef, radarRef].forEach((r) => {
+    wakeAttr.needsUpdate = true;
+
+    [sternWakeRef, lowRef, upRef, bridgeRef, darkRef, boatRef, radarRef].forEach((r) => {
       if (r.current) {
         r.current.instanceMatrix.needsUpdate = true;
         if (!r.current.boundingSphere || r.current.boundingSphere.radius < 1500) {
@@ -656,11 +698,19 @@ function SizeClassInstancedHulls({
 
   return (
     <group>
-      <instancedMesh ref={wakeRef} geometry={geos.wakeCollar} args={[undefined, undefined, vesselIds.length]} frustumCulled={false}>
-        <meshBasicMaterial color="#e0f2fe" transparent opacity={0.34} depthWrite={false} />
-      </instancedMesh>
-      <instancedMesh ref={vWakeRef} geometry={geos.vWakeGeo} args={[undefined, undefined, vesselIds.length]} frustumCulled={false}>
-        <meshBasicMaterial color="#f0f9ff" transparent opacity={0.44} depthWrite={false} />
+      <instancedMesh ref={sternWakeRef} args={[undefined, undefined, vesselIds.length]} frustumCulled={false}>
+        <primitive object={geos.sternWakeGeo} attach="geometry">
+          <primitive object={wakeAttr} attach="attributes-aWakeAlpha" />
+        </primitive>
+        <shaderMaterial
+          vertexShader={STERN_WAKE_VERTEX}
+          fragmentShader={STERN_WAKE_FRAGMENT}
+          uniforms={wakeUniforms}
+          transparent
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-2}
+        />
       </instancedMesh>
       <instancedMesh
         ref={lowRef}
@@ -724,7 +774,23 @@ function SizeClassInstancedHulls({
   );
 }
 
-/** Handles damped movement, coastal bobbing, individual hull nameplate decal, & optional .glb swap */
+// Procedural hull bow & bulbous bow strictly point along local +Z
+const MODEL_YAW_OFFSET = 0;
+// Strict open-water deep channel X boundary (well west of all piers & BMCT)
+const OPEN_WATER_CHANNEL_X = -125;
+
+const _shipQuatTarget = new THREE.Quaternion();
+const _shipUpAxis = new THREE.Vector3(0, 1, 0);
+const _shipEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _shipTan = new THREE.Vector3();
+
+/**
+ * Water-only maritime navigation with zero land clipping & zero U-turns:
+ * - APPROACHING: wide open-water CatmullRomCurve3 to parallel berth staging point (~1.6x beam seaward)
+ * - DOCKING: tug-assisted slow lateral glide from staging point into exact berth (parallel 0 deg)
+ * - DOCKED: locked (x, z, rotY) with subtle vertical buoyancy
+ * - UNDOCKING -> DEPARTING: lateral tug push-off to staging, then smooth forward curve to opposite open-sea exit
+ */
 function VesselMotionAndNameplate({
   id,
   name,
@@ -732,6 +798,7 @@ function VesselMotionAndNameplate({
   initialX,
   initialZ,
   initialRotY,
+  initialStatus,
   seed,
   useGlb,
   onSelectShip,
@@ -742,24 +809,75 @@ function VesselMotionAndNameplate({
   initialX: number;
   initialZ: number;
   initialRotY: number;
+  initialStatus: 'ANCHORED' | 'BERTHED' | 'ARRIVING' | 'DEPARTING';
   seed: number;
   useGlb: boolean;
   onSelectShip: (vesselId: string) => void;
 }) {
   const groupRef = useRef<THREE.Group>(null);
+  const geos = useMemo(() => getSharedShipGeos(sizeClass), [sizeClass]);
   const curPos = useRef({ x: initialX, z: initialZ, rotY: initialRotY });
-  const targetGoalRef = useRef({ x: initialX, z: initialZ, status: 'INIT' });
-  const approachRef = useRef<{
+  const curQuat = useRef(new THREE.Quaternion().setFromAxisAngle(_shipUpAxis, initialRotY));
+  const navStateRef = useRef<ShipNavState>(initialStatus === 'BERTHED' ? 'DOCKED' : 'APPROACHING');
+  const targetGoalRef = useRef<{ x: number; z: number; status: 'ANCHORED' | 'BERTHED' | 'ARRIVING' | 'DEPARTING' }>({
+    x: initialX,
+    z: initialZ,
+    status: initialStatus,
+  });
+
+  // At t=0, already-docked ships stay moored; any ARRIVING ship glides smoothly down the deep-water channel
+  const initialArrivalPlan = useMemo(() => {
+    if (initialStatus !== 'ARRIVING') return null;
+    const curve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(initialX, 0, initialZ),
+        new THREE.Vector3(Math.min(OPEN_WATER_CHANNEL_X, initialX - 8), 0, initialZ + 45),
+        new THREE.Vector3(Math.min(-112, initialX), 0, initialZ + 95),
+        new THREE.Vector3(Math.min(-96, initialX + 14), 0, initialZ + 135),
+      ],
+      false,
+      'centripetal',
+      0.5
+    );
+    return curve;
+  }, [initialStatus, initialX, initialZ]);
+
+  const berthPlanRef = useRef<{
     curve: THREE.CatmullRomCurve3 | null;
     progress: number;
     speed: number;
-    active: boolean;
-  }>({ curve: null, progress: 1, speed: 0.22, active: false });
+    stagingX: number;
+    stagingZ: number;
+    berthX: number;
+    berthZ: number;
+    berthRotY: number;
+    lateralProgress: number;
+    mode: 'IDLE' | 'ARRIVE_CURVE' | 'BERTH_CURVE_TO_STAGING' | 'TUG_DOCK' | 'TUG_UNDOCK' | 'DEPART_CURVE';
+  }>({
+    curve: initialArrivalPlan,
+    progress: initialArrivalPlan ? 0 : 1,
+    speed: 0.045,
+    stagingX: initialX,
+    stagingZ: initialZ,
+    berthX: initialX,
+    berthZ: initialZ,
+    berthRotY: initialRotY,
+    lateralProgress: 1,
+    mode: initialArrivalPlan ? 'ARRIVE_CURVE' : 'IDLE',
+  });
 
   if (!liveVesselPoses.has(id)) {
-    liveVesselPoses.set(id, { x: initialX, y: -0.35, z: initialZ, rotY: initialRotY, roll: 0 });
+    liveVesselPoses.set(id, {
+      x: initialX,
+      y: -0.35,
+      z: initialZ,
+      rotY: initialRotY,
+      roll: 0,
+      moving: initialStatus === 'ARRIVING',
+      speedNorm: initialStatus === 'ARRIVING' ? 0.65 : 0,
+      navState: initialStatus === 'BERTHED' ? 'DOCKED' : 'APPROACHING',
+    });
   }
-  const geos = useMemo(() => getSharedShipGeos(sizeClass), [sizeClass]);
   const lineName = LINE_FOR_VESSEL[id] || (sizeClass === 'BIG' ? 'MSC' : 'MAERSK');
   const hullPbr = useMemo(() => getShipHullTexture(name, lineName), [name, lineName]);
 
@@ -769,7 +887,9 @@ function VesselMotionAndNameplate({
     const v = usePortStore.getState().vessels.find((item) => item.id === id);
     if (!v) return;
 
-    // Handle transitions across Ocean Approach -> Berth -> Ocean Departure
+    const stagingDist = geos.beam * 1.6;
+
+    // Detect voyage / berth transition
     if (
       Math.hypot(v.x - targetGoalRef.current.x, v.z - targetGoalRef.current.z) > 4.0 ||
       v.status !== targetGoalRef.current.status
@@ -782,89 +902,228 @@ function VesselMotionAndNameplate({
       const startZ = curPos.current.z;
 
       if (v.status === 'DEPARTING') {
-        // Sail out away from port along each vessel's unique divergent open-sea outbound course
-        const dx = v.x - startX;
-        const dz = v.z - startZ;
-        const clearX = startX - 32;
-        const clearZ = startZ + dz * 0.05;
-        const midX = startX + dx * 0.42 - 22;
-        const midZ = startZ + dz * 0.42;
-        approachRef.current = {
-          curve: new THREE.CatmullRomCurve3([
-            new THREE.Vector3(startX, 0, startZ),
-            new THREE.Vector3(clearX, 0, clearZ),
-            new THREE.Vector3(midX, 0, midZ),
-            new THREE.Vector3(v.x, 0, v.z),
-          ]),
+        // 1) Tug push-off laterally to staging point, 2) wide forward curve to opposite southern sea exit
+        const [stX, stZ] = localToWorldXZ(startX, startZ, curPos.current.rotY, -stagingDist, 0);
+        const fwdX = Math.sin(curPos.current.rotY);
+        const fwdZ = Math.cos(curPos.current.rotY);
+        const p1X = Math.min(OPEN_WATER_CHANNEL_X, stX + fwdX * 28 - 22);
+        const p1Z = stZ + fwdZ * 28;
+        const p2X = Math.min(-185, p1X - 55);
+        const p2Z = Math.max(p1Z + 80, 260);
+        const exitX = Math.min(-340, v.x);
+        const exitZ = Math.max(480, Math.abs(v.z) + 360);
+
+        berthPlanRef.current = {
+          curve: new THREE.CatmullRomCurve3(
+            [
+              new THREE.Vector3(stX, 0, stZ),
+              new THREE.Vector3(p1X, 0, p1Z),
+              new THREE.Vector3(p2X, 0, p2Z),
+              new THREE.Vector3(exitX, 0, exitZ),
+            ],
+            false,
+            'centripetal',
+            0.5
+          ),
           progress: 0,
-          speed: 0.045,
-          active: true,
+          speed: 0.042,
+          stagingX: stX,
+          stagingZ: stZ,
+          berthX: startX,
+          berthZ: startZ,
+          berthRotY: curPos.current.rotY,
+          lateralProgress: 0,
+          mode: 'TUG_UNDOCK',
         };
+        navStateRef.current = 'UNDOCKING';
       } else if (v.status === 'ARRIVING' && (Math.abs(startZ) > 260 || startX < -220)) {
-        // Fresh voyage entering smoothly from deep open-sea northern approach corridor
-        const enterX = -155 - (seed % 3) * 28;
+        // Spawn far out in northern deep-water channel and sail south into anchorage
+        const enterX = -155 - (seed % 3) * 24;
         curPos.current.x = enterX;
         curPos.current.z = -480;
-        approachRef.current = {
-          curve: new THREE.CatmullRomCurve3([
-            new THREE.Vector3(enterX, 0, -480),
-            new THREE.Vector3(-126 - (seed % 2) * 14, 0, -210),
-            new THREE.Vector3(v.x - 16, 0, v.z - 40),
-            new THREE.Vector3(v.x, 0, v.z),
-          ]),
+        berthPlanRef.current = {
+          curve: new THREE.CatmullRomCurve3(
+            [
+              new THREE.Vector3(enterX, 0, -480),
+              new THREE.Vector3(-135 - (seed % 2) * 14, 0, -240),
+              new THREE.Vector3(Math.min(OPEN_WATER_CHANNEL_X, v.x), 0, v.z - 45),
+              new THREE.Vector3(Math.min(-76, v.x), 0, v.z),
+            ],
+            false,
+            'centripetal',
+            0.5
+          ),
+          progress: 0,
+          speed: 0.07,
+          stagingX: v.x,
+          stagingZ: v.z,
+          berthX: v.x,
+          berthZ: v.z,
+          berthRotY: v.rotY,
+          lateralProgress: 1,
+          mode: 'ARRIVE_CURVE',
+        };
+        navStateRef.current = 'APPROACHING';
+      } else if (v.status === 'ARRIVING') {
+        berthPlanRef.current.mode = 'IDLE';
+        navStateRef.current = 'APPROACHING';
+      } else {
+        // Berthing: 1) wide water-only curve to staging point parallel to berth, 2) slow lateral tug dock
+        const [stX, stZ] = localToWorldXZ(v.x, v.z, v.rotY, -stagingDist, 0);
+        const berthFwdX = Math.sin(v.rotY);
+        const berthFwdZ = Math.cos(v.rotY);
+
+        // Ensure lead-in points stay strictly in OPEN WATER (west of piers/shoreline)
+        const minWaterX = Math.min(stX - 12, -68);
+        const lead1X = Math.min(minWaterX, stX - berthFwdX * 26);
+        const lead1Z = stZ - berthFwdZ * 26;
+        const lead2X = Math.min(stX - 4, stX - berthFwdX * 13);
+        const lead2Z = stZ - berthFwdZ * 13;
+
+        // Wide open-water swing west of channel so ship never clips piers or does a tight U-turn
+        const swingX = Math.min(OPEN_WATER_CHANNEL_X - 25, startX - 35, lead1X - 25);
+        const swingZ = (startZ + lead1Z) * 0.5;
+
+        const pts =
+          startZ > stZ + 8
+            ? [
+                new THREE.Vector3(startX, 0, startZ),
+                new THREE.Vector3(swingX, 0, startZ - 35),
+                new THREE.Vector3(swingX - 15, 0, lead1Z - 30),
+                new THREE.Vector3(lead1X, 0, lead1Z),
+                new THREE.Vector3(lead2X, 0, lead2Z),
+                new THREE.Vector3(stX, 0, stZ),
+              ]
+            : [
+                new THREE.Vector3(startX, 0, startZ),
+                new THREE.Vector3(swingX, 0, swingZ),
+                new THREE.Vector3(lead1X, 0, lead1Z),
+                new THREE.Vector3(lead2X, 0, lead2Z),
+                new THREE.Vector3(stX, 0, stZ),
+              ];
+
+        berthPlanRef.current = {
+          curve: new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5),
           progress: 0,
           speed: 0.085,
-          active: true,
+          stagingX: stX,
+          stagingZ: stZ,
+          berthX: v.x,
+          berthZ: v.z,
+          berthRotY: v.rotY,
+          lateralProgress: 0,
+          mode: 'BERTH_CURVE_TO_STAGING',
         };
-      } else {
-        const channelX = Math.min(startX, v.x - 20);
-        const midZ = (startZ + v.z) * 0.5;
-        approachRef.current = {
-          curve: new THREE.CatmullRomCurve3([
-            new THREE.Vector3(startX, 0, startZ),
-            new THREE.Vector3(channelX, 0, midZ),
-            new THREE.Vector3(v.x - 14, 0, v.z - 10),
-            new THREE.Vector3(v.x, 0, v.z),
-          ]),
-          progress: 0,
-          speed: 0.22,
-          active: true,
-        };
+        navStateRef.current = 'APPROACHING';
       }
     }
 
-    let isMoving = false;
-    let targetRotY = v.rotY;
+    const plan = berthPlanRef.current;
+    let forwardSpeedNorm = 0;
 
-    if (approachRef.current.active && approachRef.current.curve) {
-      isMoving = true;
-      approachRef.current.progress = Math.min(
-        1,
-        approachRef.current.progress + dt * approachRef.current.speed
-      );
-      const ease = 0.5 - 0.5 * Math.cos(Math.PI * approachRef.current.progress);
-      approachRef.current.curve.getPointAt(ease, _approachPt);
-      approachRef.current.curve.getTangentAt(Math.min(0.98, ease), _approachTan).normalize();
+    if (plan.mode === 'ARRIVE_CURVE' && plan.curve) {
+      navStateRef.current = 'APPROACHING';
+      plan.progress = Math.min(1, plan.progress + dt * plan.speed);
+      const ease = 1 - Math.pow(1 - plan.progress, 2.2);
+      plan.curve.getPointAt(ease, _approachPt);
+      plan.curve.getTangentAt(Math.min(0.99, ease), _shipTan).normalize();
       curPos.current.x = _approachPt.x;
       curPos.current.z = _approachPt.z;
-      if (v.status === 'DEPARTING' || approachRef.current.progress < 0.72) {
-        targetRotY = Math.atan2(_approachTan.x, _approachTan.z);
+      _shipQuatTarget.setFromAxisAngle(_shipUpAxis, Math.atan2(_shipTan.x, _shipTan.z) + MODEL_YAW_OFFSET);
+      curQuat.current.slerp(_shipQuatTarget, Math.min(1, dt * 3.5));
+      _shipEuler.setFromQuaternion(curQuat.current, 'YXZ');
+      curPos.current.rotY = _shipEuler.y;
+      forwardSpeedNorm = Math.max(0, 1 - plan.progress) * 0.85;
+      if (plan.progress >= 1) {
+        plan.mode = 'IDLE';
       }
-      if (approachRef.current.progress >= 1) {
-        approachRef.current.active = false;
+    } else if (plan.mode === 'BERTH_CURVE_TO_STAGING' && plan.curve) {
+      plan.progress = Math.min(1, plan.progress + dt * plan.speed);
+      const p = plan.progress;
+      navStateRef.current = p < 0.7 ? 'APPROACHING' : 'ALIGNING';
+      const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      plan.curve.getPointAt(ease, _approachPt);
+      plan.curve.getTangentAt(Math.min(0.99, ease), _shipTan).normalize();
+      curPos.current.x = _approachPt.x;
+      curPos.current.z = _approachPt.z;
+
+      _shipQuatTarget.setFromAxisAngle(_shipUpAxis, Math.atan2(_shipTan.x, _shipTan.z) + MODEL_YAW_OFFSET);
+      curQuat.current.slerp(_shipQuatTarget, Math.min(1, dt * 4.5));
+      _shipEuler.setFromQuaternion(curQuat.current, 'YXZ');
+      curPos.current.rotY = _shipEuler.y;
+      forwardSpeedNorm = Math.sin(Math.PI * p) * 0.9;
+
+      if (plan.progress >= 1) {
+        plan.mode = 'TUG_DOCK';
+        plan.lateralProgress = 0;
+        navStateRef.current = 'DOCKING';
       }
-    } else {
-      curPos.current.x = THREE.MathUtils.damp(curPos.current.x, v.x, 1.8, dt);
-      curPos.current.z = THREE.MathUtils.damp(curPos.current.z, v.z, 1.8, dt);
+    } else if (plan.mode === 'TUG_DOCK') {
+      // Tugboat-assisted slow lateral glide from staging point into berth (100% parallel)
+      navStateRef.current = 'DOCKING';
+      plan.lateralProgress = Math.min(1, plan.lateralProgress + dt * 0.22);
+      const ease = 1 - Math.pow(1 - plan.lateralProgress, 3);
+      curPos.current.x = THREE.MathUtils.lerp(plan.stagingX, plan.berthX, ease);
+      curPos.current.z = THREE.MathUtils.lerp(plan.stagingZ, plan.berthZ, ease);
+
+      _shipQuatTarget.setFromAxisAngle(_shipUpAxis, plan.berthRotY);
+      curQuat.current.slerp(_shipQuatTarget, Math.min(1, dt * 4.0));
+      _shipEuler.setFromQuaternion(curQuat.current, 'YXZ');
+      curPos.current.rotY = _shipEuler.y;
+      forwardSpeedNorm = 0;
+
+      if (plan.lateralProgress >= 1) {
+        plan.mode = 'IDLE';
+        navStateRef.current = 'DOCKED';
+        curPos.current.x = plan.berthX;
+        curPos.current.z = plan.berthZ;
+        curPos.current.rotY = plan.berthRotY;
+        curQuat.current.setFromAxisAngle(_shipUpAxis, plan.berthRotY);
+      }
+    } else if (plan.mode === 'TUG_UNDOCK') {
+      // Tugboat-assisted lateral push-off from berth to staging point
+      navStateRef.current = 'UNDOCKING';
+      plan.lateralProgress = Math.min(1, plan.lateralProgress + dt * 0.28);
+      const ease = plan.lateralProgress * plan.lateralProgress * (3 - 2 * plan.lateralProgress);
+      curPos.current.x = THREE.MathUtils.lerp(plan.berthX, plan.stagingX, ease);
+      curPos.current.z = THREE.MathUtils.lerp(plan.berthZ, plan.stagingZ, ease);
+      forwardSpeedNorm = 0;
+      if (plan.lateralProgress >= 1) {
+        plan.mode = 'DEPART_CURVE';
+        plan.progress = 0;
+        navStateRef.current = 'DEPARTING';
+      }
+    } else if (plan.mode === 'DEPART_CURVE' && plan.curve) {
+      navStateRef.current = 'DEPARTING';
+      plan.progress = Math.min(1, plan.progress + dt * plan.speed);
+      const p = plan.progress;
+      const ease = p * p * (3 - 2 * p);
+      plan.curve.getPointAt(ease, _approachPt);
+      plan.curve.getTangentAt(Math.min(0.99, ease), _shipTan).normalize();
+      curPos.current.x = _approachPt.x;
+      curPos.current.z = _approachPt.z;
+
+      _shipQuatTarget.setFromAxisAngle(_shipUpAxis, Math.atan2(_shipTan.x, _shipTan.z) + MODEL_YAW_OFFSET);
+      curQuat.current.slerp(_shipQuatTarget, Math.min(1, dt * 3.2));
+      _shipEuler.setFromQuaternion(curQuat.current, 'YXZ');
+      curPos.current.rotY = _shipEuler.y;
+      forwardSpeedNorm = Math.min(1, p * 3.0);
+      if (plan.progress >= 1) {
+        plan.mode = 'IDLE';
+      }
+    } else if (v.status === 'BERTHED') {
+      // Strictly locked parallel to quay wall when DOCKED
+      navStateRef.current = 'DOCKED';
+      curPos.current.x = v.x;
+      curPos.current.z = v.z;
+      curPos.current.rotY = v.rotY;
+      curQuat.current.setFromAxisAngle(_shipUpAxis, v.rotY);
+      forwardSpeedNorm = 0;
     }
 
-    let dRot = targetRotY - curPos.current.rotY;
-    while (dRot > Math.PI) dRot -= Math.PI * 2;
-    while (dRot < -Math.PI) dRot += Math.PI * 2;
-    curPos.current.rotY += dRot * Math.min(1, dt * 1.8);
-
-    const heave = -0.35 + Math.sin(t * 0.68 + seed * 1.9) * 0.045;
-    const roll = Math.sin(t * 0.54 + seed * 2.3) * 0.004;
+    const isDocked = navStateRef.current === 'DOCKED';
+    const heave = -0.35 + Math.sin(t * 0.7 + seed * 1.9) * (isDocked ? 0.03 : 0.075);
+    const roll = isDocked ? 0 : Math.sin(t * 0.65 + seed * 2.3) * 0.007;
 
     if (groupRef.current) {
       groupRef.current.position.set(curPos.current.x, heave, curPos.current.z);
@@ -877,7 +1136,9 @@ function VesselMotionAndNameplate({
       z: curPos.current.z,
       rotY: curPos.current.rotY,
       roll,
-      moving: isMoving,
+      moving: forwardSpeedNorm > 0.05,
+      speedNorm: forwardSpeedNorm,
+      navState: navStateRef.current,
     });
   });
 
@@ -891,23 +1152,25 @@ function VesselMotionAndNameplate({
         onSelectShip(id);
       }}
     >
-      {useGlb ? (
-        <SmartGLBModel
-          fileName={sizeClass === 'BIG' ? 'ship_big.glb' : 'ship_small.glb'}
-          targetSize={[geos.beam, geos.hullHeight + 3.2, geos.length]}
-          fallback={null}
-        />
-      ) : (
-        <mesh geometry={geos.nameplates}>
-          <meshStandardMaterial
-            map={hullPbr.map}
-            bumpMap={hullPbr.bumpMap}
-            bumpScale={0.03}
-            roughnessMap={hullPbr.roughnessMap}
-            roughness={0.55}
+      <group rotation={[0, MODEL_YAW_OFFSET, 0]}>
+        {useGlb ? (
+          <SmartGLBModel
+            fileName={sizeClass === 'BIG' ? 'ship_big.glb' : 'ship_small.glb'}
+            targetSize={[geos.beam, geos.hullHeight + 3.2, geos.length]}
+            fallback={null}
           />
-        </mesh>
-      )}
+        ) : (
+          <mesh geometry={geos.nameplates}>
+            <meshStandardMaterial
+              map={hullPbr.map}
+              bumpMap={hullPbr.bumpMap}
+              bumpScale={0.03}
+              roughnessMap={hullPbr.roughnessMap}
+              roughness={0.55}
+            />
+          </mesh>
+        )}
+      </group>
     </group>
   );
 }
@@ -998,6 +1261,7 @@ export function Step3Ships({
       x: v.x,
       z: v.z,
       rotY: v.rotY,
+      status: v.status,
     }));
   }, [vesselIds]);
 
@@ -1038,6 +1302,7 @@ export function Step3Ships({
           initialX={v.x}
           initialZ={v.z}
           initialRotY={v.rotY}
+          initialStatus={v.status}
           seed={idx + 1}
           useGlb={v.sizeClass === 'BIG' ? hasBigGlb : hasSmallGlb}
           onSelectShip={onSelectShip}

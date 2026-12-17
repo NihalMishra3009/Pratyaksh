@@ -130,10 +130,11 @@ export function Step2InfraBuildings({
       0.44,
       0.516
     );
-    // East Logistics Corridor serving Custom Office, Tank Farm South Gate, & SEZ rectangular grid (strictly east of rail)
+    // East Logistics Corridor connected via 90-deg level crossing at Z=-15 across Rail Terminal
     const sezRoad = buildPolylineRibbonGeometry(
       buildFilletedPolyline2D(
         [
+          [39.5, -15],
           [86, -15],
           [212, -15],
           [212, -62],
@@ -143,31 +144,15 @@ export function Step2InfraBuildings({
         false,
         2.2
       ),
-      3.0,
+      3.2,
       0.48,
       0.565
-    );
-    // Port Support Road spur serving Fire Station & Substation strictly south of Tank Farm
-    const supportRoad = buildPolylineRibbonGeometry(
-      buildFilletedPolyline2D(
-        [
-          [86, -15],
-          [86, 2],
-          [108, 2],
-        ],
-        false,
-        1.8
-      ),
-      2.7,
-      0.44,
-      0.516
     );
     if (linkN) rParts.push({ geo: linkN, pos: [0, 0, 0] });
     if (linkS) rParts.push({ geo: linkS, pos: [0, 0, 0] });
     if (adminEntry) rParts.push({ geo: adminEntry, pos: [0, 0, 0] });
     if (stagingEntry) rParts.push({ geo: stagingEntry, pos: [0, 0, 0] });
     if (sezRoad) rParts.push({ geo: sezRoad, pos: [0, 0, 0] });
-    if (supportRoad) rParts.push({ geo: supportRoad, pos: [0, 0, 0] });
 
     const roads = buildMergedGeometry(rParts);
     rParts.forEach((p) => p.geo.dispose());

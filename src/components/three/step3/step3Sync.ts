@@ -1,7 +1,8 @@
+import * as THREE from 'three';
 import { CATEGORY_COLORS, localToWorldXZ, type CargoCategory } from '../../../store/usePortStore';
 import type { ContainerBrand } from '../../../utils/pbrTextures';
 import { buildFilletedPolyline2D, PiecewiseFilletPath } from '../../../utils/roadFillet';
-import { getRailTransferCorridor } from '../base/JnpaBaseMap';
+import { getBridgeLaneWaypoints, getRailTransferCorridor } from '../base/JnpaBaseMap';
 
 export const CYCLE_SEC = 48.0;
 export const RAIL_CYCLE_SEC = 10.5;
@@ -26,6 +27,11 @@ export interface LiveTruckTelemetry {
   rotY: number;
   speedKmh: number;
   stage: string;
+  statusBadge: 'IN TRANSIT' | 'LOADING' | 'UNLOADING' | 'RETURNING' | 'YIELDING';
+  originLabel: string;
+  dockId: string;
+  craneCode: string;
+  vesselName: string;
   isLoaded: boolean;
   destination: string;
   category: CargoCategory;
@@ -386,6 +392,112 @@ export interface RouteAssignment {
   loopWaypoints: [number, number][];
 }
 
+// Dijkstra shortest-path road graph over valid asphalt intersections (strictly excludes all container stacks)
+type RoadNodeId =
+  | 'ART_N72' | 'ART_N49' | 'ART_N21' | 'ART_18' | 'ART_43' | 'ART_71'
+  | 'CST_N72' | 'CST_N49' | 'CST_N21' | 'CST_18' | 'CST_43' | 'CST_71';
+
+const ROAD_GRAPH_COORDS: Record<RoadNodeId, [number, number]> = {
+  ART_N72: [31.6, -72.0],
+  ART_N49: [31.6, -49.5],
+  ART_N21: [31.6, -21.0],
+  ART_18: [31.6, 17.5],
+  ART_43: [31.6, 43.5],
+  ART_71: [31.6, 70.3],
+  CST_N72: [-3.5, -72.0],
+  CST_N49: [-3.5, -49.5],
+  CST_N21: [-3.5, -21.0],
+  CST_18: [-3.5, 17.5],
+  CST_43: [-3.5, 43.5],
+  CST_71: [-3.5, 70.3],
+};
+
+const ROAD_GRAPH_EDGES: Record<RoadNodeId, RoadNodeId[]> = {
+  ART_N72: ['ART_N49', 'CST_N72'],
+  ART_N49: ['ART_N72', 'ART_N21', 'CST_N49'],
+  ART_N21: ['ART_N49', 'ART_18', 'CST_N21'],
+  ART_18: ['ART_N21', 'ART_43', 'CST_18'],
+  ART_43: ['ART_18', 'ART_71', 'CST_43'],
+  ART_71: ['ART_43', 'CST_71'],
+  CST_N72: ['ART_N72', 'CST_N49'],
+  CST_N49: ['ART_N49', 'CST_N72', 'CST_N21'],
+  CST_N21: ['ART_N21', 'CST_N49', 'CST_18'],
+  CST_18: ['ART_18', 'CST_N21', 'CST_43'],
+  CST_43: ['ART_43', 'CST_18', 'CST_71'],
+  CST_71: ['ART_71', 'CST_43'],
+};
+
+function findAsphaltPath(start: RoadNodeId, goal: RoadNodeId): [number, number][] {
+  const dist = new Map<RoadNodeId, number>();
+  const prev = new Map<RoadNodeId, RoadNodeId | null>();
+  const unvisited = new Set<RoadNodeId>(Object.keys(ROAD_GRAPH_COORDS) as RoadNodeId[]);
+  unvisited.forEach((id) => {
+    dist.set(id, id === start ? 0 : Infinity);
+    prev.set(id, null);
+  });
+
+  while (unvisited.size > 0) {
+    let curr: RoadNodeId | null = null;
+    let best = Infinity;
+    for (const id of unvisited) {
+      const d = dist.get(id) ?? Infinity;
+      if (d < best) {
+        best = d;
+        curr = id;
+      }
+    }
+    if (!curr || curr === goal || best === Infinity) break;
+    unvisited.delete(curr);
+
+    const [cx, cz] = ROAD_GRAPH_COORDS[curr];
+    for (const nxt of ROAD_GRAPH_EDGES[curr]) {
+      if (!unvisited.has(nxt)) continue;
+      const [nx, nz] = ROAD_GRAPH_COORDS[nxt];
+      const alt = best + Math.hypot(nx - cx, nz - cz);
+      if (alt < (dist.get(nxt) ?? Infinity)) {
+        dist.set(nxt, alt);
+        prev.set(nxt, curr);
+      }
+    }
+  }
+
+  const path: [number, number][] = [];
+  let step: RoadNodeId | null = goal;
+  while (step) {
+    path.unshift(ROAD_GRAPH_COORDS[step]);
+    step = prev.get(step) ?? null;
+  }
+  return path;
+}
+
+function sampleAsphaltCurveLane(
+  controlPts: [number, number][],
+  roadWidth: number,
+  laneSign: -1 | 1,
+  direction: 'FWD' | 'REV',
+  steps = 16
+): [number, number][] {
+  const curve = new THREE.CatmullRomCurve3(
+    controlPts.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+    false,
+    'centripetal',
+    0.32
+  );
+  const p = new THREE.Vector3();
+  const tan = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const offset = laneSign * roadWidth * 0.2;
+  const out: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const u = direction === 'FWD' ? i / steps : 1 - i / steps;
+    curve.getPointAt(u, p);
+    curve.getTangentAt(u, tan).normalize();
+    right.set(-tan.z, 0, tan.x).normalize();
+    out.push([p.x + right.x * offset, p.z + right.z * offset]);
+  }
+  return out;
+}
+
 export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
   const cat1: CargoCategory = railPriority ? 'Inland Rail Express' : 'General Dry';
   const cat2: CargoCategory = 'Inland Rail Express';
@@ -427,24 +539,33 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
   const toRailAndReturn = (
     returnBridgePts: [number, number][]
   ): { pts: [number, number][]; endIdx: number } => {
+    const midIdx = Math.floor(railTx.pts.length * 0.5);
     const outbound: [number, number][] = [
-      [34.4, 18.4],
+      [34.1, 18.4],
       [40.2, 18.4],
       [40.2, -71.2],
       [55.5, -71.2],
-      railTx.start,
-      railTx.mid,
+      ...railTx.pts.slice(0, midIdx + 1),
     ];
     const ret: [number, number][] = [
-      railTx.end,
+      ...railTx.pts.slice(midIdx + 1),
       [48.5, 65.0],
       [38.8, 65.0],
       [38.8, 70.3],
-      [31.6, 70.3],
+      [31.9, 70.3],
       ...returnBridgePts,
     ];
     return { pts: [...outbound, ...ret], endIdx: outbound.length };
   };
+
+  const nsigtCausewayOut = getBridgeLaneWaypoints('NSIGT-CAUSEWAY', 'WEST_TO_EAST', -1);
+  const nsigtCausewayIn = getBridgeLaneWaypoints('NSIGT-CAUSEWAY', 'EAST_TO_WEST', 1);
+  const nsictCausewayOut = getBridgeLaneWaypoints('NSICT-CAUSEWAY', 'WEST_TO_EAST', -1);
+  const nsictCausewayIn = getBridgeLaneWaypoints('NSICT-CAUSEWAY', 'EAST_TO_WEST', 1);
+  const nsftCausewayOut = getBridgeLaneWaypoints('NSFT-CAUSEWAY', 'WEST_TO_EAST', -1);
+  const nsftCausewayIn = getBridgeLaneWaypoints('NSFT-CAUSEWAY', 'EAST_TO_WEST', 1);
+  const southCausewayIn = getBridgeLaneWaypoints('SOUTH-CAUSEWAY', 'WEST_TO_EAST', -1);
+  const southCausewayOut = getBridgeLaneWaypoints('SOUTH-CAUSEWAY', 'EAST_TO_WEST', 1);
 
   const r1FullRaw: [number, number][] =
     cat1 === 'Inland Rail Express'
@@ -455,9 +576,10 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
           [-3.5, -71.2],
           [34.4, -71.2],
           ...toRailAndReturn([
-            [31.6, -67.0],
-            [-3.5, -67.0],
-            [-25.35, -67.0],
+            ...findAsphaltPath('ART_71', 'CST_N49'),
+            nsigtCausewayIn[0],
+            nsigtCausewayIn[1],
+            [-25.35, -55.0],
           ]).pts,
         ]
       : [
@@ -470,105 +592,124 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
           [11.7, -21.0],
           [11.7, -72.8],
           [-3.5, -72.8],
-          [-3.5, -67.0],
-          [-25.35, -67.0],
+          nsigtCausewayIn[0],
+          nsigtCausewayIn[1],
+          [-25.35, -55.0],
         ];
   const r1OutCount =
     cat1 === 'Inland Rail Express'
       ? 5 +
         toRailAndReturn([
-          [31.6, -67.0],
-          [-3.5, -67.0],
-          [-25.35, -67.0],
+          ...findAsphaltPath('ART_71', 'CST_N49'),
+          nsigtCausewayIn[0],
+          nsigtCausewayIn[1],
+          [-25.35, -55.0],
         ]).endIdx
       : 7;
 
   const r2Leg = toRailAndReturn([
-    [31.6, -67.0],
-    [-3.5, -67.0],
-    [-25.35, -67.0],
+    ...findAsphaltPath('ART_71', 'CST_N49'),
+    nsigtCausewayIn[0],
+    nsigtCausewayIn[1],
+    [-25.35, -55.0],
   ]);
+
+  const nsictRailReturnPath: [number, number][] = [
+    ...findAsphaltPath('ART_71', 'CST_N21'),
+    nsictCausewayIn[0],
+    nsictCausewayIn[1],
+    [-25.35, -21.0],
+  ];
 
   const r3Leg =
     cat3 === 'Inland Rail Express'
-      ? toRailAndReturn([
-          [31.6, -34.0],
-          [-3.5, -34.0],
-          [-25.35, -34.0],
-        ])
+      ? toRailAndReturn(nsictRailReturnPath)
       : toWhAndReturn(-60, [
-          [31.6, -34.0],
-          [-3.5, -34.0],
-          [-25.35, -34.0],
+          ...findAsphaltPath('ART_N49', 'CST_N21'),
+          nsictCausewayIn[0],
+          nsictCausewayIn[1],
+          [-25.35, -21.0],
         ]);
 
   const r4Leg =
     cat4 === 'Inland Rail Express'
-      ? toRailAndReturn([
-          [31.6, -34.0],
-          [-3.5, -34.0],
-          [-25.35, -34.0],
-        ])
+      ? toRailAndReturn(nsictRailReturnPath)
       : toWhAndReturn(-60, [
-          [31.6, -34.0],
-          [-3.5, -34.0],
-          [-25.35, -34.0],
+          ...findAsphaltPath('ART_N49', 'CST_N21'),
+          nsictCausewayIn[0],
+          nsictCausewayIn[1],
+          [-25.35, -21.0],
         ]);
 
   const r5Leg =
     cat5 === 'Inland Rail Express'
       ? toRailAndReturn([
           [31.6, 70.3],
-          [-2.5, 70.3],
-          [-49.5, 83.6],
-          [-42.0, 81.0],
+          southCausewayOut[0],
+          southCausewayOut[1],
+          [-40.0, 71.0],
         ])
       : toWhAndReturn(-32, [
-          [31.6, 70.3],
-          [-2.5, 70.3],
-          [-49.5, 83.6],
-          [-42.0, 81.0],
+          ...findAsphaltPath('ART_N21', 'CST_71'),
+          southCausewayOut[0],
+          southCausewayOut[1],
+          [-40.0, 71.0],
         ]);
 
   const r7Leg =
     cat7 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [31.6, 34.0],
-          [-3.5, 34.0],
-          [-25.35, 34.0],
+          ...findAsphaltPath('ART_71', 'CST_18'),
+          nsftCausewayIn[0],
+          nsftCausewayIn[1],
+          [-25.35, 18.0],
         ])
       : toWhAndReturn(24, [
-          [31.6, 34.0],
-          [-3.5, 34.0],
-          [-25.35, 34.0],
+          ...findAsphaltPath('ART_18', 'CST_18'),
+          nsftCausewayIn[0],
+          nsftCausewayIn[1],
+          [-25.35, 18.0],
         ]);
 
   const r8Leg =
     cat8 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [31.6, 12.0],
-          [-3.5, 12.0],
-          [-25.35, 12.0],
+          ...findAsphaltPath('ART_71', 'CST_18'),
+          nsftCausewayIn[0],
+          nsftCausewayIn[1],
+          [-25.35, 18.0],
         ])
       : toWhAndReturn(52, [
-          [31.6, 12.0],
-          [-3.5, 12.0],
-          [-25.35, 12.0],
+          ...findAsphaltPath('ART_43', 'CST_18'),
+          nsftCausewayIn[0],
+          nsftCausewayIn[1],
+          [-25.35, 18.0],
         ]);
+
+  const swCurvePts: [number, number][] = [
+    [33.0, 98.0],
+    [15.0, 110.0],
+    [-6.0, 117.0],
+    [-19.5, 120.0],
+  ];
+  const swCausewayOut = sampleAsphaltCurveLane(swCurvePts, 5.6, 1, 'REV', 16);
+  const swCausewayIn = sampleAsphaltCurveLane(swCurvePts, 5.6, -1, 'FWD', 16);
 
   const r9Leg =
     cat3 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [31.6, 70.3],
-          [-5.8, 70.3],
-          [-14.0, 84.0],
-          [-51.0, 101.0],
+          [31.9, 70.3],
+          [31.9, 98.0],
+          ...swCausewayIn,
+          [-54.8, 119.3],
+          [-54.8, 111.0],
         ])
       : toWhAndReturn(-4, [
-          [31.6, 70.3],
-          [-5.8, 70.3],
-          [-14.0, 84.0],
-          [-51.0, 101.0],
+          [31.9, 70.3],
+          [31.9, 98.0],
+          ...swCausewayIn,
+          [-54.8, 119.3],
+          [-54.8, 111.0],
         ]);
 
   const makeRoute = (
@@ -618,12 +759,13 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       brand: 'cmacgm',
       raw: [
         [-25.35, -55.5],
-        [-25.35, -55.0],
+        nsigtCausewayOut[0],
+        nsigtCausewayOut[1],
         [-4.9, -55.0],
         [-4.9, 18.4],
         ...r2Leg.pts,
       ],
-      outCount: 4 + r2Leg.endIdx,
+      outCount: 5 + r2Leg.endIdx,
     }),
     makeRoute({
       craneCode: 'STS-03',
@@ -636,12 +778,14 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       brand: 'maersk',
       raw: [
         [-25.35, -31.0],
-        [-25.35, -12.0],
-        [-4.9, -12.0],
+        [-25.35, -21.0],
+        nsictCausewayOut[0],
+        nsictCausewayOut[1],
+        [-4.9, -21.0],
         [-4.9, 18.4],
         ...r3Leg.pts,
       ],
-      outCount: 4 + r3Leg.endIdx,
+      outCount: 6 + r3Leg.endIdx,
     }),
     makeRoute({
       craneCode: 'STS-04',
@@ -654,12 +798,14 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       brand: 'reefer',
       raw: [
         [-25.35, -17.0],
-        [-25.35, -12.0],
-        [-4.9, -12.0],
+        [-25.35, -21.0],
+        nsictCausewayOut[0],
+        nsictCausewayOut[1],
+        [-4.9, -21.0],
         [-4.9, 18.4],
         ...r4Leg.pts,
       ],
-      outCount: 4 + r4Leg.endIdx,
+      outCount: 6 + r4Leg.endIdx,
     }),
     makeRoute({
       craneCode: 'STS-05',
@@ -672,15 +818,17 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       brand: 'msc',
       raw: [
         [-34.94, 62.86],
-        [-36.6, 54.8],
-        [-2.5, 45.0],
+        [-40.0, 71.0],
+        southCausewayIn[0],
+        southCausewayIn[1],
+        [-4.9, 71.0],
         [-4.9, 43.5],
         [11.7, 43.5],
         [11.7, 18.4],
         [34.4, 18.4],
         ...r5Leg.pts.slice(1),
       ],
-      outCount: 6 + r5Leg.endIdx,
+      outCount: 9 + r5Leg.endIdx,
     }),
     makeRoute({
       craneCode: 'STS-07',
@@ -693,11 +841,13 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       brand: 'orange',
       raw: [
         [-25.35, 12.0],
-        [-4.9, 12.0],
+        [-25.35, 18.0],
+        nsftCausewayOut[0],
+        nsftCausewayOut[1],
         [-4.9, 18.4],
         ...r7Leg.pts,
       ],
-      outCount: 3 + r7Leg.endIdx,
+      outCount: 5 + r7Leg.endIdx,
     }),
     makeRoute({
       craneCode: 'STS-08',
@@ -710,12 +860,13 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       brand: 'slate',
       raw: [
         [-25.35, 35.0],
-        [-25.35, 34.0],
-        [-4.9, 34.0],
+        [-25.35, 18.0],
+        nsftCausewayOut[0],
+        nsftCausewayOut[1],
         [-4.9, 18.4],
         ...r8Leg.pts,
       ],
-      outCount: 4 + r8Leg.endIdx,
+      outCount: 5 + r8Leg.endIdx,
     }),
     makeRoute({
       craneCode: 'STS-09',
@@ -728,15 +879,15 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       brand: 'reefer',
       raw: [
         [-54.8, 111.0],
-        [-51.0, 101.0],
-        [-14.0, 84.0],
-        [-5.8, 71.7],
-        [34.4, 71.7],
+        [-54.8, 120.7],
+        ...swCausewayOut,
+        [34.1, 98.0],
+        [34.1, 71.7],
         ...r9Leg.pts,
       ],
-      outCount: 5 + r9Leg.endIdx,
+      outCount: 4 + swCausewayOut.length + r9Leg.endIdx,
     }),
-    // 4 BMCT 4th-Terminal ITV Trucks strictly along paved BMCT apron, bridge & arterial lanes
+    // 4 BMCT 4th-Terminal ITV Trucks strictly along paved BMCT apron, bridge centerline lanes & arterial roads
     ...[
       { code: 'BMCT-STS-01', id: 'ITV-501', cab: '501', lz: -30, cat: cat1, brand: 'maersk' as ContainerBrand, dest: 'BLOCK-D' },
       { code: 'BMCT-STS-02', id: 'ITV-502', cab: '502', lz: -10, cat: cat3, brand: 'cmacgm' as ContainerBrand, dest: 'WH-01' },
@@ -744,9 +895,10 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       { code: 'BMCT-STS-04', id: 'ITV-504', cab: '504', lz: 30, cat: cat8, brand: 'tex' as ContainerBrand, dest: 'WH-05' },
     ].map((bm) => {
       const dropPt = localToWorldXZ(-78, 149, -0.35, -7.6, bm.lz);
-      const apronTurn = localToWorldXZ(-78, 149, -0.35, -7.6, -1.5);
-      const crossMid = localToWorldXZ(-78, 149, -0.35, 14.5, -1.5);
-      const gateExit = localToWorldXZ(-78, 149, -0.35, 15.2, -10.0);
+      const apronTurn = localToWorldXZ(-78, 149, -0.35, -7.6, -10.5);
+      const bmctEastQuay = localToWorldXZ(-78, 149, -0.35, 3.0, -10.5);
+      const bmctOutLane = getBridgeLaneWaypoints('BMCT-CAUSEWAY', 'WEST_TO_EAST', 1);
+      const bmctInLane = getBridgeLaneWaypoints('BMCT-CAUSEWAY', 'EAST_TO_WEST', -1);
       return makeRoute({
         craneCode: bm.code,
         dockId: 'BMCT',
@@ -759,57 +911,56 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
         raw: [
           dropPt,
           apronTurn,
-          crossMid,
-          gateExit,
-          [-19.5, 119.5],
-          [-6.0, 115.6],
-          [15.0, 108.6],
-          [34.4, 97.0],
-          [34.4, 71.7],
-          [11.7, 71.7],
-          [9.5, 70.3],
-          [31.6, 70.3],
-          [31.6, 97.0],
-          [15.0, 107.2],
-          [-6.0, 114.2],
-          [-19.5, 119.5],
-          gateExit,
-          crossMid,
+          bmctEastQuay,
+          bmctOutLane[0],
+          bmctOutLane[1],
+          ...swCausewayOut,
+          [34.1, 98.0],
+          [34.1, 71.7],
+          [11.5, 71.7],
+          [9.7, 70.3],
+          [31.9, 70.3],
+          [31.9, 98.0],
+          ...swCausewayIn,
+          bmctInLane[0],
+          bmctInLane[1],
+          bmctEastQuay,
           apronTurn,
         ],
-        outCount: 10,
+        outCount: 6 + swCausewayOut.length,
       });
     }),
   ];
 
-  // 6 Dedicated Yard/Warehouse -> Parallel Rail Transfer Lane Shuttles (True Source -> Truck -> RMG -> Train)
-  const bayPointAtU = (u: number): [number, number] => {
+  // 6 Dedicated Yard/Warehouse -> Parallel Rail Transfer Lane Shuttles (follows full curved railTx.pts outside yellow barrier)
+  const bayIdxAtU = (u: number): number => {
     const f = (u - 0.388) / (0.532 - 0.388);
-    const idx = Math.max(0, Math.min(railTx.pts.length - 1, Math.round(f * (railTx.pts.length - 1))));
-    return railTx.pts[idx];
+    return Math.max(0, Math.min(railTx.pts.length - 1, Math.round(f * (railTx.pts.length - 1))));
   };
 
   const shuttleRoutes: RouteAssignment[] = RMG_ZONES.map((z) => {
-    const bayPt = bayPointAtU(z.bayU);
+    const bIdx = bayIdxAtU(z.bayU);
+    const bayPt = railTx.pts[bIdx];
+    const railEntryCurve = railTx.pts.slice(0, bIdx + 1);
+    const railExitCurve = railTx.pts.slice(bIdx);
     const isYardSource = z.pickupPoint[0] < 20;
     const rawPts: [number, number][] = isYardSource
       ? [
-          // Starts at Yard pickup bay (Central Blvd Eastbound-Northbound X=11.7), loaded by RTG/ReachStacker
+          // Starts at Yard pickup bay (Central Blvd Eastbound-Northbound X=11.5), loaded by RTG/ReachStacker
           z.pickupPoint,
-          [11.7, -71.2],
-          [34.4, -71.2],
+          [11.5, -71.2],
+          [34.1, -71.2],
           [40.2, -71.2],
           [55.5, -71.2],
-          railTx.start,
-          bayPt,
+          ...railEntryCurve,
           // Exits down South Rail Return Road after RMG lifts container off trailer
-          railTx.end,
+          ...railExitCurve,
           [48.5, 65.0],
           [38.8, 65.0],
           [38.8, 70.3],
-          [31.6, 70.3],
-          [9.5, 70.3],
-          [9.5, z.pickupPoint[1]],
+          [31.9, 70.3],
+          [9.7, 70.3],
+          [9.7, z.pickupPoint[1]],
         ]
       : [
           // Starts at Warehouse Loading Bay Apron (WH-01/02/04 X=42.6), loaded at dock
@@ -817,10 +968,9 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
           [40.2, z.pickupPoint[1]],
           [40.2, -71.2],
           [55.5, -71.2],
-          railTx.start,
-          bayPt,
+          ...railEntryCurve,
           // Exits down South Rail Return Road after RMG lifts container off trailer
-          railTx.end,
+          ...railExitCurve,
           [48.5, 65.0],
           [40.2, 65.0],
           [40.2, z.pickupPoint[1]],
@@ -841,7 +991,7 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       color: CATEGORY_COLORS['Inland Rail Express'],
       brand: z.pickupBrand,
       raw: rawPts,
-      outCount: 7,
+      outCount: 4 + railEntryCurve.length,
     });
   });
 
