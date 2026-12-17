@@ -644,16 +644,18 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
   const r5Leg =
     cat5 === 'Inland Rail Express'
       ? toRailAndReturn([
-          [31.6, 70.3],
+          [31.9, 70.3],
           southCausewayOut[0],
           southCausewayOut[1],
-          [-40.0, 71.0],
+          [-40.5, 71.0],
+          [-34.72, 64.38],
         ])
       : toWhAndReturn(-32, [
           ...findAsphaltPath('ART_N21', 'CST_71'),
           southCausewayOut[0],
           southCausewayOut[1],
-          [-40.0, 71.0],
+          [-40.5, 71.0],
+          [-34.72, 64.38],
         ]);
 
   const r7Leg =
@@ -817,8 +819,8 @@ export function buildActiveRoutes(railPriority: boolean): RouteAssignment[] {
       color: CATEGORY_COLORS[cat5],
       brand: 'msc',
       raw: [
-        [-34.94, 62.86],
-        [-40.0, 71.0],
+        [-34.72, 64.38],
+        [-40.5, 71.0],
         southCausewayIn[0],
         southCausewayIn[1],
         [-4.9, 71.0],

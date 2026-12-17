@@ -50,7 +50,7 @@ export const BASE_TERMINAL_SECTIONS: BaseSectionInfo[] = [
     color: '#a855f7',
     metrics: '712 m Quay · 15 m Draft · 1.8M TEU · 61.87 ha',
     description: 'Detached offshore pier angled ~20° SSW, connected across open harbor lagoon by 2 long white approach bridges.',
-    labelPos: [-45, 0.72, 68],
+    labelPos: [-45.5, 0.72, 69.25],
   },
   {
     id: 'BPCL',

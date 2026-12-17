@@ -73,7 +73,7 @@ export const PORT_BRIDGE_RUNS: { id: string; pts: [[number, number], [number, nu
   { id: 'NSIGT-CAUSEWAY', pts: [[-27.5, -55], [-2.5, -55]], w: 3.8 },
   { id: 'NSICT-CAUSEWAY', pts: [[-27.5, -21], [-2.5, -21]], w: 3.8 },
   { id: 'NSFT-CAUSEWAY', pts: [[-27.5, 18], [-2.5, 18]], w: 3.8 },
-  { id: 'SOUTH-CAUSEWAY', pts: [[-40.0, 71], [-2.5, 71]], w: 4.0 },
+  { id: 'SOUTH-CAUSEWAY', pts: [[-40.5, 71], [-2.5, 71]], w: 4.0 },
   { id: 'BMCT-CAUSEWAY', pts: [[-74.0, 120], [-19.5, 120]], w: 5.0 },
 ];
 
@@ -570,7 +570,7 @@ export function JnpaBaseMap({
     const nsigtRing = makeRect(-32, -74, 8, 26);
     const nsictRing = makeRect(-32, -46, 8, 44);
     const nsftRing = makeRect(-32, 0, 8, 48);
-    const gtiRing = rotateRing(makeRect(-44, 46, 8, 46), -40, 69, -0.35);
+    const gtiRing = rotateRing(makeRect(-44.5, 47.25, 8, 46), -40.5, 70.25, -0.35);
     // Clean rectangular coastal feeder berth joined flush into BMCT-CAUSEWAY (z=120)
     const bpclRing = makeRect(-62, 102, 14, 20);
     const bmctRing = rotateRing(makeRect(-94, 106, 32, 86), -78, 149, -0.35);
@@ -656,7 +656,7 @@ export function JnpaBaseMap({
       { cx: -28, cz: -61, len: 25, rotY: 0, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
       { cx: -28, cz: -24, len: 43, rotY: 0, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
       { cx: -28, cz: 24, len: 47, rotY: 0, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
-      { cx: -40, cz: 69, len: 45, rotY: -0.35, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
+      { cx: -40.5, cz: 70.25, len: 45, rotY: -0.35, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
       { cx: -78, cz: 149, len: 84, rotY: -0.35, yTop: 0.68, railSeaX: -15.2, railLandX: -9.8 },
     ];
 
