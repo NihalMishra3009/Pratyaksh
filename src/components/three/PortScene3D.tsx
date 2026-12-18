@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, OrbitControls, PerformanceMonitor, Sky } from '@react-three/drei';
-import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing';
-import { ToneMappingMode } from 'postprocessing';
+import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { useShallow } from 'zustand/react/shallow';
 import { CAMERA_PRESETS, usePortStore } from '../../store/usePortStore';
@@ -10,15 +9,23 @@ import { publishPerfSnapshot } from '../../utils/perfMonitor';
 import { JnpaWaterPlane } from './base/JnpaWaterPlane';
 import { JnpaBaseMap } from './base/JnpaBaseMap';
 import { AtmosphereAndWildlife3D } from './AtmosphereAndWildlife3D';
+import { WeatherEffects3D } from './WeatherEffects3D';
 import { NightLighting3D } from './NightLighting3D';
+import { WEATHER_PRESETS } from '../../simulation/weatherConfig';
 import { PortPeople3D } from './PortPeople3D';
+import { RoadGraphMesh } from './RoadGraphMesh';
 import { Step2YardAndRtgs } from './step2/Step2YardAndRtgs';
 import { Step2Warehouses } from './step2/Step2Warehouses';
 import { Step2RailCorridor } from './step2/Step2RailCorridor';
 import { Step2InfraBuildings } from './step2/Step2InfraBuildings';
+import { Step2TankFarm } from './step2/Step2TankFarm';
+import { UndergroundPipeXRay } from './UndergroundPipeXRay';
+import { Step2GreenZoneAndMangroves } from './step2/Step2GreenZoneAndMangroves';
+import { Step2Zone5Sez } from './step2/Step2Zone5Sez';
 import { Step3Ships, EXTRA_SHIPS_INFO, liveVesselPoses } from './step3/Step3Ships';
 import { Step3StsCranes } from './step3/Step3StsCranes';
 import { Step3FleetAndSplines } from './step3/Step3FleetAndSplines';
+import { Step3Bikes } from './step3/Step3Bikes';
 import { Step3FreightTrain } from './step3/Step3FreightTrain';
 import { liveTruckTelemetry } from './step3/step3Sync';
 import { LandUseZones3D } from './LandUseZones3D';
@@ -108,6 +115,7 @@ function PerfAndSimDriver() {
   const framesRef = useRef(0);
   const lastSampleRef = useRef(performance.now());
   const simAccumRef = useRef(0);
+  const ledgerAccumRef = useRef(0);
 
   useEffect(() => {
     const prevAutoReset = gl.info.autoReset;
@@ -117,7 +125,8 @@ function PerfAndSimDriver() {
     };
   }, [gl]);
 
-  // Sample after EffectComposer (priority 1) so full-frame draw calls and triangles are measured before reset
+  // Run at priority 0 so R3F auto-renders whenever EffectComposer is unmounted (Day + Clear),
+  // measuring the full previous frame's draw calls & triangles right before gl.info.reset().
   useFrame((_, rawDelta) => {
     framesRef.current += 1;
     const now = performance.now();
@@ -134,12 +143,79 @@ function PerfAndSimDriver() {
     }
     gl.info.reset();
 
-    simAccumRef.current += Math.min(rawDelta, 0.05);
-    if (simAccumRef.current >= 1.4) {
-      simAccumRef.current = 0;
-      usePortStore.getState().stepSimulation();
+    const storeState = usePortStore.getState();
+    const clampedDelta = Math.min(rawDelta, 0.05);
+    ledgerAccumRef.current += clampedDelta;
+    if (ledgerAccumRef.current >= 0.25) {
+      ledgerAccumRef.current = 0;
+      storeState.syncLedgerToStore();
     }
-  }, 2);
+
+    if (!storeState.simPaused) {
+      simAccumRef.current += clampedDelta * storeState.simSpeed;
+      if (simAccumRef.current >= 1.4) {
+        simAccumRef.current = 0;
+        storeState.stepSimulation();
+      }
+    }
+  });
+
+  return null;
+}
+
+const _bgColorTmp = new THREE.Color();
+const _fogColorTmp = new THREE.Color();
+const _sunColorTmp = new THREE.Color();
+const _hemiSkyTmp = new THREE.Color();
+const _hemiGroundTmp = new THREE.Color();
+
+function WeatherAtmosphereController({
+  hemiLightRef,
+  dirLightRef,
+}: {
+  hemiLightRef: React.RefObject<THREE.HemisphereLight | null>;
+  dirLightRef: React.RefObject<THREE.DirectionalLight | null>;
+}) {
+  const { scene } = useThree();
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const { nightMode, weatherMode } = usePortStore.getState();
+    const preset = WEATHER_PRESETS[weatherMode];
+
+    const targetBg = nightMode ? preset.skyZenithNight : preset.fogDayColor;
+    const targetFog = nightMode ? preset.fogNightColor : preset.fogDayColor;
+    const targetFogDensity = nightMode ? preset.fogDensityNight : preset.fogDensityDay;
+
+    _bgColorTmp.set(targetBg);
+    _fogColorTmp.set(targetFog);
+
+    if (scene.background instanceof THREE.Color) {
+      scene.background.lerp(_bgColorTmp, 1 - Math.exp(-2.4 * dt));
+    }
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.lerp(_fogColorTmp, 1 - Math.exp(-2.4 * dt));
+      scene.fog.density = THREE.MathUtils.damp(scene.fog.density, targetFogDensity, 2.4, dt);
+    }
+
+    const dir = dirLightRef.current;
+    if (dir) {
+      const targetIntensity = nightMode ? Math.max(0.55, preset.sunIntensity * 0.41) : preset.sunIntensity;
+      dir.intensity = THREE.MathUtils.damp(dir.intensity, targetIntensity, 2.4, dt);
+      _sunColorTmp.set(nightMode ? '#8eb8f0' : preset.sunColor);
+      dir.color.lerp(_sunColorTmp, 1 - Math.exp(-2.4 * dt));
+    }
+
+    const hemi = hemiLightRef.current;
+    if (hemi) {
+      const targetHemi = nightMode ? Math.max(0.45, preset.ambientIntensity * 0.68) : preset.ambientIntensity;
+      hemi.intensity = THREE.MathUtils.damp(hemi.intensity, targetHemi, 2.4, dt);
+      _hemiSkyTmp.set(nightMode ? '#1d3b6b' : preset.skyMidDay);
+      _hemiGroundTmp.set(nightMode ? '#0d1526' : '#7b786a');
+      hemi.color.lerp(_hemiSkyTmp, 1 - Math.exp(-2.4 * dt));
+      hemi.groundColor.lerp(_hemiGroundTmp, 1 - Math.exp(-2.4 * dt));
+    }
+  });
 
   return null;
 }
@@ -203,6 +279,7 @@ export function PortScene3D() {
 
   const {
     nightMode,
+    weatherMode,
     layers,
     selectedEntity,
     setSelectedEntity,
@@ -210,6 +287,7 @@ export function PortScene3D() {
   } = usePortStore(
     useShallow((s) => ({
       nightMode: s.nightMode,
+      weatherMode: s.weatherMode,
       layers: s.layers,
       selectedEntity: s.selectedEntity,
       setSelectedEntity: s.setSelectedEntity,
@@ -217,7 +295,12 @@ export function PortScene3D() {
     }))
   );
 
-  const [dpr, setDpr] = useState<[number, number]>([1, 2]);
+  const weatherPreset = WEATHER_PRESETS[weatherMode];
+  const lowVisLights = nightMode || weatherPreset.lowVisibilityLights;
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
+
+  const [dpr, setDpr] = useState<[number, number]>([1, 1.5]);
 
   const selectedSectionId =
     selectedEntity?.kind === 'terminal' ? selectedEntity.id : null;
@@ -236,6 +319,14 @@ export function PortScene3D() {
       }
       if (id === 'SEC-C') {
         setSelectedEntity({ kind: 'rail', id: 'TRAIN-01' });
+        return;
+      }
+      if (id === 'SEC-F') {
+        setSelectedEntity({ kind: 'tankFarm', id: 'ZONE-3' });
+        return;
+      }
+      if (id === 'SEC-E') {
+        setSelectedEntity({ kind: 'zone', id: 'ZONE 2' });
         return;
       }
       setSelectedEntity({ kind: 'terminal', id });
@@ -327,6 +418,8 @@ export function PortScene3D() {
         antialias: true,
         powerPreference: 'high-performance',
         stencil: false,
+        alpha: false,
+        preserveDrawingBuffer: false,
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.05,
         outputColorSpace: THREE.SRGBColorSpace,
@@ -336,7 +429,7 @@ export function PortScene3D() {
     >
       <color attach="background" args={[nightMode ? '#060e1f' : '#c4d8e8']} />
       <fogExp2 attach="fog" args={[nightMode ? '#081428' : '#c8dced', nightMode ? 0.00095 : 0.00072]} />
-      {!nightMode && (
+      {!nightMode && weatherPreset.cloudCoverage < 0.72 && (
         <Sky
           distance={450000}
           sunPosition={[140, 82, -85]}
@@ -346,46 +439,72 @@ export function PortScene3D() {
           mieDirectionalG={0.82}
         />
       )}
-      <Environment resolution={64} environmentIntensity={nightMode ? 0.35 : 0.55}>
+      {/* One-shot procedural Sky-Synced IBL (bakes once on mode/weather change, zero per-frame GPU pass) */}
+      <Environment
+        key={`${nightMode ? 'n' : 'd'}-${weatherMode}`}
+        resolution={128}
+        frames={1}
+        environmentIntensity={nightMode ? 0.38 : 0.62}
+      >
         <Lightformer
           form="rect"
-          intensity={nightMode ? 0.75 : 1.8}
-          color={nightMode ? '#5278b5' : '#fff4e0'}
-          position={nightMode ? [-80, 60, -80] : [80, 60, -60]}
-          scale={[120, 40, 1]}
+          intensity={nightMode ? 0.85 : 2.1}
+          color={nightMode ? '#5278b5' : weatherPreset.sunColor}
+          position={nightMode ? [-95, 72, -105] : [140, 82, -85]}
+          scale={[140, 50, 1]}
           target={[0, 0, 0]}
         />
         <Lightformer
           form="rect"
-          intensity={nightMode ? 0.45 : 1.1}
-          color={nightMode ? '#1e3a6d' : '#cce5ff'}
-          position={[0, 80, 0]}
+          intensity={nightMode ? 0.45 : 1.15}
+          color={nightMode ? '#1e3a6d' : weatherPreset.skyMidDay}
+          position={[0, 90, 0]}
           rotation={[Math.PI / 2, 0, 0]}
-          scale={[200, 200, 1]}
+          scale={[240, 240, 1]}
+        />
+        <Lightformer
+          form="ring"
+          intensity={nightMode ? 0.35 : 0.85}
+          color={nightMode ? '#1b2f48' : weatherPreset.fogDayColor}
+          position={[0, 18, 0]}
+          rotation={[Math.PI / 2, 0, 0]}
+          scale={[220, 220, 1]}
+        />
+        <Lightformer
+          form="rect"
+          intensity={0.35}
+          color={nightMode ? '#0b1528' : '#4a4e42'}
+          position={[0, -40, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          scale={[240, 240, 1]}
         />
       </Environment>
 
-      {/* Golden coastal daylight OR crisp silver-blue moonlight + shadows */}
-      <hemisphereLight args={[nightMode ? '#1d3b6b' : '#e6f3ff', nightMode ? '#0d1526' : '#7b786a', nightMode ? 0.68 : 1.0]} />
+      {/* Warm golden coastal sun + cool azure skylight hemisphere fill & tight shadow frustum */}
+      <hemisphereLight
+        ref={hemiLightRef}
+        args={[nightMode ? '#1d3b6b' : '#8ec5fc', nightMode ? '#0d1526' : '#4a4e42', nightMode ? 0.68 : 1.0]}
+      />
       <directionalLight
+        ref={dirLightRef}
         position={nightMode ? [-95, 72, -105] : [140, 82, -85]}
         intensity={nightMode ? 1.15 : 2.8}
-        color={nightMode ? '#8eb8f0' : '#fff0d4'}
+        color={nightMode ? '#8eb8f0' : '#fff4de'}
         castShadow
         shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-125}
-        shadow-camera-right={115}
-        shadow-camera-top={165}
-        shadow-camera-bottom={-165}
-        shadow-camera-near={20}
-        shadow-camera-far={620}
+        shadow-camera-left={-115}
+        shadow-camera-right={105}
+        shadow-camera-top={135}
+        shadow-camera-bottom={-110}
+        shadow-camera-near={25}
+        shadow-camera-far={420}
         shadow-bias={-0.0004}
         shadow-normalBias={0.04}
       />
 
       <PerformanceMonitor
         onDecline={() => {
-          setDpr([1, 1.1]);
+          setDpr([1, 1]);
         }}
         onIncline={() => {
           setDpr([1, 1.5]);
@@ -393,10 +512,12 @@ export function PortScene3D() {
       />
 
       <PerfAndSimDriver />
+      <WeatherAtmosphereController hemiLightRef={hemiLightRef} dirLightRef={dirLightRef} />
       <CameraRig />
 
-      {/* Coastal Seabirds, Clouds & Starfield */}
+      {/* Coastal Seabirds, Clouds, Starfield & Seasonal Weather FX */}
       <AtmosphereAndWildlife3D nightMode={nightMode} />
+      <WeatherEffects3D />
 
       {/* Reflective Arabian Sea + Verified Step 1 & Step 2 Infrastructure */}
       <JnpaWaterPlane nightMode={nightMode} />
@@ -421,35 +542,41 @@ export function PortScene3D() {
         </>
       )}
       {layers.rail && <Step2RailCorridor onSelectSection={handleSelectSection} />}
-      {layers.roads && <Step2InfraBuildings onSelectSection={handleSelectSection} />}
+      {layers.roads && (
+        <>
+          <RoadGraphMesh onSelectSection={handleSelectSection} />
+          <Step2InfraBuildings onSelectSection={handleSelectSection} />
+        </>
+      )}
+      <Step2TankFarm />
+      <UndergroundPipeXRay />
+      <Step2Zone5Sez />
+      {layers.nature && <Step2GreenZoneAndMangroves />}
 
-      {/* Step 3 Operational Ships, 9 JNPT STS Cranes, ITV Fleet & 16-Wagon Freight Train */}
+      {/* Step 3 Operational Ships, 13 JNPA STS Cranes, ITV Fleet & 5 ICD Freight Trains */}
       {layers.docks && <Step3Ships onSelectShip={handleSelectVessel} />}
       {layers.cranes && <Step3StsCranes onSelectCrane={handleSelectCrane} />}
-      {layers.vehicles && <Step3FleetAndSplines />}
+      {layers.vehicles && (
+        <>
+          <Step3FleetAndSplines />
+          <Step3Bikes />
+        </>
+      )}
       {layers.rail && (
         <Step3FreightTrain onSelectRail={(trainId) => setSelectedEntity({ kind: 'rail', id: trainId || 'TRAIN-01' })} />
       )}
 
-      {nightMode && <NightLighting3D />}
+      {lowVisLights && <NightLighting3D />}
       <LandUseZones3D onSelectZone={handleSelectZone} />
       <PortCallouts3D />
       <SelectedContainerHighlighter />
 
-      {/* Lightweight Contact Shadows (N8AO halfRes), Selective Bloom & ACES Filmic */}
-      <EffectComposer multisampling={0} enableNormalPass={false}>
-        <N8AO
-          halfRes
-          aoSamples={3}
-          denoiseSamples={2}
-          aoRadius={2.0}
-          distanceFalloff={1.2}
-          intensity={nightMode ? 1.35 : 1.85}
-          quality="performance"
-        />
-        <Bloom mipmapBlur levels={3} luminanceThreshold={nightMode ? 1.05 : 1.35} intensity={nightMode ? 0.65 : 0.35} />
-        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-      </EffectComposer>
+      {/* Lightweight Selective Bloom ONLY for Night / Low-Visibility / Heavy Storm (N8AO removed for max FPS) */}
+      {(lowVisLights || weatherMode === 'SW_MONSOON' || weatherMode === 'CYCLONE_ALERT') && (
+        <EffectComposer multisampling={0} enableNormalPass={false} frameBufferType={THREE.HalfFloatType}>
+          <Bloom mipmapBlur levels={3} luminanceThreshold={1.1} intensity={nightMode ? 0.58 : 0.35} />
+        </EffectComposer>
+      )}
     </Canvas>
   );
 }

@@ -17,7 +17,7 @@ const LINE_FOR_VESSEL: Record<string, string> = {
   'V-01': 'MSC',
   'V-02': 'MAERSK',
   'V-03': 'ONE',
-  'V-04': 'JNPT',
+  'V-04': 'JNPA',
   'V-05': 'CMA CGM',
   'V-06': 'MAERSK',
 };
@@ -259,7 +259,7 @@ const InstancedShipClassBatch = React.memo(function InstancedShipClassBatch({
 }) {
   const setSelectedEntity = usePortStore((s) => s.setSelectedEntity);
   const geos = useMemo(() => getSharedShipGeos(sizeClass), [sizeClass]);
-  const hullBump = useMemo(() => getShipHullTexture('JNPT', 'MSC').bumpMap, []);
+  const hullBump = useMemo(() => getShipHullTexture('JNPA', 'MSC').bumpMap, []);
 
   const lowerRef = useRef<THREE.InstancedMesh>(null);
   const upperRef = useRef<THREE.InstancedMesh>(null);

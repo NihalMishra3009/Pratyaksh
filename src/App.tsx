@@ -9,6 +9,7 @@ import { LandUseLegendOverlay } from './components/hud/LandUseLegendOverlay';
 import { IndiaMapOverlay } from './components/hud/IndiaMapOverlay';
 import { CompareModal } from './components/hud/CompareModal';
 import { PortCalloutsOverlay } from './components/hud/PortCalloutsOverlay';
+import { ShipHoverTooltip } from './components/hud/ShipHoverTooltip';
 
 export function App() {
   return (
@@ -31,6 +32,7 @@ export function App() {
       <LandUseLegendOverlay />
       <IndiaMapOverlay />
       <CompareModal />
+      <ShipHoverTooltip />
     </div>
   );
 }

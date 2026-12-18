@@ -1,22 +1,37 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { usePortStore } from '../../../store/usePortStore';
+import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
+import { truckAgents } from '../../../simulation/truckController';
+import { ROAD_EDGES, ROAD_NODES } from '../../../simulation/roadGraph';
+import { NO_OP_RAYCAST } from '../sharedAssets';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
-import { buildPolylineRibbonGeometry } from '../../../utils/gisProjection';
-import { getMinCorridorDistXZ, getRailTransferCorridor, sampleMainlandHillHeight } from '../base/JnpaBaseMap';
-import { buildFilletedPolyline2D, PiecewiseFilletPath } from '../../../utils/roadFillet';
 import {
-  getAsphaltRoadTextures,
-  getContainerTextureSet,
-  getCustomOfficeFacadeTexture,
+  ARTERIAL_CENTER_X,
+  buildDashedStripeGeo,
+  buildFlatRectGeo,
+  buildSlopedThroatGeometry,
+  getMinCorridorDistXZ,
+  getRobDeckYAtX,
+  ROAD_SURFACE_Y,
+  ROB_DECK_Y,
+  ROB_Z,
+  sampleMainlandHillHeight,
+  SERVICE_LANE_X1,
+} from '../base/JnpaBaseMap';
+import { PiecewiseFilletPath } from '../../../utils/roadFillet';
+import {
+  getCleanTarmacTextures,
   getHighwayGantrySignTexture,
+  getJnpaTollFasciaTexture,
   getJnptAdminFacadeTexture,
   getLongitudinalCurbTexture,
   getPalmFrondTexture,
   getQuayConcreteTextures,
   getResidentialFacadeTexture,
-  getTankFarmOperatorSignTexture,
-  getZebraCrosswalkTexture,
+  getTollLaneSignTexture,
+  getWorldCurbTexture,
 } from '../../../utils/pbrTextures';
 
 function createCrossedPalmFrondsGeo(): THREE.BufferGeometry {
@@ -44,351 +59,186 @@ export function Step2InfraBuildings({
 }: {
   onSelectSection: (id: string) => void;
 }) {
-  const asphaltPbr = useMemo(() => getAsphaltRoadTextures(1, 1), []);
+  const nightMode = usePortStore((s) => s.nightMode);
+  const weatherMode = usePortStore((s) => s.weatherMode);
+  const weatherAffectsOps = usePortStore((s) => s.weatherAffectsOps);
+  const windowsLit = nightMode || (weatherAffectsOps && WEATHER_PRESETS[weatherMode].lowVisibilityLights);
+  const cleanTarmacPbr = useMemo(() => getCleanTarmacTextures(1, 1), []);
   const concretePbr = useMemo(() => getQuayConcreteTextures(false), []);
   const longCurbTex = useMemo(() => getLongitudinalCurbTexture(), []);
+  const worldCurbTex = useMemo(() => getWorldCurbTexture(1), []);
   const adminPbr = useMemo(() => getJnptAdminFacadeTexture(), []);
   const gantryTex = useMemo(() => getHighwayGantrySignTexture(), []);
-  const tankSignTex = useMemo(() => getTankFarmOperatorSignTexture(), []);
-  const customOfficeTex = useMemo(() => getCustomOfficeFacadeTexture(), []);
-  const zebraTex = useMemo(() => getZebraCrosswalkTexture(), []);
+  const tollFasciaTex = useMemo(() => getJnpaTollFasciaTexture(), []);
+  const laneOpenTex01 = useMemo(() => getTollLaneSignTexture('01', true), []);
+  const laneOpenTex02 = useMemo(() => getTollLaneSignTexture('02', true), []);
+  const laneOpenTex03 = useMemo(() => getTollLaneSignTexture('03', true), []);
+  const laneOpenTex04 = useMemo(() => getTollLaneSignTexture('04', true), []);
   const palmTex = useMemo(() => getPalmFrondTexture(), []);
   const palmFrondsGeo = useMemo(() => createCrossedPalmFrondsGeo(), []);
-  const sezBoxPbrA = useMemo(() => getContainerTextureSet('maersk'), []);
-  const sezBoxPbrB = useMemo(() => getContainerTextureSet('msc'), []);
   const residentialTex = useMemo(() => getResidentialFacadeTexture(), []);
 
-  // Connected divided highway feeders, Rail Transfer Connectors & SEZ East corridor (zero circular stubs)
-  const { feederRoadsGeo, roadMediansGeo } = useMemo(() => {
+  // Rail transfer connectors, East Logistics corridor & ROB (main highways & warehouse aprons are rendered by RoadGraphMesh)
+  const {
+    feederRoadsGeo,
+    robDeckGeo,
+    robAsphaltGeo,
+    robParapetsGeo,
+    robPiersGeo,
+    robMarkingsGeo,
+  } = useMemo(() => {
     const rParts: GeometryPart[] = [];
-    // Service spine feeding WH-01..05 pads cleanly along X=39.5 and merging cleanly at Toll Gate Plaza (45, 114)
-    const whLane = buildPolylineRibbonGeometry(
-      buildFilletedPolyline2D(
-        [
-          [33, -72],
-          [39.5, -72],
-          [39.5, 96],
-          [45, 114],
-        ],
-        false,
-        2.2
-      ),
-      3.6,
-      0.44,
-      0.516
-    );
-    if (whLane) rParts.push({ geo: whLane, pos: [0, 0, 0] });
 
-    // North & South paved aprons connecting warehouse service spine flush into Parallel Rail Transfer Lane (zero track overlap)
-    const railTx = getRailTransferCorridor();
-    const linkN = buildPolylineRibbonGeometry(
-      buildFilletedPolyline2D(
-        [
-          [39.5, -72],
-          [55.5, -72],
-          railTx.start,
-          railTx.pts[3],
-        ],
-        false,
-        1.9
-      ),
-      3.0,
-      0.44,
-      0.517
-    );
-    const linkS = buildPolylineRibbonGeometry(
-      buildFilletedPolyline2D(
-        [
-          [39.5, 65],
-          [48.5, 65],
-          railTx.end,
-          railTx.pts[railTx.pts.length - 4],
-        ],
-        false,
-        1.9
-      ),
-      3.0,
-      0.44,
-      0.517
-    );
-    // Clean rectangular T-junction entry spurs into Admin Plaza & Central Truck Staging Lot (zero circular loop)
-    const adminEntry = buildPolylineRibbonGeometry(
-      [
-        [33, 84],
-        [44.5, 84],
-      ],
-      3.2,
-      0.44,
-      0.516
-    );
-    const stagingEntry = buildPolylineRibbonGeometry(
-      [
-        [39.5, 96],
-        [50, 96],
-      ],
-      3.0,
-      0.44,
-      0.516
-    );
-    // East Logistics Corridor connected via 90-deg level crossing at Z=-15 across Rail Terminal
-    const sezRoad = buildPolylineRibbonGeometry(
-      buildFilletedPolyline2D(
-        [
-          [39.5, -15],
-          [86, -15],
-          [212, -15],
-          [212, -62],
-          [164, -62],
-          [164, -15],
-        ],
-        false,
-        2.2
-      ),
-      3.2,
-      0.48,
-      0.565
-    );
-    if (linkN) rParts.push({ geo: linkN, pos: [0, 0, 0] });
-    if (linkS) rParts.push({ geo: linkS, pos: [0, 0, 0] });
+    // 1. Narrow flush entrance spur linking Service Lane into Admin Parking Drive Aisle (East/Zone 3 roads now owned by RoadGraphMesh)
+    const adminEntry = buildFlatRectGeo(SERVICE_LANE_X1 - 0.1, 88.2, 44.8, 91.6, ROAD_SURFACE_Y);
     if (adminEntry) rParts.push({ geo: adminEntry, pos: [0, 0, 0] });
-    if (stagingEntry) rParts.push({ geo: stagingEntry, pos: [0, 0, 0] });
-    if (sezRoad) rParts.push({ geo: sezRoad, pos: [0, 0, 0] });
 
     const roads = buildMergedGeometry(rParts);
     rParts.forEach((p) => p.geo.dispose());
 
-    // Divided 4-lane highway concrete median strips cleanly gapped across intersections
-    const mParts: GeometryPart[] = [];
-    [
-      [
-        [33, -70],
-        [33, 14],
-      ],
-      [
-        [33, 22],
-        [33, 61],
-      ],
-      [
-        [33, 75],
-        [33, 94],
-      ],
-      buildFilletedPolyline2D(
-        [
-          [35.2, 100.8],
-          [45, 114],
-          [72, 136],
-          [125, 178],
-        ],
-        false,
-        3.2
-      ),
-    ].forEach((pts) => {
-      const mg = buildPolylineRibbonGeometry(pts as [number, number][], 0.36, 0.50, 0.61);
-      if (mg) mParts.push({ geo: mg, pos: [0, 0, 0] });
-    });
-    const medians = buildMergedGeometry(mParts);
-    mParts.forEach((p) => p.geo.dispose());
+    // 6. Elevated Reinforced-Concrete Road Over Bridge (ROB at Z = ROB_Z = 66.5, clearing catenary + RMG span)
+    const robDeckParts: GeometryPart[] = [];
+    const robAspParts: GeometryPart[] = [];
+    const robParaParts: GeometryPart[] = [];
+    const robPierParts: GeometryPart[] = [];
+    const robMarkParts: GeometryPart[] = [];
 
-    return { feederRoadsGeo: roads, roadMediansGeo: medians };
-  }, []);
-
-  // Zone 3 Tank Farm (Section F: X=84..148, Z=-70..-24): 20 detailed tanks + handrails + stairs + pipe-rack bridges + fire monitors
-  const { tanks, bundWallsGeo, pipesGeo, pipeRackSteelGeo, manifoldValvesGeo, fireMonitorsGeo, tankerPositions } = useMemo(() => {
-    const tankDefs: { x: number; z: number; r: number; h: number; silver: boolean }[] = [
-      // IOCL cluster (NW)
-      { x: 103, z: -66, r: 2.3, h: 2.2, silver: false },
-      { x: 109, z: -66, r: 2.3, h: 2.2, silver: false },
-      { x: 103, z: -59, r: 2.1, h: 2.0, silver: false },
-      { x: 109, z: -59, r: 2.1, h: 2.0, silver: true },
-      { x: 115, z: -63, r: 2.5, h: 2.4, silver: false },
-      // Reliance cluster (NE)
-      { x: 124, z: -65, r: 2.6, h: 2.5, silver: false },
-      { x: 132, z: -65, r: 2.6, h: 2.5, silver: true },
-      { x: 140, z: -65, r: 2.3, h: 2.2, silver: false },
-      { x: 128, z: -56, r: 2.4, h: 2.3, silver: false },
-      { x: 137, z: -56, r: 2.4, h: 2.3, silver: false },
-      // IMC cluster (SW)
-      { x: 92, z: -45, r: 2.2, h: 2.1, silver: false },
-      { x: 99, z: -45, r: 2.2, h: 2.1, silver: true },
-      { x: 90, z: -36, r: 2.5, h: 2.4, silver: false },
-      { x: 98, z: -36, r: 2.5, h: 2.4, silver: false },
-      { x: 106, z: -40, r: 2.0, h: 1.9, silver: false },
-      // Bharat Shell cluster (SE)
-      { x: 118, z: -43, r: 2.4, h: 2.3, silver: true },
-      { x: 126, z: -43, r: 2.4, h: 2.3, silver: false },
-      { x: 135, z: -43, r: 2.7, h: 2.6, silver: false },
-      { x: 122, z: -33, r: 2.5, h: 2.4, silver: false },
-      { x: 132, z: -32, r: 2.7, h: 2.6, silver: true },
-    ];
-
-    const wallGeoX = new THREE.BoxGeometry(28, 0.45, 0.35);
-    const wallGeoZ = new THREE.BoxGeometry(0.35, 0.45, 19);
-    const bunds = buildMergedGeometry([
-      { geo: wallGeoX, pos: [115, 0.72, -71] },
-      { geo: wallGeoX, pos: [115, 0.72, -51] },
-      { geo: wallGeoX, pos: [112, 0.72, -25] },
-      { geo: wallGeoZ, pos: [85, 0.72, -37] },
-      { geo: wallGeoZ, pos: [145, 0.72, -48] },
-    ]);
-    wallGeoX.dispose();
-    wallGeoZ.dispose();
-
-    const pLong = new THREE.CylinderGeometry(0.11, 0.11, 46, 6);
-    const pCross = new THREE.CylinderGeometry(0.11, 0.11, 38, 6);
-    const pipes = buildMergedGeometry([
-      { geo: pLong, pos: [118, 2.65, -50], rot: [0, 0, Math.PI / 2] },
-      { geo: pLong, pos: [115, 2.65, -38], rot: [0, 0, Math.PI / 2] },
-      { geo: pCross, pos: [114, 2.65, -48], rot: [Math.PI / 2, 0, 0] },
-    ]);
-    pLong.dispose();
-    pCross.dispose();
-
-    // Steel overhead pipe-rack bents + twin silver product lines + Zone 3 perimeter fence posts
-    const rackLeg = new THREE.BoxGeometry(0.16, 2.3, 0.16);
-    const rackBeam = new THREE.BoxGeometry(0.16, 0.16, 1.3);
-    const pLongSilver = new THREE.CylinderGeometry(0.10, 0.10, 46, 6);
-    const rackParts: GeometryPart[] = [];
-    [98, 108, 118, 128, 138].forEach((rx) => {
-      [-50, -38].forEach((rz) => {
-        rackParts.push(
-          { geo: rackLeg, pos: [rx, 1.65, rz - 0.55] },
-          { geo: rackLeg, pos: [rx, 1.65, rz + 0.55] },
-          { geo: rackBeam, pos: [rx, 2.52, rz] }
-        );
+    const robW = 4.6;
+    const robAspW = 3.8;
+    // West ramp (X=43..59), Elevated main span (X=59..77.5, clear above all 5 tracks), Smooth East ramp (X=77.5..91.5)
+    for (let sx = 43.0; sx < 91.5; sx += 2.2) {
+      const x1 = Math.min(91.5, sx + 2.2);
+      const y0 = getRobDeckYAtX(sx);
+      const y1 = getRobDeckYAtX(x1);
+      const minBot = Math.min(y0, y1) - 0.38;
+      robDeckParts.push({
+        geo: buildSlopedThroatGeometry(sx, ROB_Z, x1, ROB_Z, robW, robW, y0 - 0.01, y1 - 0.01, minBot),
+        pos: [0, 0, 0],
       });
+      robAspParts.push({
+        geo: buildSlopedThroatGeometry(sx, ROB_Z, x1, ROB_Z, robAspW, robAspW, y0 + 0.012, y1 + 0.012, minBot + 0.25),
+        pos: [0, 0, 0],
+      });
+      [-robW * 0.5 + 0.14, robW * 0.5 - 0.14].forEach((dz) => {
+        robParaParts.push({
+          geo: buildSlopedThroatGeometry(sx, ROB_Z + dz, x1, ROB_Z + dz, 0.24, 0.24, y0 + 0.38, y1 + 0.38, y0),
+          pos: [0, 0, 0],
+        });
+      });
+    }
+    // Concrete piers completely clear of railTx (X~65) and all 5 railway tracks (X~67.9..74.3)
+    [48.5, 55.5, 59.0, 77.5, 84.5, 90.0].forEach((px) => {
+      const topY = getRobDeckYAtX(px) - 0.38;
+      const colH = Math.max(0.6, topY - 0.40);
+      const colGeo = new THREE.BoxGeometry(0.58, colH, 0.58);
+      const capGeo = new THREE.BoxGeometry(0.82, 0.36, robW - 0.16);
+      robPierParts.push(
+        { geo: colGeo, pos: [px, 0.40 + colH * 0.5, ROB_Z - 1.48] },
+        { geo: colGeo, pos: [px, 0.40 + colH * 0.5, ROB_Z + 1.48] },
+        { geo: capGeo, pos: [px, topY, ROB_Z] }
+      );
+      colGeo.dispose();
+      capGeo.dispose();
     });
-    rackParts.push(
-      { geo: pLongSilver, pos: [118, 2.65, -50.35], rot: [0, 0, Math.PI / 2] },
-      { geo: pLongSilver, pos: [115, 2.65, -38.35], rot: [0, 0, Math.PI / 2] }
-    );
-    const rackGeo = buildMergedGeometry(rackParts);
-    rackLeg.dispose();
-    rackBeam.dispose();
-    pLongSilver.dispose();
+    // Dashed white centerline across ROB
+    const robDashM = buildDashedStripeGeo([[59.2, ROB_Z], [77.3, ROB_Z]], 0.14, ROB_DECK_Y + 0.04, 0.9, 0.8);
+    if (robDashM) robMarkParts.push({ geo: robDashM, pos: [0, 0, 0] });
+    for (let rx = 44.0; rx < 58.2; rx += 1.8) {
+      robMarkParts.push({
+        geo: buildSlopedThroatGeometry(rx, ROB_Z, rx + 0.95, ROB_Z, 0.13, 0.13, getRobDeckYAtX(rx) + 0.04, getRobDeckYAtX(rx + 0.95) + 0.04, getRobDeckYAtX(rx) + 0.02),
+        pos: [0, 0, 0],
+      });
+    }
+    for (let rx = 78.0; rx < 91.0; rx += 1.8) {
+      robMarkParts.push({
+        geo: buildSlopedThroatGeometry(rx, ROB_Z, rx + 0.95, ROB_Z, 0.13, 0.13, getRobDeckYAtX(rx) + 0.04, getRobDeckYAtX(rx + 0.95) + 0.04, getRobDeckYAtX(rx) + 0.02),
+        pos: [0, 0, 0],
+      });
+    }
 
-    const valveBox = new THREE.BoxGeometry(0.7, 0.55, 0.7);
-    const valvesGeo = buildMergedGeometry([
-      { geo: valveBox, pos: [106, 0.82, -50] },
-      { geo: valveBox, pos: [120, 0.82, -50] },
-      { geo: valveBox, pos: [134, 0.82, -50] },
-      { geo: valveBox, pos: [106, 0.82, -38] },
-      { geo: valveBox, pos: [124, 0.82, -38] },
-    ]);
-    valveBox.dispose();
-
-    const fireStand = new THREE.CylinderGeometry(0.10, 0.14, 0.95, 6);
-    const fireHead = new THREE.BoxGeometry(0.32, 0.22, 0.45);
-    const fireParts: GeometryPart[] = [];
-    [
-      [94, -26],
-      [112, -26],
-      [130, -26],
-      [94, -50],
-      [138, -50],
-    ].forEach(([fx, fz]) => {
-      fireParts.push({ geo: fireStand, pos: [fx, 1.0, fz] }, { geo: fireHead, pos: [fx, 1.52, fz] });
-    });
-    const fireGeo = buildMergedGeometry(fireParts);
-    fireStand.dispose();
-    fireHead.dispose();
+    const robDeckGeo = buildMergedGeometry(robDeckParts);
+    robDeckParts.forEach((p) => p.geo.dispose());
+    const robAsphaltGeo = buildMergedGeometry(robAspParts);
+    robAspParts.forEach((p) => p.geo.dispose());
+    const robParapetsGeo = buildMergedGeometry(robParaParts);
+    robParaParts.forEach((p) => p.geo.dispose());
+    // World-space UV mapping along X on ROB parapets (matches uniform 1.6m Indian curb stripe scale!)
+    {
+      const rPos = robParapetsGeo.attributes.position as THREE.BufferAttribute;
+      const rUv = robParapetsGeo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < rPos.count; i++) {
+        rUv.setY(i, rPos.getX(i) * 0.25);
+      }
+      rUv.needsUpdate = true;
+    }
+    const robPiersGeo = buildMergedGeometry(robPierParts);
+    const robMarkingsGeo = buildMergedGeometry(robMarkParts);
+    robMarkParts.forEach((p) => p.geo.dispose());
 
     return {
-      tanks: tankDefs,
-      bundWallsGeo: bunds,
-      pipesGeo: pipes,
-      pipeRackSteelGeo: rackGeo,
-      manifoldValvesGeo: valvesGeo,
-      fireMonitorsGeo: fireGeo,
-      tankerPositions: [
-        [136, 0.54, -23.6],
-        [140, 0.54, -23.6],
-        [144, 0.54, -23.6],
-      ] as [number, number, number][],
+      feederRoadsGeo: roads,
+      robDeckGeo,
+      robAsphaltGeo,
+      robParapetsGeo,
+      robPiersGeo,
+      robMarkingsGeo,
     };
   }, []);
 
-  // Palms lining Admin Building plaza & southern entry corridor (zero sphere trees!)
+  // Palms lining Admin Building landscaped lawn, forecourt tree-pits & southern approach
   const palmPositions = useMemo<[number, number, number][]>(
     () => [
-      [42, 0.48, 76],
-      [42, 0.48, 82],
-      [42, 0.48, 88],
-      [46, 0.48, 72],
-      [52, 0.48, 72],
-      [58, 0.48, 72],
-      [63, 0.48, 77],
-      [63, 0.48, 84],
+      [42.2, 0.56, 76.2],
+      [43.4, 0.56, 82.8],
+      [48.2, 0.56, 72.8],
+      [55.6, 0.56, 71.2],
+      [62.2, 0.56, 75.5],
+      [63.5, 0.56, 84.5],
       [30, 0.48, 74],
       [30, 0.48, 82],
       [30, 0.48, 90],
       [36, 0.48, 74],
       [36, 0.48, 82],
-      [22, 0.48, 96],
-      [14, 0.48, 100],
-      [6, 0.48, 103],
+      [22, 0.48, 102.5],
+      [14, 0.48, 104.5],
+      [6, 0.48, 103.5],
     ],
     []
   );
 
-  // Parked static chassis / semi-trucks in Central Truck Parking (X=43..59, Z=93..103) + SEZ Staging
-  const parkedTrucks = useMemo<[number, number, number][]>(
-    () => [
-      [44, 0.5, 95],
-      [47, 0.5, 95],
-      [50, 0.5, 95],
-      [53, 0.5, 95],
-      [56, 0.5, 95],
-      [44, 0.5, 100],
-      [47, 0.5, 100],
-      [50, 0.5, 100],
-      [53, 0.5, 100],
-      [56, 0.5, 100],
-      // SEZ Logistics Pad parked staging trailers
-      [187, 0.54, -52],
-      [187, 0.54, -46],
-      [187, 0.54, -33],
-      [187, 0.54, -27],
-    ],
-    []
-  );
+  // Township apartments & houses (SEZ Zone 5 completely moved into Step2Zone5Sez)
+  const { townApts, townHouses } = useMemo(() => {
 
-  // SEZ Export Logistics Pad cargo containers (tight realistic stacks) + 2 customs sheds + Township low-rise blocks
-  const { sezBoxesA, sezBoxesB, sezShedPositions, sezFencePosts, townApts, townHouses } = useMemo(() => {
-    const a: [number, number, number][] = [];
-    const b: [number, number, number][] = [];
-    const blockZStarts = [-56, -48, -34, -26];
-    blockZStarts.forEach((bz, blkIdx) => {
-      for (let row = 0; row < 5; row++) {
-        const z = bz + row * 0.58;
-        for (let bay = 0; bay < 8; bay++) {
-          const x = 194.5 + bay * 1.38;
-          const tiers = ((blkIdx + row + bay) % 3) + 2;
-          for (let t = 0; t < tiers; t++) {
-            const pos: [number, number, number] = [x, 0.54 + 0.17 + t * 0.342, z];
-            if ((blkIdx + row + bay + t) % 2 === 0) a.push(pos);
-            else b.push(pos);
-          }
-        }
+    // Shared road-clearance validator so zero Township buildings ever encroach on NH-4B, SH-54, or Township streets
+    const isClearOfAllRoads = (bx: number, bz: number, padX: number, padZ: number): boolean => {
+      const margin = Math.hypot(padX, padZ) + 1.2;
+      for (const e of ROAD_EDGES) {
+        const na = ROAD_NODES[e.from];
+        const nb = ROAD_NODES[e.to];
+        if (!na || !nb) continue;
+        const vx = nb.x - na.x;
+        const vz = nb.z - na.z;
+        const lenSq = vx * vx + vz * vz;
+        const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((bx - na.x) * vx + (bz - na.z) * vz) / lenSq)) : 0;
+        const d = Math.hypot(bx - (na.x + vx * t), bz - (na.z + vz * t));
+        if (d < e.width * 0.5 + margin) return false;
       }
-    });
-
-    const fence: [number, number, number][] = [];
-    for (let x = 159; x <= 217; x += 6) {
-      fence.push([x, 0.54, -67.5], [x, 0.54, -12.5]);
-    }
-    for (let z = -64; z <= -16; z += 6) {
-      fence.push([158.5, 0.54, z], [217.5, 0.54, z]);
-    }
+      return true;
+    };
 
     const townApts: { pos: [number, number, number]; scale: [number, number, number]; rotY: number; color: string }[] = [];
-    // 12 Multi-Story JNPT Township Apartments
+    // Multi-Story JNPA Township Apartments strictly south-west of NH-4B & outside Township street easements
+    const aptColors = ['#f3efe6', '#e7dfd3', '#d8e2e8', '#ebe2d5'];
     for (let r = 0; r < 2; r++) {
       for (let c = 0; c < 6; c++) {
+        const ax = 63 + c * 9.8;
+        const az = r === 0 ? 174.0 : 216.0;
+        if (!isClearOfAllRoads(ax, az, 3.6, 2.8)) continue;
         townApts.push({
-          pos: [64 + c * 10.5, 0.54, 172 + r * 40],
-          scale: [6.8, 3.2 + ((r + c) % 2) * 1.1, 5.2],
+          pos: [ax, 0.54, az],
+          scale: [6.8, 3.3 + ((r + c) % 2) * 1.15, 5.0],
           rotY: 0,
-          color: (r + c) % 2 === 0 ? '#f1ede4' : '#e4dcd0',
+          color: aptColors[(r + c) % aptColors.length],
         });
       }
     }
@@ -402,6 +252,7 @@ export function Step2InfraBuildings({
     candidateSeeds.forEach(([x, z], idx) => {
       if (getMinCorridorDistXZ(x, z) < 16) return;
       if (sampleMainlandHillHeight(x, z) > 2.2) return;
+      if (!isClearOfAllRoads(x, z, 4.5, 4.0)) return;
       townApts.push({
         pos: [x, 0.45, z],
         scale: [7.2 + (idx % 3) * 2.0, 2.2 + (idx % 4) * 0.8, 6.2 + (idx % 2) * 2.0],
@@ -410,185 +261,544 @@ export function Step2InfraBuildings({
       });
     });
 
-    // 24 Pitched-roof Township Quarters & Villas
+    // Pitched-roof Township Quarters & Villas neatly bounded inside [62..102] x [186..202] (clear of z=182 & z=208 roads)
     const townHouses: { pos: [number, number, number]; roofCol: string }[] = [];
-    for (let r = 0; r < 4; r++) {
+    const roofColors = ['#b4533a', '#475569', '#8c3f2e', '#3f6212'];
+    for (let r = 0; r < 3; r++) {
       for (let c = 0; c < 6; c++) {
-        if (r >= 1 && r <= 2 && c >= 2 && c <= 3) continue; // Space for Township School/Hospital campus
+        if (r === 1 && c >= 2 && c <= 3) continue; // Space for Township School/Hospital campus
+        const hx = 63 + c * 8.4;
+        const hz = 187.5 + r * 7.2;
+        if (!isClearOfAllRoads(hx, hz, 2.0, 1.8)) continue;
         townHouses.push({
-          pos: [64 + c * 10.2, 0.54, 182 + r * 6.5],
-          roofCol: (r + c) % 2 === 0 ? '#a8513c' : '#475569',
+          pos: [hx, 0.54, hz],
+          roofCol: roofColors[(r + c) % roofColors.length],
         });
       }
     }
 
     return {
-      sezBoxesA: a,
-      sezBoxesB: b,
-      sezShedPositions: [
-        [176, 0.54, -50],
-        [176, 0.54, -29],
-      ] as [number, number, number][],
-      sezFencePosts: fence,
       townApts,
       townHouses,
     };
   }, []);
 
-  const tankBodyRef = useRef<THREE.InstancedMesh>(null);
-  const tankRoofRef = useRef<THREE.InstancedMesh>(null);
-  const tankRailRef = useRef<THREE.InstancedMesh>(null);
-  const tankStairRef = useRef<THREE.InstancedMesh>(null);
-  const tankerBodyRef = useRef<THREE.InstancedMesh>(null);
-  const tankerCabRef = useRef<THREE.InstancedMesh>(null);
   const parkedCarBodyRef = useRef<THREE.InstancedMesh>(null);
   const parkedCarGlassRef = useRef<THREE.InstancedMesh>(null);
+  const parkedCarWheelRef = useRef<THREE.InstancedMesh>(null);
+  const parkedCarRimRef = useRef<THREE.InstancedMesh>(null);
   const movingCarBodyRef = useRef<THREE.InstancedMesh>(null);
   const movingCarGlassRef = useRef<THREE.InstancedMesh>(null);
+  const movingCarWheelRef = useRef<THREE.InstancedMesh>(null);
+  const movingCarRimRef = useRef<THREE.InstancedMesh>(null);
+  const tollBoomRefs = useRef<(THREE.Group | null)[]>([]);
+  const tollBoomAnglesRef = useRef<number[]>([0, 0, 0, 0]);
   const palmTrunkRef = useRef<THREE.InstancedMesh>(null);
   const palmFrondRef = useRef<THREE.InstancedMesh>(null);
-  const parkedTrailerRef = useRef<THREE.InstancedMesh>(null);
-  const parkedCabRef = useRef<THREE.InstancedMesh>(null);
-  const roadZebraRef = useRef<THREE.InstancedMesh>(null);
-  const sezBoxARef = useRef<THREE.InstancedMesh>(null);
-  const sezBoxBRef = useRef<THREE.InstancedMesh>(null);
-  const sezShedWallRef = useRef<THREE.InstancedMesh>(null);
-  const sezShedRoofRef = useRef<THREE.InstancedMesh>(null);
-  const sezFenceRef = useRef<THREE.InstancedMesh>(null);
   const townBlockRef = useRef<THREE.InstancedMesh>(null);
   const townHouseWallRef = useRef<THREE.InstancedMesh>(null);
   const townHouseRoofRef = useRef<THREE.InstancedMesh>(null);
+  const townHouseGlassRef = useRef<THREE.InstancedMesh>(null);
 
+  // Galvanized Lattice-Truss Highway Gantry uprights anchored outside outer curbs (Z = 62.5)
   const gantryMetaGeo = useMemo(() => {
-    const pole = new THREE.CylinderGeometry(0.12, 0.14, 3.6, 8);
-    const board = new THREE.BoxGeometry(5.8, 1.6, 0.18);
-    const merged = buildMergedGeometry([
-      { geo: pole, pos: [-2.7, 1.8, 0] },
-      { geo: pole, pos: [2.7, 1.8, 0] },
-      { geo: board, pos: [0, 3.2, 0] },
-    ]);
-    pole.dispose();
-    board.dispose();
+    const leg = new THREE.BoxGeometry(0.11, 4.75, 0.11);
+    const trussChord = new THREE.BoxGeometry(9.8, 0.12, 0.12);
+    const trussBrace = new THREE.BoxGeometry(0.08, 0.72, 0.08);
+    const parts: GeometryPart[] = [
+      { geo: leg, pos: [-4.85, 2.38, -0.18] },
+      { geo: leg, pos: [-4.85, 2.38, 0.18] },
+      { geo: leg, pos: [4.85, 2.38, -0.18] },
+      { geo: leg, pos: [4.85, 2.38, 0.18] },
+      { geo: trussChord, pos: [0, 4.65, 0] },
+      { geo: trussChord, pos: [0, 3.35, 0] },
+    ];
+    for (let x = -4.2; x <= 4.2; x += 1.4) {
+      parts.push({ geo: trussBrace, pos: [x, 4.0, 0] });
+    }
+    const merged = buildMergedGeometry(parts);
+    leg.dispose();
+    trussChord.dispose();
+    trussBrace.dispose();
     return merged;
   }, []);
 
-  const tollBoothGeo = useMemo(() => {
-    const canopy = new THREE.BoxGeometry(7.4, 0.45, 2.8);
-    const booth = new THREE.BoxGeometry(0.55, 2.0, 1.35);
-    const merged = buildMergedGeometry([
-      { geo: canopy, pos: [0, 2.2, 0] },
-      { geo: booth, pos: [-2.4, 1.0, 0] },
-      { geo: booth, pos: [0, 1.0, 0] },
-      { geo: booth, pos: [2.4, 1.0, 0] },
-    ]);
-    canopy.dispose();
-    booth.dispose();
-    return merged;
+  // Detailed Architectural JNPA Entry Toll Gateway Geometry (5 concrete booth islands, twin columns, glazed booths & steel truss canopy)
+  const {
+    tollIslandsGeo,
+    tollBollardGeo,
+    tollSteelGeo,
+    tollCanopyTrimGeo,
+    tollGlassGeo,
+    tollConsoleGeo,
+  } = useMemo(() => {
+    const islandXs = [-5.55, -3.0, 0.0, 3.0, 5.55];
+    const boothXs = [-3.0, 0.0, 3.0];
+
+    const iParts: GeometryPart[] = [];
+    const bParts: GeometryPart[] = [];
+    const sParts: GeometryPart[] = [];
+    const cParts: GeometryPart[] = [];
+    const gParts: GeometryPart[] = [];
+    const conParts: GeometryPart[] = [];
+
+    const plinthOuter = new THREE.BoxGeometry(0.46, 0.24, 3.6);
+    const plinthInner = new THREE.BoxGeometry(0.42, 0.24, 3.6);
+    const plinthCenter = new THREE.BoxGeometry(0.74, 0.24, 3.8);
+    const bullnose = new THREE.CylinderGeometry(0.22, 0.24, 0.56, 12);
+    const col = new THREE.BoxGeometry(0.14, 2.95, 0.14);
+    const baseCol = new THREE.BoxGeometry(0.32, 0.34, 0.32);
+
+    islandXs.forEach((ix) => {
+      const geo = Math.abs(ix) < 0.1 ? plinthCenter : Math.abs(ix) > 4.0 ? plinthOuter : plinthInner;
+      iParts.push({ geo, pos: [ix, 0.12, 0] });
+      bParts.push(
+        { geo: bullnose, pos: [ix, 0.28, -1.78] },
+        { geo: bullnose, pos: [ix, 0.28, 1.78] }
+      );
+      sParts.push(
+        { geo: baseCol, pos: [ix, 0.24, -1.1] },
+        { geo: baseCol, pos: [ix, 0.24, 1.1] },
+        { geo: col, pos: [ix, 1.65, -1.1] },
+        { geo: col, pos: [ix, 1.65, 1.1] }
+      );
+    });
+
+    // Glazed FASTag Toll Booth Cabins on 3 inner islands
+    const bBase = new THREE.BoxGeometry(0.44, 0.85, 1.85);
+    const bCap = new THREE.BoxGeometry(0.54, 0.14, 2.05);
+    const bAc = new THREE.BoxGeometry(0.22, 0.24, 0.38);
+    const bGlass = new THREE.BoxGeometry(0.46, 0.88, 1.72);
+    const bConsole = new THREE.BoxGeometry(0.24, 0.26, 0.95);
+    boothXs.forEach((bx) => {
+      iParts.push({ geo: bBase, pos: [bx, 0.66, 0] });
+      sParts.push({ geo: bCap, pos: [bx, 2.02, 0] }, { geo: bAc, pos: [bx, 2.18, -0.55] });
+      gParts.push({ geo: bGlass, pos: [bx, 1.52, 0] });
+      conParts.push({ geo: bConsole, pos: [bx, 1.24, 0] });
+    });
+
+    // Sleek Cantilevered Blue-and-White Steel Truss Canopy + Overhead RFID Reader Pods
+    const canopyDeck = new THREE.BoxGeometry(12.2, 0.28, 3.0);
+    const fasciaBand = new THREE.BoxGeometry(12.3, 0.56, 3.12);
+    const rfidPod = new THREE.BoxGeometry(0.48, 0.16, 0.42);
+    const cctvDome = new THREE.SphereGeometry(0.11, 10, 8);
+    sParts.push({ geo: canopyDeck, pos: [0, 3.04, 0] });
+    cParts.push({ geo: fasciaBand, pos: [0, 3.44, 0] });
+    [-4.28, -1.5, 1.5, 4.28].forEach((lx) => {
+      sParts.push(
+        { geo: rfidPod, pos: [lx, 2.86, 0.65] },
+        { geo: cctvDome, pos: [lx + 0.45, 2.85, -0.85] }
+      );
+    });
+
+    plinthOuter.dispose();
+    plinthInner.dispose();
+    plinthCenter.dispose();
+    bullnose.dispose();
+    col.dispose();
+    baseCol.dispose();
+    bBase.dispose();
+    bCap.dispose();
+    bAc.dispose();
+    bGlass.dispose();
+    bConsole.dispose();
+    canopyDeck.dispose();
+    fasciaBand.dispose();
+    rfidPod.dispose();
+    cctvDome.dispose();
+
+    const mIslands = buildMergedGeometry(iParts);
+    const mBollard = buildMergedGeometry(bParts);
+    const mSteel = buildMergedGeometry(sParts);
+    const mTrim = buildMergedGeometry(cParts);
+    const mGlass = buildMergedGeometry(gParts);
+    const mConsole = buildMergedGeometry(conParts);
+    [iParts, bParts, sParts, cParts, gParts, conParts].forEach((arr) =>
+      arr.forEach((p) => p.geo.dispose())
+    );
+    return {
+      tollIslandsGeo: mIslands,
+      tollBollardGeo: mBollard,
+      tollSteelGeo: mSteel,
+      tollCanopyTrimGeo: mTrim,
+      tollGlassGeo: mGlass,
+      tollConsoleGeo: mConsole,
+    };
   }, []);
 
-  const zebraPositions = useMemo<[number, number, number][]>(
-    () => [
-      [33, 0.525, 18],
-      [33, 0.525, 65],
-      [33, 0.525, 71],
-      [36, 0.525, 95],
-      [39.5, 0.525, 18],
-      [39.5, 0.525, 71],
-    ],
-    []
-  );
+  // Batched static geometries for Gantry pedestals, Scanner Arch, Admin HQ, Parking Lot & Township/Zone-3 buildings (~75 meshes -> 14 draw calls)
+  const batchedInfra = useMemo(() => {
+    // 1. Gantry pedestals
+    const gBase = new THREE.BoxGeometry(0.48, 0.5, 0.62);
+    const gantryCurbsGeo = buildMergedGeometry([
+      { geo: gBase, pos: [-4.85, 0.25, 0] },
+      { geo: gBase, pos: [4.85, 0.25, 0] },
+    ]);
+    gBase.dispose();
 
-  // Passenger Cars & SUVs (Static Parked at Admin, Custom Office, Gatehouse, Township + Moving Road Cars)
-  const { parkedCars, carBodyGeo, carGlassGeo, movingCarPaths } = useMemo(() => {
-    const palette = ['#e2e8f0', '#1e293b', '#475569', '#1d4ed8', '#991b1b', '#0f766e', '#94a3b8'];
+    // 2. Drive-Through Scanner Arch
+    const scCurbBox = new THREE.BoxGeometry(0.52, 0.50, 1.55);
+    const scPostBox = new THREE.BoxGeometry(0.36, 2.8, 1.35);
+    const scTopBox = new THREE.BoxGeometry(6.1, 0.46, 1.45);
+    const scannerCurbsGeo = buildMergedGeometry([
+      { geo: scCurbBox, pos: [-2.85, 0.25, 0] },
+      { geo: scCurbBox, pos: [2.85, 0.25, 0] },
+    ]);
+    const scannerBlueGeo = buildMergedGeometry([
+      { geo: scPostBox, pos: [-2.85, 1.65, 0] },
+      { geo: scPostBox, pos: [2.85, 1.65, 0] },
+    ]);
+    const scannerYellowGeo = buildMergedGeometry([{ geo: scTopBox, pos: [0, 3.15, 0] }]);
+    scCurbBox.dispose();
+    scPostBox.dispose();
+    scTopBox.dispose();
+
+    // 3. Toll pedestal + boom arm shared geos
+    const tollPedGeo = new THREE.BoxGeometry(0.26, 0.68, 0.28);
+    const boomRed = new THREE.BoxGeometry(1.96, 0.06, 0.05);
+    const boomWhite = new THREE.BoxGeometry(0.24, 0.064, 0.054);
+    const boomCombinedRed = buildMergedGeometry([{ geo: boomRed, pos: [-0.98, 0, 0] }]);
+    const boomCombinedWhite = buildMergedGeometry([
+      { geo: boomWhite, pos: [-0.45, 0, 0] },
+      { geo: boomWhite, pos: [-1.0, 0, 0] },
+      { geo: boomWhite, pos: [-1.55, 0, 0] },
+    ]);
+    boomRed.dispose();
+    boomWhite.dispose();
+
+    // 4. Admin HQ + Parking Lot (local coordinates relative to [52, 0.48, 82], rotY = -0.22)
+    const hqWhiteParts: GeometryPart[] = [];
+    const hqBlueParts: GeometryPart[] = [];
+    const hqGlassParts: GeometryPart[] = [];
+    const hqMetalParts: GeometryPart[] = [];
+    const hqFlagParts: GeometryPart[] = [];
+
+    const mainWing = new THREE.BoxGeometry(13.6, 3.3, 5.2);
+    const sideWing = new THREE.BoxGeometry(3.6, 2.3, 4.4);
+    const hvacA = new THREE.BoxGeometry(4.2, 0.55, 1.8);
+    const hvacB = new THREE.BoxGeometry(2.2, 0.42, 1.4);
+    const cornice = new THREE.BoxGeometry(14.0, 0.18, 5.6);
+    const portico = new THREE.BoxGeometry(5.4, 0.14, 1.9);
+    const wingGlass = new THREE.BoxGeometry(3.66, 0.36, 4.46);
+    const mainGlass = new THREE.BoxGeometry(13.68, 0.42, 5.26);
+    const portCol = new THREE.CylinderGeometry(0.09, 0.09, 0.84, 8);
+    const pole = new THREE.CylinderGeometry(0.04, 0.06, 3.6, 8);
+    const flagPl = new THREE.BoxGeometry(0.72, 0.42, 0.04);
+
+    hqWhiteParts.push(
+      { geo: mainWing, pos: [0.4, 1.85, -0.4] },
+      { geo: hvacB, pos: [3.2, 3.78, -0.5] }
+    );
+    hqBlueParts.push(
+      { geo: cornice, pos: [0.4, 3.55, -0.4] },
+      { geo: portico, pos: [0.4, 0.85, 2.85] }
+    );
+    [-7.2, 8.0].forEach((wx) => {
+      hqWhiteParts.push({ geo: sideWing, pos: [wx, 1.35, -0.2] });
+      [0.4, 1.15, 1.9].forEach((wy) => {
+        hqGlassParts.push({ geo: wingGlass, pos: [wx, 1.35 + wy - 1.15, -0.2] });
+      });
+    });
+    [0.9, 1.75, 2.6].forEach((wy) => {
+      hqGlassParts.push({ geo: mainGlass, pos: [0.4, wy, -0.4] });
+    });
+    hqMetalParts.push(
+      { geo: hvacA, pos: [-1.5, 3.85, -0.5] },
+      { geo: portCol, pos: [-1.9, 0.42, 3.65] },
+      { geo: portCol, pos: [2.7, 0.42, 3.65] }
+    );
+    [-1.4, 0.4, 2.2].forEach((fx, fi) => {
+      hqMetalParts.push({ geo: pole, pos: [fx, 2.0, 4.4] });
+      if (fi === 1) {
+        hqFlagParts.push({ geo: flagPl, pos: [fx + 0.38, 3.48, 4.4] });
+      } else {
+        hqBlueParts.push({ geo: flagPl, pos: [fx + 0.38, 3.48, 4.4] });
+      }
+    });
+
+    const hedge = new THREE.BoxGeometry(2.4, 0.36, 0.65);
+    const lawn = new THREE.PlaneGeometry(18.8, 2.8);
+    const curbH = new THREE.BoxGeometry(18.4, 0.09, 0.22);
+    const curbV = new THREE.BoxGeometry(0.22, 0.09, 9.2);
+    const adaBay = new THREE.PlaneGeometry(1.6, 2.1);
+    const stallLine = new THREE.PlaneGeometry(0.10, 2.3);
+    const wheelStop = new THREE.BoxGeometry(1.25, 0.06, 0.12);
+    const yellowAisle = new THREE.PlaneGeometry(15.5, 0.14);
+
+    const lotGreenGeo = buildMergedGeometry([
+      { geo: lawn, pos: [0.4, 0.05, 5.6], rot: [-Math.PI / 2, 0, 0] },
+      ...[-8.4, -3.8, 4.6, 9.2].map((hx) => ({ geo: hedge, pos: [hx, 0.26, 5.6] as [number, number, number] })),
+    ]);
+    const lotCurbGeo = buildMergedGeometry([
+      { geo: curbH, pos: [0.4, 0.11, 6.82] },
+      { geo: curbH, pos: [0.4, 0.11, 15.98] },
+      { geo: curbV, pos: [9.52, 0.11, 11.4] },
+    ]);
+    const lotAdaGeo = buildMergedGeometry(
+      [-6.0, -4.0].map((bx) => ({
+        geo: adaBay,
+        pos: [bx, 0.086, 8.8] as [number, number, number],
+        rot: [-Math.PI / 2, 0, 0] as [number, number, number],
+      }))
+    );
+    const lotWhiteParts: GeometryPart[] = [];
+    const lotWheelParts: GeometryPart[] = [];
+    [-7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 7.0].forEach((sx) => {
+      lotWhiteParts.push(
+        { geo: stallLine, pos: [sx, 0.088, 8.8], rot: [-Math.PI / 2, 0, 0] },
+        { geo: stallLine, pos: [sx, 0.088, 13.6], rot: [-Math.PI / 2, 0, 0] }
+      );
+      if (sx < 7.0) {
+        lotWheelParts.push(
+          { geo: wheelStop, pos: [sx + 1.0, 0.10, 7.55] },
+          { geo: wheelStop, pos: [sx + 1.0, 0.10, 14.85] }
+        );
+      }
+    });
+    const lotWhiteGeo = buildMergedGeometry(lotWhiteParts);
+    const lotWheelGeo = buildMergedGeometry(lotWheelParts);
+    const lotYellowGeo = buildMergedGeometry([
+      { geo: yellowAisle, pos: [0.4, 0.088, 11.2], rot: [-Math.PI / 2, 0, 0] },
+    ]);
+
+    const hqWhiteGeo = buildMergedGeometry(hqWhiteParts);
+    const hqBlueGeo = buildMergedGeometry(hqBlueParts);
+    const hqGlassGeo = buildMergedGeometry(hqGlassParts);
+    const hqMetalGeo = buildMergedGeometry(hqMetalParts);
+    const hqOrangeFlagGeo = buildMergedGeometry(hqFlagParts);
+
+    [
+      mainWing, sideWing, hvacA, hvacB, cornice, portico, wingGlass, mainGlass,
+      portCol, pole, flagPl, hedge, lawn, curbH, curbV, adaBay, stallLine, wheelStop, yellowAisle,
+    ].forEach((g) => g.dispose());
+
+    // 5. Batched SEZ & Township civic buildings (Zone 3 facilities moved cleanly into Step2TankFarm)
+    const bWhite: GeometryPart[] = [];
+    const bBlue: GeometryPart[] = [];
+    const bRed: GeometryPart[] = [];
+    const bGlass: GeometryPart[] = [];
+
+    const schWall = new THREE.BoxGeometry(7.2, 2.4, 5.2);
+    const schRoof = new THREE.BoxGeometry(7.6, 0.18, 5.6);
+    const schGlass = new THREE.BoxGeometry(7.26, 0.56, 5.26);
+    const hospWall = new THREE.BoxGeometry(7.6, 2.7, 5.4);
+    const hospGlass = new THREE.BoxGeometry(7.66, 0.52, 5.46);
+    const hospCrossA = new THREE.BoxGeometry(2.2, 0.14, 0.7);
+    const hospCrossB = new THREE.BoxGeometry(0.7, 0.14, 2.2);
+
+    bWhite.push(
+      { geo: schWall, pos: [77, 1.74, 194.5] },
+      { geo: hospWall, pos: [87.5, 1.89, 194.5] }
+    );
+    bGlass.push(
+      { geo: schGlass, pos: [77, 2.02, 194.5] },
+      { geo: hospGlass, pos: [87.5, 1.56, 194.5] },
+      { geo: hospGlass, pos: [87.5, 2.42, 194.5] }
+    );
+    bBlue.push({ geo: schRoof, pos: [77, 3.02, 194.5] });
+    bRed.push(
+      { geo: hospCrossA, pos: [87.5, 3.32, 194.5] },
+      { geo: hospCrossB, pos: [87.5, 3.32, 194.5] }
+    );
+    const zoneWhiteGeo = buildMergedGeometry(bWhite);
+    const zoneBlueGeo = buildMergedGeometry(bBlue);
+    const zoneRedGeo = buildMergedGeometry(bRed);
+    const zoneGlassGeo = buildMergedGeometry(bGlass);
+    const pondA = new THREE.CircleGeometry(6.4, 20);
+    const pondB = new THREE.CircleGeometry(5.4, 20);
+    const ecoPondsGeo = buildMergedGeometry([
+      { geo: pondA, pos: [232, 0.50, -46], rot: [-Math.PI / 2, 0, 0] },
+      { geo: pondB, pos: [232, 0.50, -26], rot: [-Math.PI / 2, 0, 0] },
+    ]);
+    [
+      schWall, schRoof, schGlass, hospWall, hospGlass, hospCrossA, hospCrossB, pondA, pondB,
+    ].forEach((g) => g.dispose());
+
+    return {
+      gantryCurbsGeo,
+      scannerCurbsGeo,
+      scannerBlueGeo,
+      scannerYellowGeo,
+      tollPedGeo,
+      boomCombinedRed,
+      boomCombinedWhite,
+      hqWhiteGeo,
+      hqBlueGeo,
+      hqGlassGeo,
+      hqMetalGeo,
+      hqOrangeFlagGeo,
+      lotGreenGeo,
+      lotCurbGeo,
+      lotAdaGeo,
+      lotWhiteGeo,
+      lotWheelGeo,
+      lotYellowGeo,
+      zoneWhiteGeo,
+      zoneBlueGeo,
+      zoneRedGeo,
+      zoneGlassGeo,
+      ecoPondsGeo,
+    };
+  }, []);
+
+  // Passenger Cars & SUVs (Sculpted Multi-Part Mesh: Hood/Trunk Body + Bumpers + Tinted Wrap Glass + 4 Rubber Tires + Alloy Rims)
+  const { parkedCars, carBodyGeo, carGlassGeo, carWheelsGeo, carRimsGeo, movingCarPaths } = useMemo(() => {
+    const palette = ['#e2e8f0', '#cbd5e1', '#1e293b', '#334155', '#1d4ed8', '#991b1b', '#0f766e'];
     const cars: { pos: [number, number, number]; rotY: number; suv: boolean; color: string }[] = [
-      // Admin Plaza staff parking
-      { pos: [44.2, 0.56, 86.2], rotY: 0, suv: false, color: palette[0] },
-      { pos: [46.0, 0.56, 86.2], rotY: 0, suv: true, color: palette[1] },
-      { pos: [47.8, 0.56, 86.2], rotY: 0, suv: false, color: palette[3] },
-      { pos: [49.6, 0.56, 86.2], rotY: 0, suv: true, color: palette[4] },
-      { pos: [51.4, 0.56, 86.2], rotY: 0, suv: false, color: palette[2] },
-      { pos: [53.2, 0.56, 86.2], rotY: 0, suv: false, color: palette[6] },
-      // Custom Office & Gatehouse
-      { pos: [83.2, 0.50, -11.2], rotY: Math.PI / 2, suv: true, color: palette[0] },
-      { pos: [85.2, 0.50, -11.2], rotY: Math.PI / 2, suv: false, color: palette[1] },
-      { pos: [87.2, 0.50, -11.2], rotY: Math.PI / 2, suv: false, color: palette[5] },
-      { pos: [35.5, 0.49, 100.5], rotY: -0.4, suv: true, color: palette[0] },
-      // Township parking bays along 178 & 206 avenues
-      ...[66, 74, 82, 92, 102, 110].map((tx, idx) => ({
-        pos: [tx, 0.54, 175.4] as [number, number, number],
+      // Paved JNPA Admin Forecourt Parking Stalls (aligned cleanly inside unified #3b3f45 parking lot)
+      ...[0, 1, 2, 3, 4, 5, 6].map((idx) => {
+        const lx = -6.0 + idx * 2.0;
+        const lz = 8.8;
+        const c = Math.cos(-0.22);
+        const s = Math.sin(-0.22);
+        return {
+          pos: [52 + lx * c + lz * s, 0.56, 82 - lx * s + lz * c] as [number, number, number],
+          rotY: -0.22,
+          suv: idx % 2 === 1,
+          color: palette[idx % palette.length],
+        };
+      }),
+      ...[0, 1, 2, 3, 4, 5, 6].map((idx) => {
+        const lx = -6.0 + idx * 2.0;
+        const lz = 13.6;
+        const c = Math.cos(-0.22);
+        const s = Math.sin(-0.22);
+        return {
+          pos: [52 + lx * c + lz * s, 0.56, 82 - lx * s + lz * c] as [number, number, number],
+          rotY: -0.22 + Math.PI,
+          suv: idx % 3 === 0,
+          color: palette[(idx + 2) % palette.length],
+        };
+      }),
+      // Relocated Customs & PESO Office front paved parking bays (strictly on paved Z=-8.5 apron north of [105,-4.5])
+      { pos: [102.6, 0.56, -8.5], rotY: 0, suv: true, color: palette[0] },
+      { pos: [105.0, 0.56, -8.5], rotY: 0, suv: false, color: palette[2] },
+      { pos: [107.4, 0.56, -8.5], rotY: 0, suv: false, color: palette[6] },
+      // Township parking bays neatly along 182 & 208 streets
+      ...[66, 74, 82, 92].map((tx, idx) => ({
+        pos: [tx, 0.55, 179.4] as [number, number, number],
         rotY: Math.PI / 2,
         suv: idx % 2 === 0,
         color: palette[(idx + 2) % palette.length],
       })),
-      ...[68, 78, 96, 106].map((tx, idx) => ({
-        pos: [tx, 0.54, 203.4] as [number, number, number],
+      ...[68, 78, 92, 100].map((tx, idx) => ({
+        pos: [tx, 0.55, 205.2] as [number, number, number],
         rotY: Math.PI / 2,
         suv: idx % 3 === 0,
         color: palette[(idx + 4) % palette.length],
       })),
     ];
 
-    const lower = new THREE.BoxGeometry(0.46, 0.24, 1.02);
-    const cab = new THREE.BoxGeometry(0.40, 0.19, 0.56);
+    const lowerBody = new THREE.BoxGeometry(0.48, 0.16, 1.08);
+    const hoodSlope = new THREE.BoxGeometry(0.45, 0.08, 0.34);
+    const cabinRoof = new THREE.BoxGeometry(0.41, 0.08, 0.52);
+    const bumper = new THREE.BoxGeometry(0.50, 0.06, 0.06);
+    const mirror = new THREE.BoxGeometry(0.05, 0.04, 0.06);
     const body = buildMergedGeometry([
-      { geo: lower, pos: [0, 0.16, 0] },
-      { geo: cab, pos: [0, 0.36, -0.06] },
+      { geo: lowerBody, pos: [0, 0.15, 0] },
+      { geo: hoodSlope, pos: [0, 0.24, 0.31], rot: [0.16, 0, 0] },
+      { geo: cabinRoof, pos: [0, 0.39, -0.05] },
+      { geo: bumper, pos: [0, 0.10, 0.54] },
+      { geo: bumper, pos: [0, 0.10, -0.54] },
+      { geo: mirror, pos: [-0.26, 0.28, 0.14] },
+      { geo: mirror, pos: [0.26, 0.28, 0.14] },
     ]);
-    lower.dispose();
-    cab.dispose();
+    lowerBody.dispose();
+    hoodSlope.dispose();
+    cabinRoof.dispose();
+    bumper.dispose();
+    mirror.dispose();
 
-    const glass = new THREE.BoxGeometry(0.415, 0.14, 0.52);
-    glass.translate(0, 0.35, -0.06);
+    const glass = new THREE.BoxGeometry(0.40, 0.13, 0.54);
+    glass.translate(0, 0.32, -0.05);
+
+    const wheel = new THREE.CylinderGeometry(0.085, 0.085, 0.07, 12);
+    const wheelsGeo = buildMergedGeometry([
+      { geo: wheel, pos: [-0.23, 0.085, 0.32], rot: [0, 0, Math.PI / 2] },
+      { geo: wheel, pos: [0.23, 0.085, 0.32], rot: [0, 0, Math.PI / 2] },
+      { geo: wheel, pos: [-0.23, 0.085, -0.32], rot: [0, 0, Math.PI / 2] },
+      { geo: wheel, pos: [0.23, 0.085, -0.32], rot: [0, 0, Math.PI / 2] },
+    ]);
+    wheel.dispose();
+
+    const rim = new THREE.CylinderGeometry(0.052, 0.052, 0.076, 10);
+    const rimsGeo = buildMergedGeometry([
+      { geo: rim, pos: [-0.23, 0.085, 0.32], rot: [0, 0, Math.PI / 2] },
+      { geo: rim, pos: [0.23, 0.085, 0.32], rot: [0, 0, Math.PI / 2] },
+      { geo: rim, pos: [-0.23, 0.085, -0.32], rot: [0, 0, Math.PI / 2] },
+      { geo: rim, pos: [0.23, 0.085, -0.32], rot: [0, 0, Math.PI / 2] },
+    ]);
+    rim.dispose();
 
     const curves = [
-      // 1. NH-4B <-> Divided Main Blvd piecewise-filleted lane corridor
+      // 1. NH-4B <-> Divided 4-Lane Arterial Highway piecewise-filleted lane corridor
       new PiecewiseFilletPath(
         [
-          [165, 0.525, 200.8],
-          [73.2, 0.525, 134.8],
-          [46.2, 0.525, 113.0],
-          [34.5, 0.525, 97.5],
-          [34.5, 0.525, 18.0],
-          [39.5, 0.525, 18.0],
-          [39.5, 0.525, 65.0],
-          [31.5, 0.525, 65.0],
-          [31.5, 0.525, 98.5],
-          [44.0, 0.525, 114.8],
-          [70.8, 0.525, 137.2],
-          [163.5, 0.525, 203.2],
+          [165, ROAD_SURFACE_Y, 200.8],
+          [73.2, ROAD_SURFACE_Y, 134.8],
+          [46.2, ROAD_SURFACE_Y, 113.0],
+          [34.8, ROAD_SURFACE_Y, 96.0],
+          [34.8, ROAD_SURFACE_Y, 17.5],
+          [39.8, ROAD_SURFACE_Y, 17.5],
+          [39.8, ROAD_SURFACE_Y, 68.0],
+          [30.4, ROAD_SURFACE_Y, 68.0],
+          [30.4, ROAD_SURFACE_Y, 96.0],
+          [44.0, ROAD_SURFACE_Y, 114.8],
+          [70.8, ROAD_SURFACE_Y, 137.2],
+          [163.5, ROAD_SURFACE_Y, 203.2],
         ],
         true,
-        1.5,
-        0.525
+        2.25,
+        ROAD_SURFACE_Y
       ),
-      // 2. SH-54 <-> Connected Township East/North/South Street Grid (piecewise-filleted)
+      // 2. SH-54 Foreground Entrance Road <-> T-Junction <-> Curved Township Streets
       new PiecewiseFilletPath(
         [
-          [45.0, 0.525, 114.0],
-          [41.0, 0.525, 168.0],
-          [40.0, 0.525, 178.0],
-          [122.0, 0.525, 178.0],
-          [122.0, 0.525, 206.0],
-          [37.0, 0.525, 206.0],
-          [39.0, 0.525, 168.0],
-          [44.0, 0.525, 114.0],
+          [45.0, ROAD_SURFACE_Y, 114.0],
+          [41.1, ROAD_SURFACE_Y, 168.0],
+          [38.7, ROAD_SURFACE_Y, 182.0],
+          [96.0, ROAD_SURFACE_Y, 182.0],
+          [112.0, ROAD_SURFACE_Y, 193.0],
+          [108.0, ROAD_SURFACE_Y, 208.0],
+          [36.5, ROAD_SURFACE_Y, 208.0],
+          [38.8, ROAD_SURFACE_Y, 168.0],
+          [43.8, ROAD_SURFACE_Y, 114.0],
         ],
         true,
-        1.4,
-        0.525
+        2.2,
+        ROAD_SURFACE_Y
       ),
-      // 3. SEZ Logistics Perimeter Rectangular Grid strictly along SEZ paved asphalt
+      // 3. Elevated ROB (Z=66.5) <-> Zone 3 Outer Perimeter Road <-> SEZ Logistics Loop (strictly outside Hazmat dyke gate!)
       new PiecewiseFilletPath(
         [
-          [164, 0.57, -15],
-          [212, 0.57, -15],
-          [212, 0.57, -62],
-          [164, 0.57, -62],
+          [40.2, ROAD_SURFACE_Y, 66.5],
+          [43.0, ROAD_SURFACE_Y, 66.5],
+          [59.0, ROB_DECK_Y + 0.02, 66.5],
+          [83.0, ROB_DECK_Y + 0.02, 66.5],
+          [98.5, ROAD_SURFACE_Y, 66.5],
+          [95.5, ROAD_SURFACE_Y, 34.0],
+          [93.5, ROAD_SURFACE_Y, 6.0],
+          [93.5, ROAD_SURFACE_Y, -13.5],
+          [164.0, ROAD_SURFACE_Y, -15.0],
+          [212.0, ROAD_SURFACE_Y, -15.0],
+          [212.0, ROAD_SURFACE_Y, -62.0],
+          [164.0, ROAD_SURFACE_Y, -62.0],
+          [164.0, ROAD_SURFACE_Y, -15.0],
+          [93.5, ROAD_SURFACE_Y, -13.5],
+          [93.5, ROAD_SURFACE_Y, 6.0],
+          [95.5, ROAD_SURFACE_Y, 34.0],
+          [98.5, ROAD_SURFACE_Y, 66.5],
+          [83.0, ROB_DECK_Y + 0.02, 66.5],
+          [59.0, ROB_DECK_Y + 0.02, 66.5],
+          [43.0, ROAD_SURFACE_Y, 66.5],
+          [39.2, ROAD_SURFACE_Y, 66.5],
+          [39.2, ROAD_SURFACE_Y, 94.0],
+          [34.8, ROAD_SURFACE_Y, 94.0],
+          [34.8, ROAD_SURFACE_Y, 66.5],
         ],
         true,
-        1.6,
-        0.57
+        6.0,
+        ROAD_SURFACE_Y
       ),
     ];
 
@@ -596,13 +806,15 @@ export function Step2InfraBuildings({
       parkedCars: cars,
       carBodyGeo: body,
       carGlassGeo: glass,
+      carWheelsGeo: wheelsGeo,
+      carRimsGeo: rimsGeo,
       movingCarPaths: [
-        { curve: curves[0], offset: 0.05, speed: 0.0085, suv: true, color: '#e2e8f0' },
+        { curve: curves[0], offset: 0.05, speed: 0.0085, suv: true, color: '#f8fafc' }, // Port Security Patrol SUV
         { curve: curves[0], offset: 0.52, speed: 0.0092, suv: false, color: '#1d4ed8' },
-        { curve: curves[1], offset: 0.18, speed: 0.0115, suv: false, color: '#991b1b' },
-        { curve: curves[1], offset: 0.68, speed: 0.0105, suv: true, color: '#334155' },
+        { curve: curves[1], offset: 0.18, speed: 0.0105, suv: false, color: '#991b1b' },
+        { curve: curves[1], offset: 0.68, speed: 0.0105, suv: true, color: '#f8fafc' }, // Township Security SUV
         { curve: curves[2], offset: 0.12, speed: 0.010, suv: true, color: '#0f766e' },
-        { curve: curves[2], offset: 0.62, speed: 0.0095, suv: false, color: '#f8fafc' },
+        { curve: curves[2], offset: 0.62, speed: 0.0095, suv: false, color: '#cbd5e1' },
       ],
     };
   }, []);
@@ -610,70 +822,6 @@ export function Step2InfraBuildings({
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
-
-    if (tankBodyRef.current && tankRoofRef.current) {
-      tanks.forEach((tk, i) => {
-        dummy.position.set(tk.x, 0.5 + tk.h * 0.5, tk.z);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(tk.r, tk.h, tk.r);
-        dummy.updateMatrix();
-        tankBodyRef.current!.setMatrixAt(i, dummy.matrix);
-        col.set(tk.silver ? '#cbd5e1' : '#f1f5f9');
-        tankBodyRef.current!.setColorAt(i, col);
-
-        dummy.position.set(tk.x, 0.5 + tk.h + 0.25, tk.z);
-        dummy.scale.set(tk.r * 1.03, 0.5, tk.r * 1.03);
-        dummy.updateMatrix();
-        tankRoofRef.current!.setMatrixAt(i, dummy.matrix);
-
-        if (tankRailRef.current) {
-          dummy.position.set(tk.x, 0.5 + tk.h + 0.12, tk.z);
-          dummy.rotation.set(Math.PI / 2, 0, 0);
-          dummy.scale.set(tk.r * 0.94, tk.r * 0.94, 1);
-          dummy.updateMatrix();
-          tankRailRef.current.setMatrixAt(i, dummy.matrix);
-        }
-        if (tankStairRef.current) {
-          dummy.position.set(tk.x + tk.r * 0.98, 0.5 + tk.h * 0.5, tk.z);
-          dummy.rotation.set(0, 0, -0.22);
-          dummy.scale.set(1, tk.h * 1.02, 1);
-          dummy.updateMatrix();
-          tankStairRef.current.setMatrixAt(i, dummy.matrix);
-        }
-      });
-      tankBodyRef.current.instanceMatrix.needsUpdate = true;
-      if (tankBodyRef.current.instanceColor) tankBodyRef.current.instanceColor.needsUpdate = true;
-      tankBodyRef.current.matrixAutoUpdate = false;
-      tankRoofRef.current.instanceMatrix.needsUpdate = true;
-      tankRoofRef.current.matrixAutoUpdate = false;
-      if (tankRailRef.current) {
-        tankRailRef.current.instanceMatrix.needsUpdate = true;
-        tankRailRef.current.matrixAutoUpdate = false;
-      }
-      if (tankStairRef.current) {
-        tankStairRef.current.instanceMatrix.needsUpdate = true;
-        tankStairRef.current.matrixAutoUpdate = false;
-      }
-    }
-
-    if (tankerBodyRef.current && tankerCabRef.current) {
-      tankerPositions.forEach((p, i) => {
-        dummy.position.set(p[0], p[1] + 0.48, p[2]);
-        dummy.rotation.set(Math.PI / 2, 0, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        tankerBodyRef.current!.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(p[0], p[1] + 0.44, p[2] + 1.35);
-        dummy.rotation.set(0, 0, 0);
-        dummy.updateMatrix();
-        tankerCabRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      tankerBodyRef.current.instanceMatrix.needsUpdate = true;
-      tankerBodyRef.current.matrixAutoUpdate = false;
-      tankerCabRef.current.instanceMatrix.needsUpdate = true;
-      tankerCabRef.current.matrixAutoUpdate = false;
-    }
 
     if (parkedCarBodyRef.current && parkedCarGlassRef.current) {
       parkedCars.forEach((car, i) => {
@@ -683,6 +831,8 @@ export function Step2InfraBuildings({
         dummy.updateMatrix();
         parkedCarBodyRef.current!.setMatrixAt(i, dummy.matrix);
         parkedCarGlassRef.current!.setMatrixAt(i, dummy.matrix);
+        parkedCarWheelRef.current?.setMatrixAt(i, dummy.matrix);
+        parkedCarRimRef.current?.setMatrixAt(i, dummy.matrix);
         col.set(car.color);
         parkedCarBodyRef.current!.setColorAt(i, col);
       });
@@ -691,6 +841,14 @@ export function Step2InfraBuildings({
       parkedCarBodyRef.current.matrixAutoUpdate = false;
       parkedCarGlassRef.current.instanceMatrix.needsUpdate = true;
       parkedCarGlassRef.current.matrixAutoUpdate = false;
+      if (parkedCarWheelRef.current) {
+        parkedCarWheelRef.current.instanceMatrix.needsUpdate = true;
+        parkedCarWheelRef.current.matrixAutoUpdate = false;
+      }
+      if (parkedCarRimRef.current) {
+        parkedCarRimRef.current.instanceMatrix.needsUpdate = true;
+        parkedCarRimRef.current.matrixAutoUpdate = false;
+      }
     }
 
     if (movingCarBodyRef.current) {
@@ -719,90 +877,6 @@ export function Step2InfraBuildings({
       palmFrondRef.current.matrixAutoUpdate = false;
     }
 
-    if (parkedTrailerRef.current && parkedCabRef.current) {
-      parkedTrucks.forEach((p, i) => {
-        dummy.position.set(p[0], p[1] + 0.45, p[2] - 0.3);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        parkedTrailerRef.current!.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(p[0], p[1] + 0.42, p[2] + 1.15);
-        dummy.updateMatrix();
-        parkedCabRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      parkedTrailerRef.current.instanceMatrix.needsUpdate = true;
-      parkedTrailerRef.current.matrixAutoUpdate = false;
-      parkedCabRef.current.instanceMatrix.needsUpdate = true;
-      parkedCabRef.current.matrixAutoUpdate = false;
-    }
-
-    if (roadZebraRef.current) {
-      zebraPositions.forEach((p, i) => {
-        dummy.position.set(...p);
-        dummy.rotation.set(-Math.PI / 2, 0, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        roadZebraRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      roadZebraRef.current.instanceMatrix.needsUpdate = true;
-      roadZebraRef.current.matrixAutoUpdate = false;
-    }
-
-    if (sezBoxARef.current) {
-      sezBoxesA.forEach((p, i) => {
-        dummy.position.set(...p);
-        dummy.rotation.set(0, Math.PI / 2, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        sezBoxARef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      sezBoxARef.current.instanceMatrix.needsUpdate = true;
-      sezBoxARef.current.matrixAutoUpdate = false;
-    }
-
-    if (sezBoxBRef.current) {
-      sezBoxesB.forEach((p, i) => {
-        dummy.position.set(...p);
-        dummy.rotation.set(0, Math.PI / 2, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        sezBoxBRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      sezBoxBRef.current.instanceMatrix.needsUpdate = true;
-      sezBoxBRef.current.matrixAutoUpdate = false;
-    }
-
-    if (sezShedWallRef.current && sezShedRoofRef.current) {
-      sezShedPositions.forEach((p, i) => {
-        dummy.position.set(p[0], p[1] + 1.0, p[2]);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        sezShedWallRef.current!.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(p[0], p[1] + 2.1, p[2]);
-        dummy.updateMatrix();
-        sezShedRoofRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      sezShedWallRef.current.instanceMatrix.needsUpdate = true;
-      sezShedWallRef.current.matrixAutoUpdate = false;
-      sezShedRoofRef.current.instanceMatrix.needsUpdate = true;
-      sezShedRoofRef.current.matrixAutoUpdate = false;
-    }
-
-    if (sezFenceRef.current) {
-      sezFencePosts.forEach((p, i) => {
-        dummy.position.set(p[0], p[1] + 0.45, p[2]);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        sezFenceRef.current!.setMatrixAt(i, dummy.matrix);
-      });
-      sezFenceRef.current.instanceMatrix.needsUpdate = true;
-      sezFenceRef.current.matrixAutoUpdate = false;
-    }
-
     if (townBlockRef.current) {
       townApts.forEach((b, i) => {
         dummy.position.set(b.pos[0], b.pos[1] + b.scale[1] * 0.5, b.pos[2]);
@@ -826,6 +900,12 @@ export function Step2InfraBuildings({
         dummy.updateMatrix();
         townHouseWallRef.current!.setMatrixAt(i, dummy.matrix);
 
+        if (townHouseGlassRef.current) {
+          dummy.position.set(h.pos[0], h.pos[1] + 0.72, h.pos[2]);
+          dummy.updateMatrix();
+          townHouseGlassRef.current.setMatrixAt(i, dummy.matrix);
+        }
+
         dummy.position.set(h.pos[0], h.pos[1] + 1.52, h.pos[2]);
         dummy.rotation.set(0, Math.PI / 4, 0);
         dummy.updateMatrix();
@@ -835,47 +915,92 @@ export function Step2InfraBuildings({
       });
       townHouseWallRef.current.instanceMatrix.needsUpdate = true;
       townHouseWallRef.current.matrixAutoUpdate = false;
+      if (townHouseGlassRef.current) {
+        townHouseGlassRef.current.instanceMatrix.needsUpdate = true;
+        townHouseGlassRef.current.matrixAutoUpdate = false;
+      }
       townHouseRoofRef.current.instanceMatrix.needsUpdate = true;
       if (townHouseRoofRef.current.instanceColor) townHouseRoofRef.current.instanceColor.needsUpdate = true;
       townHouseRoofRef.current.matrixAutoUpdate = false;
     }
   }, [
-    tanks,
     palmPositions,
-    parkedTrucks,
-    zebraPositions,
-    sezBoxesA,
-    sezBoxesB,
-    sezShedPositions,
-    sezFencePosts,
     townApts,
     townHouses,
-    tankerPositions,
     parkedCars,
     movingCarPaths,
   ]);
 
-  useFrame((state) => {
-    if (!movingCarBodyRef.current || !movingCarGlassRef.current) return;
-    const t = state.clock.getElapsedTime();
-    for (let i = 0; i < movingCarPaths.length; i++) {
-      const mc = movingCarPaths[i];
-      const u = (mc.offset + t * mc.speed) % 1;
-      mc.curve.sampleAt(u, _carPos, _carTan);
-      _carDummy.position.set(_carPos.x, _carPos.y, _carPos.z);
-      _carDummy.rotation.set(0, Math.atan2(_carTan.x, _carTan.z), 0);
-      _carDummy.scale.set(1, mc.suv ? 1.24 : 1.0, mc.suv ? 1.12 : 1.0);
-      _carDummy.updateMatrix();
-      movingCarBodyRef.current.setMatrixAt(i, _carDummy.matrix);
-      movingCarGlassRef.current.setMatrixAt(i, _carDummy.matrix);
+  const carSimTimeRef = useRef(0);
+
+  useFrame((_, rawDelta) => {
+    const { simPaused, simSpeed } = usePortStore.getState();
+    const dt = simPaused ? 0 : Math.min(rawDelta, 0.05) * simSpeed;
+    carSimTimeRef.current += dt;
+    const t = carSimTimeRef.current;
+
+    // Moving cars + detect any car nearing Toll Gateway lanes
+    const tollLaneOpen = [false, false, false, false];
+    const tollLaneXs = [-4.28, -1.5, 1.5, 4.28];
+    const tollCx = 38.8;
+    const tollCz = 105.0;
+    const tCy = Math.cos(0.6032);
+    const tSy = Math.sin(0.6032);
+
+    const checkTollVehicle = (wx: number, wz: number) => {
+      const dx = wx - tollCx;
+      const dz = wz - tollCz;
+      // Rotate into Toll local coords (rotY = +0.6032 -> inverse rotY = -0.6032)
+      const lx = dx * tCy - dz * tSy;
+      const lz = dx * tSy + dz * tCy;
+      if (Math.abs(lz) < 7.5 && Math.abs(lx) < 6.2) {
+        for (let l = 0; l < 4; l++) {
+          if (Math.abs(lx - tollLaneXs[l]) < 1.65) tollLaneOpen[l] = true;
+        }
+      }
+    };
+
+    if (movingCarBodyRef.current && movingCarGlassRef.current) {
+      for (let i = 0; i < movingCarPaths.length; i++) {
+        const mc = movingCarPaths[i];
+        const u = (mc.offset + t * mc.speed) % 1;
+        mc.curve.sampleAt(u, _carPos, _carTan);
+        checkTollVehicle(_carPos.x, _carPos.z);
+        _carDummy.position.set(_carPos.x, _carPos.y, _carPos.z);
+        _carDummy.rotation.set(0, Math.atan2(_carTan.x, _carTan.z), 0);
+        _carDummy.scale.set(1, mc.suv ? 1.24 : 1.0, mc.suv ? 1.12 : 1.0);
+        _carDummy.updateMatrix();
+        movingCarBodyRef.current.setMatrixAt(i, _carDummy.matrix);
+        movingCarGlassRef.current.setMatrixAt(i, _carDummy.matrix);
+        movingCarWheelRef.current?.setMatrixAt(i, _carDummy.matrix);
+        movingCarRimRef.current?.setMatrixAt(i, _carDummy.matrix);
+      }
+      movingCarBodyRef.current.instanceMatrix.needsUpdate = true;
+      movingCarGlassRef.current.instanceMatrix.needsUpdate = true;
+      if (movingCarWheelRef.current) movingCarWheelRef.current.instanceMatrix.needsUpdate = true;
+      if (movingCarRimRef.current) movingCarRimRef.current.instanceMatrix.needsUpdate = true;
     }
-    movingCarBodyRef.current.instanceMatrix.needsUpdate = true;
-    movingCarGlassRef.current.instanceMatrix.needsUpdate = true;
+
+    for (let k = 0; k < truckAgents.length; k++) {
+      const tr = truckAgents[k];
+      if (Math.abs(tr.z - tollCz) < 11) checkTollVehicle(tr.x, tr.z);
+    }
+
+    for (let l = 0; l < 4; l++) {
+      const targetAng = tollLaneOpen[l] ? 1.25 : 0.0;
+      tollBoomAnglesRef.current[l] = THREE.MathUtils.lerp(
+        tollBoomAnglesRef.current[l],
+        targetAng,
+        Math.min(1, dt * 7.0)
+      );
+      const grp = tollBoomRefs.current[l];
+      if (grp) grp.rotation.z = tollBoomAnglesRef.current[l];
+    }
   });
 
   return (
     <group name="Step2-Roads-Admin-TankFarm">
-      {/* Secondary Feeder Roads & Rail Transfer Connectors */}
+      {/* Rail Transfer Connectors, East Logistics Network & ROB (Main Highways rendered by RoadGraphMesh) */}
       {feederRoadsGeo && (
         <mesh
           geometry={feederRoadsGeo}
@@ -886,10 +1011,52 @@ export function Step2InfraBuildings({
           }}
         >
           <meshStandardMaterial
-            map={asphaltPbr.map}
-            bumpMap={asphaltPbr.bumpMap}
+            map={cleanTarmacPbr.map}
+            bumpMap={cleanTarmacPbr.bumpMap}
             bumpScale={0.025}
-            roughness={0.84}
+            roughness={0.86}
+            polygonOffset
+            polygonOffsetFactor={-2}
+            polygonOffsetUnits={-2}
+          />
+        </mesh>
+      )}
+
+      {/* Elevated Reinforced-Concrete Road Over Bridge (ROB) over ICD Railway (Z=66.5, zero track conflict) */}
+      {robDeckGeo && (
+        <mesh geometry={robDeckGeo} castShadow receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={concretePbr.map} color="#cbd5e1" roughness={0.78} />
+        </mesh>
+      )}
+      {robAsphaltGeo && (
+        <mesh geometry={robAsphaltGeo} receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial
+            map={cleanTarmacPbr.map}
+            bumpMap={cleanTarmacPbr.bumpMap}
+            bumpScale={0.025}
+            roughness={0.86}
+            polygonOffset
+            polygonOffsetFactor={-2}
+            polygonOffsetUnits={-2}
+          />
+        </mesh>
+      )}
+      {robParapetsGeo && (
+        <mesh geometry={robParapetsGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={longCurbTex} roughness={0.6} />
+        </mesh>
+      )}
+      {robPiersGeo && (
+        <mesh geometry={robPiersGeo} receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={concretePbr.map} color="#94a3b8" roughness={0.82} />
+        </mesh>
+      )}
+      {robMarkingsGeo && (
+        <mesh geometry={robMarkingsGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial
+            color="#f8fafc"
+            roughness={0.72}
+            depthWrite={false}
             polygonOffset
             polygonOffsetFactor={-4}
             polygonOffsetUnits={-4}
@@ -897,64 +1064,150 @@ export function Step2InfraBuildings({
         </mesh>
       )}
 
-      {/* Yellow-and-Black Painted Concrete Road Medians */}
-      {roadMediansGeo && (
-        <mesh geometry={roadMediansGeo} receiveShadow>
-          <meshStandardMaterial map={longCurbTex} roughness={0.62} />
+      {/* Iconic Blue Lattice-Truss Highway Gantry Signboard (JNPA, double-sided, Night Mode lit) */}
+      <group position={[ARTERIAL_CENTER_X, 0.45, 62.5]}>
+        <mesh geometry={gantryMetaGeo} castShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#cbd5e1" metalness={0.55} roughness={0.38} />
         </mesh>
-      )}
-
-      {/* Key Intersection Zebra Crosswalks (Instanced = 1 draw call) */}
-      <instancedMesh ref={roadZebraRef} args={[undefined, undefined, zebraPositions.length]}>
-        <planeGeometry args={[4.4, 1.5]} />
-        <meshStandardMaterial map={zebraTex} roughness={0.82} />
-      </instancedMesh>
-
-      {/* Iconic Blue Overhead Highway Gantry Signboard (X=33, Z=68) */}
-      <group position={[33, 0.48, 68]}>
-        <mesh geometry={gantryMetaGeo} castShadow>
-          <meshStandardMaterial color="#0f5298" roughness={0.42} />
+        <mesh geometry={batchedInfra.gantryCurbsGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={worldCurbTex} roughness={0.65} />
         </mesh>
-        <mesh position={[0, 3.2, 0.1]}>
-          <planeGeometry args={[5.5, 1.45]} />
-          <meshStandardMaterial map={gantryTex} roughness={0.35} />
+        <mesh position={[0, 4.0, 0.08]} raycast={NO_OP_RAYCAST}>
+          <planeGeometry args={[7.8, 2.6]} />
+          <meshStandardMaterial
+            map={gantryTex}
+            emissive="#ffffff"
+            emissiveMap={gantryTex}
+            emissiveIntensity={nightMode ? 0.48 : 0.04}
+            roughness={0.35}
+          />
+        </mesh>
+        <mesh position={[0, 4.0, -0.08]} rotation={[0, Math.PI, 0]} raycast={NO_OP_RAYCAST}>
+          <planeGeometry args={[7.8, 2.6]} />
+          <meshStandardMaterial
+            map={gantryTex}
+            emissive="#ffffff"
+            emissiveMap={gantryTex}
+            emissiveIntensity={nightMode ? 0.48 : 0.04}
+            roughness={0.35}
+          />
         </mesh>
       </group>
 
-      {/* Entry Toll Gatehouse Canopy & Boom Barriers on southern port approach plaza */}
-      <group position={[38, 0.48, 105]} rotation={[0, -0.62, 0]}>
-        <mesh geometry={tollBoothGeo} castShadow receiveShadow>
-          <meshStandardMaterial color="#e2e8f0" roughness={0.5} />
+      {/* Architectural JNPA Main Entry Toll Gateway centered & perpendicular to (38.8, 105.0, yaw +0.6032) */}
+      <group position={[38.8, ROAD_SURFACE_Y, 105.0]} rotation={[0, 0.6032, 0]}>
+        <mesh geometry={tollIslandsGeo} receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#cbd5e1" roughness={0.78} />
         </mesh>
-        <mesh position={[0, 2.32, 1.42]}>
-          <boxGeometry args={[7.42, 0.25, 0.06]} />
-          <meshStandardMaterial color="#15549A" roughness={0.4} />
+        <mesh geometry={tollBollardGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={worldCurbTex} roughness={0.58} />
         </mesh>
-        {[-2.2, 0, 2.2].map((bx) => (
-          <mesh key={bx} position={[bx + 0.8, 0.65, 1.15]} rotation={[0, 0, 0.14]}>
-            <boxGeometry args={[1.65, 0.07, 0.07]} />
-            <meshStandardMaterial color="#F97316" roughness={0.4} />
-          </mesh>
+        <mesh geometry={tollSteelGeo} castShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#e2e8f0" metalness={0.48} roughness={0.36} />
+        </mesh>
+        <mesh geometry={tollCanopyTrimGeo} castShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#0F4C8C" roughness={0.42} />
+        </mesh>
+        <mesh geometry={tollGlassGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial
+            color="#1e3a5f"
+            emissive="#fde68a"
+            emissiveIntensity={windowsLit ? 0.92 : 0}
+            metalness={0.72}
+            roughness={0.18}
+          />
+        </mesh>
+        <mesh geometry={tollConsoleGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial
+            color="#38bdf8"
+            emissive="#38bdf8"
+            emissiveIntensity={nightMode ? 1.8 : 0.25}
+          />
+        </mesh>
+
+        {/* Illuminated JNPA Main Gate Fascia Banners (front & rear) */}
+        <mesh position={[0, 3.44, 1.58]} raycast={NO_OP_RAYCAST}>
+          <planeGeometry args={[11.6, 0.56]} />
+          <meshStandardMaterial
+            map={tollFasciaTex}
+            emissive="#ffffff"
+            emissiveMap={tollFasciaTex}
+            emissiveIntensity={nightMode ? 0.72 : 0.08}
+            roughness={0.32}
+          />
+        </mesh>
+        <mesh position={[0, 3.44, -1.58]} rotation={[0, Math.PI, 0]} raycast={NO_OP_RAYCAST}>
+          <planeGeometry args={[11.6, 0.56]} />
+          <meshStandardMaterial
+            map={tollFasciaTex}
+            emissive="#ffffff"
+            emissiveMap={tollFasciaTex}
+            emissiveIntensity={nightMode ? 0.72 : 0.08}
+            roughness={0.32}
+          />
+        </mesh>
+
+        {/* 4 Overhead Lane Number & Status Signals (01..04) */}
+        {[
+          { lx: -4.28, tex: laneOpenTex01 },
+          { lx: -1.5, tex: laneOpenTex02 },
+          { lx: 1.5, tex: laneOpenTex03 },
+          { lx: 4.28, tex: laneOpenTex04 },
+        ].map((sig) => (
+          <group key={sig.lx} position={[sig.lx, 2.74, 1.58]}>
+            <mesh raycast={NO_OP_RAYCAST}>
+              <planeGeometry args={[0.56, 0.56]} />
+              <meshBasicMaterial map={sig.tex} toneMapped={false} />
+            </mesh>
+            <mesh position={[0, 0, -3.16]} rotation={[0, Math.PI, 0]} raycast={NO_OP_RAYCAST}>
+              <planeGeometry args={[0.56, 0.56]} />
+              <meshBasicMaterial map={sig.tex} toneMapped={false} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Motorized Orange Pedestals + Animated Striped Boom Barriers (batched stripes) */}
+        {[
+          { pedX: -3.22, lx: -4.28 },
+          { pedX: -0.45, lx: -1.5 },
+          { pedX: 2.78, lx: 1.5 },
+          { pedX: 5.32, lx: 4.28 },
+        ].map((bm, idx) => (
+          <group key={bm.lx} position={[bm.pedX, 0.24, 1.1]}>
+            <mesh position={[0, 0.34, 0]} geometry={batchedInfra.tollPedGeo} raycast={NO_OP_RAYCAST}>
+              <meshStandardMaterial color="#ea580c" roughness={0.42} />
+            </mesh>
+            <group
+              ref={(el) => {
+                tollBoomRefs.current[idx] = el;
+              }}
+              position={[0, 0.58, 0]}
+            >
+              <mesh geometry={batchedInfra.boomCombinedRed} raycast={NO_OP_RAYCAST}>
+                <meshStandardMaterial color="#dc2626" roughness={0.4} />
+              </mesh>
+              <mesh geometry={batchedInfra.boomCombinedWhite} raycast={NO_OP_RAYCAST}>
+                <meshStandardMaterial color="#ffffff" roughness={0.4} />
+              </mesh>
+            </group>
+          </group>
         ))}
       </group>
 
-      {/* Drive-Through Customs Container Scanner Arch straddling Service Lane X=39.5, Z=40 */}
-      <group position={[39.5, 0.48, 40]}>
-        <mesh position={[-2.1, 1.25, 0]} castShadow>
-          <boxGeometry args={[0.45, 2.5, 1.6]} />
+      {/* Drive-Through Customs Container Scanner Arch (batched) */}
+      <group position={[40.1, 0.45, 47.0]}>
+        <mesh geometry={batchedInfra.scannerCurbsGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={worldCurbTex} roughness={0.65} />
+        </mesh>
+        <mesh geometry={batchedInfra.scannerBlueGeo} castShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial color="#15549A" roughness={0.45} />
         </mesh>
-        <mesh position={[2.1, 1.25, 0]} castShadow>
-          <boxGeometry args={[0.45, 2.5, 1.6]} />
-          <meshStandardMaterial color="#15549A" roughness={0.45} />
-        </mesh>
-        <mesh position={[0, 2.55, 0]} castShadow>
-          <boxGeometry args={[4.8, 0.48, 1.7]} />
+        <mesh geometry={batchedInfra.scannerYellowGeo} castShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial color="#eab308" roughness={0.42} />
         </mesh>
       </group>
 
-      {/* Architectural JNPT Admin Building ("Jawaharlal Nehru Port Trust") at SW Foothills of Green Hill */}
+      {/* Upgraded JNPA Corporate Headquarters ("Jawaharlal Nehru Port Authority") + Batched Paved Forecourt & Parking */}
       <group
         position={[52, 0.48, 82]}
         rotation={[0, -0.22, 0]}
@@ -963,59 +1216,75 @@ export function Step2InfraBuildings({
           onSelectSection('SEC-D');
         }}
       >
-        {/* Concrete architectural plaza base */}
-        <mesh position={[0, 0.08, 0]} receiveShadow>
-          <boxGeometry args={[17.5, 0.16, 11.5]} />
-          <meshStandardMaterial map={concretePbr.map} color="#cbd5e1" roughness={0.82} />
+        <mesh position={[0, 0.10, 0]} receiveShadow>
+          <boxGeometry args={[19.5, 0.20, 12.0]} />
+          <meshStandardMaterial map={concretePbr.map} color="#cbd5e1" roughness={0.78} />
         </mesh>
-        {/* Main 3-Story White-Grey Wing */}
-        <mesh position={[1.4, 1.55, 0]} castShadow receiveShadow>
-          <boxGeometry args={[12.5, 2.8, 5.2]} />
+        <mesh geometry={batchedInfra.hqWhiteGeo} castShadow receiveShadow>
+          <meshStandardMaterial color="#f1f5f9" roughness={0.55} />
+        </mesh>
+        <mesh geometry={batchedInfra.hqBlueGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#0F4C8C" roughness={0.42} />
+        </mesh>
+        <mesh geometry={batchedInfra.hqGlassGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial
+            color="#1e3a5f"
+            emissive="#fde68a"
+            emissiveIntensity={windowsLit ? 0.95 : 0.0}
+            metalness={0.65}
+            roughness={0.18}
+          />
+        </mesh>
+        <mesh geometry={batchedInfra.hqMetalGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#cbd5e1" metalness={0.65} roughness={0.32} />
+        </mesh>
+        <mesh geometry={batchedInfra.hqOrangeFlagGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#f97316" side={THREE.DoubleSide} roughness={0.6} />
+        </mesh>
+        <mesh position={[0.4, 2.15, 2.26]}>
+          <planeGeometry args={[6.2, 2.85]} />
           <meshStandardMaterial
             map={adminPbr.map}
             bumpMap={adminPbr.bumpMap}
-            bumpScale={0.03}
-            color="#f1f5f9"
-            roughness={0.62}
+            bumpScale={0.02}
+            emissive="#ffffff"
+            emissiveMap={adminPbr.map}
+            emissiveIntensity={nightMode ? 0.35 : 0.02}
+            roughness={0.42}
           />
         </mesh>
-        {/* Recessed West Glass Wing */}
-        <mesh position={[-5.4, 1.2, 0.2]} castShadow receiveShadow>
-          <boxGeometry args={[4.6, 2.1, 4.4]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.5} roughness={0.25} />
+
+        {/* Finished Unified Paved Staff & Visitor Parking Forecourt (batched) */}
+        <mesh position={[0.4, 0.08, 11.4]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow raycast={NO_OP_RAYCAST}>
+          <planeGeometry args={[18.2, 9.2]} />
+          <meshStandardMaterial
+            map={cleanTarmacPbr.map}
+            bumpMap={cleanTarmacPbr.bumpMap}
+            bumpScale={0.025}
+            roughness={0.86}
+            polygonOffset
+            polygonOffsetFactor={-1}
+          />
         </mesh>
-        {/* Prominent JNPT + Jawaharlal Nehru Port Trust Facade Banner (2.3:1 matching 1024x512 facade canvas) */}
-        <mesh position={[1.4, 1.55, 2.63]}>
-          <planeGeometry args={[5.8, 2.65]} />
-          <meshStandardMaterial map={adminPbr.map} roughness={0.45} />
+        <mesh geometry={batchedInfra.lotGreenGeo} receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#3b6338" roughness={0.9} />
         </mesh>
-        {/* Rooftop HVAC mechanical penthouses */}
-        <mesh position={[2.2, 3.15, -0.6]} castShadow>
-          <boxGeometry args={[3.4, 0.45, 1.6]} />
-          <meshStandardMaterial color="#94a3b8" roughness={0.65} />
+        <mesh geometry={batchedInfra.lotCurbGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={longCurbTex} roughness={0.78} />
+        </mesh>
+        <mesh geometry={batchedInfra.lotAdaGeo} raycast={NO_OP_RAYCAST}>
+          <meshBasicMaterial color="#1d4ed8" />
+        </mesh>
+        <mesh geometry={batchedInfra.lotWhiteGeo} raycast={NO_OP_RAYCAST}>
+          <meshBasicMaterial color="#f8fafc" />
+        </mesh>
+        <mesh geometry={batchedInfra.lotWheelGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#cbd5e1" roughness={0.8} />
+        </mesh>
+        <mesh geometry={batchedInfra.lotYellowGeo} raycast={NO_OP_RAYCAST}>
+          <meshBasicMaterial color="#facc15" />
         </mesh>
       </group>
-
-      {/* Central Truck Parking Staging Lot (X=43..58, Z=93..103) */}
-      <mesh position={[50, 0.49, 98]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[17, 11]} />
-        <meshStandardMaterial map={concretePbr.map} color="#8f8980" roughness={0.88} />
-      </mesh>
-      <instancedMesh
-        ref={parkedTrailerRef}
-        args={[undefined, undefined, parkedTrucks.length]}
-        castShadow
-      >
-        <boxGeometry args={[0.72, 0.72, 2.0]} />
-        <meshStandardMaterial color="#e2e8f0" roughness={0.55} />
-      </instancedMesh>
-      <instancedMesh
-        ref={parkedCabRef}
-        args={[undefined, undefined, parkedTrucks.length]}
-      >
-        <boxGeometry args={[0.7, 0.68, 0.65]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.48} />
-      </instancedMesh>
 
       {/* Landscaped Palm Medians & Admin Plaza Palms (Crossed-Alpha Fronds, zero spheres) */}
       <instancedMesh ref={palmTrunkRef} args={[undefined, undefined, palmPositions.length]}>
@@ -1035,188 +1304,32 @@ export function Step2InfraBuildings({
         />
       </instancedMesh>
 
-      {/* Zone 3 Liquid Tank Farm Wedge (Section F: 20 White/Silver Tanks, Bunds, Red Fire Piping, Operator Signs) */}
-      <group
-        name="Step2-Zone3-TankFarm"
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelectSection('SEC-F');
-        }}
-      >
-        <instancedMesh
-          ref={tankBodyRef}
-          args={[undefined, undefined, tanks.length]}
-          castShadow
-          receiveShadow
-        >
-          <cylinderGeometry args={[1, 1, 1, 18]} />
-          <meshStandardMaterial roughness={0.42} metalness={0.28} />
-        </instancedMesh>
-        <instancedMesh
-          ref={tankRoofRef}
-          args={[undefined, undefined, tanks.length]}
-        >
-          <coneGeometry args={[1, 1, 18]} />
-          <meshStandardMaterial color="#f8fafc" roughness={0.45} metalness={0.22} />
-        </instancedMesh>
-        <instancedMesh ref={tankRailRef} args={[undefined, undefined, tanks.length]}>
-          <torusGeometry args={[1, 0.032, 6, 20]} />
-          <meshStandardMaterial color="#facc15" roughness={0.45} metalness={0.35} />
-        </instancedMesh>
-        <instancedMesh ref={tankStairRef} args={[undefined, undefined, tanks.length]}>
-          <boxGeometry args={[0.28, 1, 0.14]} />
-          <meshStandardMaterial color="#475569" roughness={0.55} metalness={0.5} />
-        </instancedMesh>
-
-        <mesh geometry={bundWallsGeo} receiveShadow>
-          <meshStandardMaterial color="#94a3b8" roughness={0.85} />
+      {/* Batched Township Civic Buildings & Eco-Park Ponds (Zone 3 facilities moved to Step2TankFarm) */}
+      <group name="Step2-Township-And-SEZ-Buildings">
+        <mesh geometry={batchedInfra.zoneWhiteGeo} castShadow receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#f1f5f9" roughness={0.64} />
         </mesh>
-        <mesh geometry={pipesGeo}>
-          <meshStandardMaterial color="#dc2626" roughness={0.45} metalness={0.35} />
+        <mesh geometry={batchedInfra.zoneBlueGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#1d4ed8" roughness={0.5} metalness={0.28} />
         </mesh>
-        <mesh geometry={pipeRackSteelGeo}>
-          <meshStandardMaterial color="#64748b" roughness={0.48} metalness={0.55} />
+        <mesh geometry={batchedInfra.zoneRedGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#dc2626" roughness={0.5} />
         </mesh>
-        <mesh geometry={manifoldValvesGeo}>
-          <meshStandardMaterial color="#eab308" roughness={0.45} metalness={0.25} />
+        <mesh geometry={batchedInfra.zoneGlassGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial
+            color="#1e3a5f"
+            emissive="#fde68a"
+            emissiveIntensity={windowsLit ? 0.9 : 0}
+            metalness={0.62}
+            roughness={0.2}
+          />
         </mesh>
-        <mesh geometry={fireMonitorsGeo}>
-          <meshStandardMaterial color="#dc2626" roughness={0.42} />
+        <mesh geometry={batchedInfra.ecoPondsGeo} receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#185c73" roughness={0.22} metalness={0.35} />
         </mesh>
-
-        {/* Zone 3 Tank Farm Control Room, Gatehouse & Staged Liquid Tanker Trucks */}
-        <mesh position={[88, 1.32, -28]} receiveShadow>
-          <boxGeometry args={[4.2, 1.6, 3.2]} />
-          <meshStandardMaterial color="#f1f5f9" roughness={0.62} />
-        </mesh>
-        <mesh position={[88, 2.16, -28]}>
-          <boxGeometry args={[4.5, 0.14, 3.5]} />
-          <meshStandardMaterial color="#0f5298" roughness={0.45} />
-        </mesh>
-        <instancedMesh ref={tankerBodyRef} args={[undefined, undefined, tankerPositions.length]}>
-          <cylinderGeometry args={[0.36, 0.36, 2.0, 10]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.28} metalness={0.78} />
-        </instancedMesh>
-        <instancedMesh ref={tankerCabRef} args={[undefined, undefined, tankerPositions.length]}>
-          <boxGeometry args={[0.68, 0.66, 0.65]} />
-          <meshStandardMaterial color="#ea580c" roughness={0.45} />
-        </instancedMesh>
-
-        {/* Tank Farm Operator Signboard (IOCL / RELIANCE / IMC / BHARAT SHELL) */}
-        <mesh position={[98, 2.2, -23.5]} castShadow>
-          <boxGeometry args={[8.4, 2.2, 0.2]} />
-          <meshStandardMaterial color="#0f172a" roughness={0.5} />
-        </mesh>
-        <mesh position={[98, 2.2, -23.38]}>
-          <planeGeometry args={[8.1, 1.95]} />
-          <meshStandardMaterial map={tankSignTex} roughness={0.35} />
-        </mesh>
-
-        {/* JNPT Custom Office at SE edge east of rail */}
-        <group position={[86, 0.5, -14.5]}>
-          <mesh position={[0, 1.1, 0]} receiveShadow>
-            <boxGeometry args={[5.4, 2.2, 3.6]} />
-            <meshStandardMaterial color="#e2e8f0" roughness={0.65} />
-          </mesh>
-          <mesh position={[0, 1.2, 1.82]}>
-            <planeGeometry args={[5.0, 1.8]} />
-            <meshStandardMaterial map={customOfficeTex} roughness={0.42} />
-          </mesh>
-        </group>
-
-        {/* Port Fire Station (Red & White Tender Bays) */}
-        <group position={[88, 0.48, -1.5]}>
-          <mesh position={[0, 1.0, 0]} receiveShadow>
-            <boxGeometry args={[6.4, 2.0, 4.2]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.65} />
-          </mesh>
-          <mesh position={[0, 2.05, 0]}>
-            <boxGeometry args={[6.7, 0.22, 4.5]} />
-            <meshStandardMaterial color="#dc2626" roughness={0.52} />
-          </mesh>
-          <mesh position={[-1.4, 0.72, 2.12]}>
-            <planeGeometry args={[1.6, 1.35]} />
-            <meshBasicMaterial color="#1e293b" />
-          </mesh>
-          <mesh position={[1.4, 0.72, 2.12]}>
-            <planeGeometry args={[1.6, 1.35]} />
-            <meshBasicMaterial color="#1e293b" />
-          </mesh>
-        </group>
-
-        {/* Port HV Electrical Substation & Transformers */}
-        <group position={[104, 0.48, -4.5]}>
-          <mesh position={[0, 0.08, 0]} receiveShadow>
-            <boxGeometry args={[9.5, 0.16, 7.2]} />
-            <meshStandardMaterial color="#94a3b8" roughness={0.85} />
-          </mesh>
-          {[-2.6, 0, 2.6].map((tx) => (
-            <mesh key={tx} position={[tx, 0.95, 0]}>
-              <boxGeometry args={[1.5, 1.6, 2.2]} />
-              <meshStandardMaterial color="#64748b" metalness={0.45} roughness={0.5} />
-            </mesh>
-          ))}
-        </group>
       </group>
 
-      {/* Populated SEZ & Export Logistics Zone (East of Tank Farm: X=158..218, Z=-68..-12) */}
-      <group
-        name="Step2-SEZ-Logistics-Pad"
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelectSection('SEC-H');
-        }}
-      >
-        <instancedMesh
-          ref={sezShedWallRef}
-          args={[undefined, undefined, sezShedPositions.length]}
-          receiveShadow
-        >
-          <boxGeometry args={[12.5, 2.0, 9.6]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.68} />
-        </instancedMesh>
-        <instancedMesh
-          ref={sezShedRoofRef}
-          args={[undefined, undefined, sezShedPositions.length]}
-        >
-          <boxGeometry args={[13.2, 0.28, 10.2]} />
-          <meshStandardMaterial color="#1d64b8" roughness={0.48} />
-        </instancedMesh>
-        <instancedMesh
-          ref={sezBoxARef}
-          args={[undefined, undefined, sezBoxesA.length]}
-          receiveShadow
-        >
-          <boxGeometry args={[0.52, 0.34, 1.28]} />
-          <meshStandardMaterial
-            map={sezBoxPbrA.map}
-            bumpMap={sezBoxPbrA.bumpMap}
-            bumpScale={0.14}
-            roughnessMap={sezBoxPbrA.roughnessMap}
-            roughness={0.62}
-          />
-        </instancedMesh>
-        <instancedMesh
-          ref={sezBoxBRef}
-          args={[undefined, undefined, sezBoxesB.length]}
-          receiveShadow
-        >
-          <boxGeometry args={[0.52, 0.34, 1.28]} />
-          <meshStandardMaterial
-            map={sezBoxPbrB.map}
-            bumpMap={sezBoxPbrB.bumpMap}
-            bumpScale={0.14}
-            roughnessMap={sezBoxPbrB.roughnessMap}
-            roughness={0.62}
-          />
-        </instancedMesh>
-        <instancedMesh ref={sezFenceRef} args={[undefined, undefined, sezFencePosts.length]}>
-          <cylinderGeometry args={[0.04, 0.04, 0.9, 5]} />
-          <meshStandardMaterial color="#64748b" metalness={0.5} roughness={0.45} />
-        </instancedMesh>
-      </group>
-
-      {/* Populated JNPT Township (Apartments, Pitched-Roof Houses, Hospital & School, Neighborhood Parks) + Coastal Urban Horizon */}
+      {/* Populated JNPA Township (Apartments, Pitched-Roof Houses, Hospital & School, Neighborhood Parks) + Coastal Urban Horizon */}
       <group
         name="Step2-Township-Blocks"
         onClick={(e) => {
@@ -1230,7 +1343,13 @@ export function Step2InfraBuildings({
           receiveShadow
         >
           <boxGeometry args={[1, 1, 1]} />
-          <meshStandardMaterial map={residentialTex} roughness={0.78} />
+          <meshStandardMaterial
+            map={residentialTex}
+            emissive="#fde68a"
+            emissiveMap={residentialTex}
+            emissiveIntensity={windowsLit ? 0.58 : 0}
+            roughness={0.78}
+          />
         </instancedMesh>
         <instancedMesh
           ref={townHouseWallRef}
@@ -1241,62 +1360,34 @@ export function Step2InfraBuildings({
           <meshStandardMaterial color="#efe8dc" roughness={0.84} />
         </instancedMesh>
         <instancedMesh
+          ref={townHouseGlassRef}
+          args={[undefined, undefined, townHouses.length]}
+          raycast={NO_OP_RAYCAST}
+        >
+          <boxGeometry args={[3.44, 0.38, 2.35]} />
+          <meshStandardMaterial
+            color="#1e3a5f"
+            emissive="#fde68a"
+            emissiveIntensity={windowsLit ? 0.88 : 0}
+            metalness={0.6}
+            roughness={0.22}
+          />
+        </instancedMesh>
+        <instancedMesh
           ref={townHouseRoofRef}
           args={[undefined, undefined, townHouses.length]}
         >
           <coneGeometry args={[2.75, 0.95, 4]} />
           <meshStandardMaterial roughness={0.76} />
         </instancedMesh>
-
-        {/* JNPT Township School & Hospital Campus */}
-        <group position={[88, 0.54, 191]}>
-          <mesh position={[-5, 1.2, 0]} receiveShadow>
-            <boxGeometry args={[7.2, 2.4, 5.2]} />
-            <meshStandardMaterial map={residentialTex} color="#f8fafc" roughness={0.7} />
-          </mesh>
-          <mesh position={[-5, 2.48, 0]}>
-            <boxGeometry args={[7.6, 0.18, 5.6]} />
-            <meshStandardMaterial color="#1d4ed8" roughness={0.6} />
-          </mesh>
-          <mesh position={[5.5, 1.35, 0]} receiveShadow>
-            <boxGeometry args={[7.6, 2.7, 5.4]} />
-            <meshStandardMaterial map={residentialTex} color="#ffffff" roughness={0.68} />
-          </mesh>
-          <mesh position={[5.5, 2.78, 0]}>
-            <boxGeometry args={[2.2, 0.14, 0.7]} />
-            <meshStandardMaterial color="#dc2626" roughness={0.5} />
-          </mesh>
-          <mesh position={[5.5, 2.78, 0]}>
-            <boxGeometry args={[0.7, 0.14, 2.2]} />
-            <meshStandardMaterial color="#dc2626" roughness={0.5} />
-          </mesh>
-        </group>
-
-        {/* SEZ Container Repair Workshop Shed */}
-        <mesh position={[194, 1.35, -18]} receiveShadow>
-          <boxGeometry args={[9.5, 1.6, 4.5]} />
-          <meshStandardMaterial color="#1d4ed8" roughness={0.58} metalness={0.35} />
-        </mesh>
-
-        {/* Zone 4B Eco-Park & Stormwater Holding Ponds (East Buffer Basin) */}
-        <group position={[232, 0.46, -36]}>
-          <mesh position={[0, 0.04, -10]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-            <circleGeometry args={[6.4, 24]} />
-            <meshStandardMaterial color="#185c73" roughness={0.22} metalness={0.35} />
-          </mesh>
-          <mesh position={[0, 0.04, 10]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-            <circleGeometry args={[5.4, 24]} />
-            <meshStandardMaterial color="#1c6880" roughness={0.22} metalness={0.35} />
-          </mesh>
-        </group>
       </group>
 
-      {/* Parked + Moving Passenger Cars & SUVs (Admin Plaza, Custom Office, Township, NH-4B/SH-54) */}
+      {/* Parked + Moving Detailed Passenger Cars & SUVs (JNPA Admin Forecourt, Custom Office, Township, NH-4B/SH-54) */}
       <instancedMesh
         ref={parkedCarBodyRef}
         geometry={carBodyGeo}
         args={[undefined, undefined, parkedCars.length]}
-        castShadow
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial roughness={0.38} metalness={0.42} />
       </instancedMesh>
@@ -1304,14 +1395,31 @@ export function Step2InfraBuildings({
         ref={parkedCarGlassRef}
         geometry={carGlassGeo}
         args={[undefined, undefined, parkedCars.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial color="#0f172a" roughness={0.18} metalness={0.65} />
+      </instancedMesh>
+      <instancedMesh
+        ref={parkedCarWheelRef}
+        geometry={carWheelsGeo}
+        args={[undefined, undefined, parkedCars.length]}
+        raycast={NO_OP_RAYCAST}
+      >
+        <meshStandardMaterial color="#181b20" roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh
+        ref={parkedCarRimRef}
+        geometry={carRimsGeo}
+        args={[undefined, undefined, parkedCars.length]}
+        raycast={NO_OP_RAYCAST}
+      >
+        <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.25} />
       </instancedMesh>
       <instancedMesh
         ref={movingCarBodyRef}
         geometry={carBodyGeo}
         args={[undefined, undefined, movingCarPaths.length]}
-        castShadow
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial roughness={0.35} metalness={0.45} />
       </instancedMesh>
@@ -1319,8 +1427,25 @@ export function Step2InfraBuildings({
         ref={movingCarGlassRef}
         geometry={carGlassGeo}
         args={[undefined, undefined, movingCarPaths.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial color="#0f172a" roughness={0.18} metalness={0.65} />
+      </instancedMesh>
+      <instancedMesh
+        ref={movingCarWheelRef}
+        geometry={carWheelsGeo}
+        args={[undefined, undefined, movingCarPaths.length]}
+        raycast={NO_OP_RAYCAST}
+      >
+        <meshStandardMaterial color="#181b20" roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh
+        ref={movingCarRimRef}
+        geometry={carRimsGeo}
+        args={[undefined, undefined, movingCarPaths.length]}
+        raycast={NO_OP_RAYCAST}
+      >
+        <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.25} />
       </instancedMesh>
     </group>
   );

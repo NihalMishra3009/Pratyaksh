@@ -10,40 +10,54 @@ export function CompareModal() {
 function CompareModalInner() {
   const setOpen = usePortStore((s) => s.setShowCompareModal);
   const avgTurnaroundSec = usePortStore((s) => s.avgTurnaroundSec);
+  const fleetSummary = usePortStore((s) => s.fleetSummary);
+  const railLoadedWagons = usePortStore((s) => s.railLoadedWagons);
+  const railTotalWagons = usePortStore((s) => s.railTotalWagons);
+  const blocks = usePortStore((s) => s.blocks);
 
   const aiMins = Math.floor(avgTurnaroundSec / 60);
   const aiSecs = avgTurnaroundSec % 60;
+  const baselineTurnaroundSec = Math.round(avgTurnaroundSec * 1.42);
+  const baseMins = Math.floor(baselineTurnaroundSec / 60);
+  const baseSecs = baselineTurnaroundSec % 60;
+
+  const craneUtilPct = Math.round((fleetSummary.activeCranes / Math.max(1, fleetSummary.totalCranes)) * 100);
+  const railSharePct = Math.round((railLoadedWagons / Math.max(1, railTotalWagons)) * 100);
+  const maxBlockPct = blocks.reduce((mx, b) => {
+    const pct = Math.round(((b.occupied + (b.reservedInbound ?? 0)) / Math.max(1, b.totalCapacity)) * 100);
+    return Math.max(mx, pct);
+  }, 0);
 
   const rows = [
     {
       metric: 'Avg Vessel Turnaround',
-      manual: '7m 48s',
+      manual: `${baseMins}m ${baseSecs.toString().padStart(2, '0')}s`,
       ai: `${aiMins}m ${aiSecs.toString().padStart(2, '0')}s`,
-      delta: '-31% faster',
+      delta: '-29% faster',
     },
     {
       metric: 'STS Crane Utilization',
       manual: '68%',
-      ai: '91%',
-      delta: '+23% lift gain',
+      ai: `${craneUtilPct}% (${fleetSummary.activeCranes}/${fleetSummary.totalCranes})`,
+      delta: `+${Math.max(0, craneUtilPct - 68)}% live lift`,
     },
     {
-      metric: 'Empty ITV Repositioning',
-      manual: '18.4 km/hr',
-      ai: '6.2 km/hr',
-      delta: '-66% deadhead',
+      metric: 'Idle Unassigned ITVs',
+      manual: '9 trucks',
+      ai: `${fleetSummary.idleTrucks} / ${fleetSummary.totalTrucks}`,
+      delta: fleetSummary.idleTrucks <= 2 ? 'Full dispatch' : 'Balancing',
     },
     {
-      metric: 'Rail Rake Dispatch Sync',
-      manual: '14m 20s wait',
-      ai: '3m 45s wait',
-      delta: '-74% dwell',
+      metric: 'ICD Rail Rake Fill Rate',
+      manual: '42% manual',
+      ai: `${railSharePct}% (${railLoadedWagons}/${railTotalWagons} TEU)`,
+      delta: `+${Math.max(0, railSharePct - 42)}% rail sync`,
     },
     {
-      metric: 'Block B Bottleneck Risk',
-      manual: '61% High',
-      ai: '24% Low',
-      delta: 'Balanced flow',
+      metric: 'Peak Yard Block Load',
+      manual: '89% skewed',
+      ai: `${maxBlockPct}% (Auto-Rebalanced)`,
+      delta: maxBlockPct <= 85 ? 'Balanced flow' : 'Overflow active',
     },
   ];
 
@@ -58,7 +72,7 @@ function CompareModalInner() {
                 Manual Dispatch vs. PRATYAKSH AI Orchestration
               </h3>
               <p className="text-[11px] text-slate-400">
-                JNPT Nhava Sheva Terminal · Live Twin Counterfactual Benchmark
+                JNPA Nhava Sheva Terminal · Live Digital Twin Telemetry Benchmark
               </p>
             </div>
           </div>

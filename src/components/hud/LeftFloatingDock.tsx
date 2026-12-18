@@ -5,25 +5,24 @@ import {
   CATEGORY_COLORS,
   getRouteTargetForCategory,
   usePortStore,
+  type CameraPresetId,
 } from '../../store/usePortStore';
-
-const PIPELINE_STEPS = [
-  'Arrive',
-  'Assign Dock',
-  'Assign Cranes',
-  'ITV / Rail',
-  'Category Route',
-  'Store',
-];
+import { WEATHER_PRESETS } from '../../simulation/weatherConfig';
 
 export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
   const {
     fullView,
     vessels,
     docks,
+    cranes,
+    fleetSummary,
     warehouses,
     blocks,
     railPriority,
+    railLoadedWagons,
+    weatherMode,
+    weatherAffectsOps,
+    setCameraPreset,
     flyToPose,
     setSelectedEntity,
     selectedEntity,
@@ -38,9 +37,15 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
       fullView: s.fullView,
       vessels: s.vessels,
       docks: s.docks,
+      cranes: s.cranes,
+      fleetSummary: s.fleetSummary,
       warehouses: s.warehouses,
       blocks: s.blocks,
       railPriority: s.whatIf.railPriority,
+      railLoadedWagons: s.railLoadedWagons,
+      weatherMode: s.weatherMode,
+      weatherAffectsOps: s.weatherAffectsOps,
+      setCameraPreset: s.setCameraPreset,
       flyToPose: s.flyToPose,
       setSelectedEntity: s.setSelectedEntity,
       selectedEntity: s.selectedEntity,
@@ -57,9 +62,22 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
 
   const arrivingVessels = vessels.filter((v) => v.status === 'ARRIVING');
   const nextArriving = arrivingVessels[0];
+  const freeCompatibleForNext = nextArriving
+    ? docks.find((d) => !d.assignedVesselId && (nextArriving.sizeClass === 'SMALL' || d.sizeClass === 'BIG'))
+    : null;
   const nextRoute = nextArriving
     ? getRouteTargetForCategory(nextArriving.cargoCategory, warehouses, blocks, railPriority)
     : null;
+  const stormHold = weatherAffectsOps && WEATHER_PRESETS[weatherMode].craneHold;
+
+  const pipelineStages: { label: string; stat: string; preset: CameraPresetId; active: boolean }[] = [
+    { label: 'Arrive', stat: `${arrivingVessels.length}`, preset: 'free', active: arrivingVessels.length > 0 },
+    { label: 'Docks', stat: `${docks.filter((d) => d.assignedVesselId).length}/6`, preset: 'docks', active: true },
+    { label: 'Cranes', stat: `${fleetSummary.activeCranes}`, preset: 'underCrane', active: !stormHold },
+    { label: 'Rail', stat: `${railLoadedWagons}/80`, preset: 'rail', active: railLoadedWagons > 0 },
+    { label: 'WH 1-5', stat: '5 Hubs', preset: 'warehouses', active: true },
+    { label: 'Yard', stat: `${blocks.length} Blk`, preset: 'yard', active: true },
+  ];
 
   return (
     <aside
@@ -77,18 +95,19 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           <span className="font-mono-tech text-[9px] text-emerald-300">6-STAGE SYNC</span>
         </div>
         <div className="grid grid-cols-3 gap-1">
-          {PIPELINE_STEPS.map((step, idx) => (
-            <div
-              key={step}
-              className="flex items-center gap-1 rounded-md border border-cyan-400/30 bg-cyan-500/15 px-1.5 py-0.5 text-[8.5px] font-semibold text-cyan-100"
+          {pipelineStages.map((step) => (
+            <button
+              key={step.label}
+              type="button"
+              onClick={() => setCameraPreset(step.preset)}
+              className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-cyan-400/30 bg-cyan-500/15 px-1.5 py-0.5 text-left text-[8.5px] font-semibold text-cyan-100 transition hover:border-cyan-300/60 hover:bg-cyan-500/25"
             >
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  idx === 5 ? 'animate-pulse bg-emerald-400' : 'bg-cyan-400'
-                }`}
-              />
-              <span className="truncate">{step}</span>
-            </div>
+              <span className="flex items-center gap-1 truncate">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${step.active ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                <span className="truncate">{step.label}</span>
+              </span>
+              <span className="font-mono-tech text-[7.5px] text-cyan-300">{step.stat}</span>
+            </button>
           ))}
         </div>
       </section>
@@ -187,6 +206,37 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                       {v.status === 'BERTHED' ? `${Math.round(v.unloadedPct)}%` : 'QUEUE'}
                     </span>
                   </div>
+                  {v.dockId && (
+                    <div className="mt-1 flex items-center justify-between gap-1 text-[8px]">
+                      <div className="flex flex-wrap gap-1">
+                        {cranes
+                          .filter((cr) => cr.dockId === v.dockId)
+                          .map((cr) => {
+                            const rawSt = fleetSummary.craneStates[cr.code] ?? cr.status;
+                            const st = cr.status === 'MAINTENANCE' ? 'MAINT' : stormHold ? 'STORM HOLD' : rawSt;
+                            const isHoist = st === 'HOISTING' || st === 'ACTIVE';
+                            const isWait = st === 'WAITING TRUCK';
+                            return (
+                              <span
+                                key={cr.id}
+                                className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${
+                                  isHoist
+                                    ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                                    : isWait
+                                      ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                                      : 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                                }`}
+                              >
+                                {cr.code} · {st}
+                              </span>
+                            );
+                          })}
+                      </div>
+                      <span className="shrink-0 font-mono-tech text-slate-300">
+                        {fleetSummary.trucksPerDock[v.dockId] ?? 2} Trucks
+                      </span>
+                    </div>
+                  )}
                 </button>
 
                 {v.status === 'BERTHED' ? (
@@ -235,6 +285,44 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
               </div>
             );
           })}
+
+          {/* BMCT Deepwater Terminal Stations (BMCT-A & BMCT-B) */}
+          {[
+            { id: 'BMCT-A', vessel: 'MV BMCT PIONEER', cranes: ['BMCT-STS-01', 'BMCT-STS-02'] },
+            { id: 'BMCT-B', vessel: 'MV ARABIAN TITAN', cranes: ['BMCT-STS-03', 'BMCT-STS-04'] },
+          ].map((bm) => (
+            <div
+              key={bm.id}
+              className="rounded-lg border border-white/10 bg-slate-800/55 p-1.5"
+            >
+              <div className="flex items-center justify-between text-[9.5px]">
+                <span className="font-bold text-white">{bm.id} · {bm.vessel}</span>
+                <span className="font-mono-tech text-[8.5px] text-cyan-300">
+                  {fleetSummary.trucksPerDock[bm.id] ?? 4} Trucks
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1 text-[8px]">
+                {bm.cranes.map((code) => {
+                  const rawSt = fleetSummary.craneStates[code] ?? 'ACTIVE';
+                  const st = stormHold ? 'STORM HOLD' : rawSt;
+                  return (
+                    <span
+                      key={code}
+                      className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${
+                        st === 'HOISTING' || st === 'ACTIVE'
+                          ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                          : st === 'WAITING TRUCK'
+                            ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                            : 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                      }`}
+                    >
+                      {code.replace('BMCT-', '')} · {st}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       </section>
 
@@ -244,29 +332,40 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
             <Cpu className="h-3.5 w-3.5" />
             AI RESOURCE ALLOCATION
           </h2>
-          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono-tech text-[8.5px] font-bold text-amber-200">
-            AUTO-MATCH
+          <span
+            className={`rounded px-1.5 py-0.5 font-mono-tech text-[8.5px] font-bold ${
+              nextArriving && freeCompatibleForNext
+                ? 'bg-amber-500/20 text-amber-200'
+                : 'bg-emerald-500/20 text-emerald-300'
+            }`}
+          >
+            {nextArriving && freeCompatibleForNext ? 'AUTO-MATCH' : 'ALL DOCKS BALANCED'}
           </span>
         </div>
 
-        <p className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-1.5 text-[9.5px] leading-snug text-slate-200">
-          {nextArriving && nextRoute
-            ? `Auto-assign ${nextArriving.name} (${nextArriving.sizeClass}) to compatible dock, activate cranes, & route ${nextArriving.cargoCategory} → ${nextRoute.label}.`
-            : 'All queued ships berthed! Click to rebalance RTG & ITV corridors (-12s turnaround).'}
-        </p>
-
-        <button
-          type="button"
-          onClick={approveAiAllocation}
-          className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow transition hover:bg-cyan-100 active:scale-[0.99]"
-        >
-          <Check className="h-3.5 w-3.5 text-emerald-600" />
-          Approve AI Allocation
-        </button>
+        {nextArriving && freeCompatibleForNext && nextRoute ? (
+          <>
+            <p className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-1.5 text-[9.5px] leading-snug text-slate-200">
+              Auto-assign {nextArriving.name} ({nextArriving.sizeClass}) → {freeCompatibleForNext.id} & route {nextArriving.cargoCategory} → {nextRoute.label}.
+            </p>
+            <button
+              type="button"
+              onClick={approveAiAllocation}
+              className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow transition hover:bg-cyan-100 active:scale-[0.99]"
+            >
+              <Check className="h-3.5 w-3.5 text-emerald-600" />
+              Approve AI Allocation
+            </button>
+          </>
+        ) : (
+          <p className="rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-1.5 text-[9.5px] leading-snug text-emerald-100">
+            All compatible berths active & fleet dispatched ({fleetSummary.activeTrucks}/{fleetSummary.totalTrucks} ITVs live).
+          </p>
+        )}
 
         {approvedAllocations > 0 && (
           <div className="mt-1 text-center font-mono-tech text-[9px] text-emerald-300">
-            {approvedAllocations} AI dispatch{approvedAllocations > 1 ? 'es' : ''} applied
+            {approvedAllocations} AI berth allocation{approvedAllocations > 1 ? 's' : ''} applied
           </div>
         )}
       </section>

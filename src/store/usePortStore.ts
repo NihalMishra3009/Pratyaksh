@@ -5,6 +5,27 @@ import {
   buildDeterministicContainerManifest,
   type ContainerManifest,
 } from '../utils/containerManifest';
+import {
+  ensureLedgerInitialized,
+  getBlockCapacitySnapshot,
+  getLifecycleMetrics,
+  getShipProgress,
+  getTrainContainers,
+  getTrainLoadedCount,
+  ledgerCategoryToStoreCategory,
+  ledgerVersions,
+  shippingLineToPbrBrand,
+  SHIPPING_LINE_LABEL,
+  type LifecycleBucketId,
+  type TrainId,
+  type WarehouseId,
+  type YardBlockId,
+} from '../simulation/containerLedger';
+import { WEATHER_PRESETS, type WeatherMode } from '../simulation/weatherConfig';
+import { BMCT_BLOCK_SPECS, BMCT_ROAD_AXES, bmctToWorld } from '../simulation/bmctLayout';
+import { liveFleetSummary, liveTrainHandshake, type FleetDutySummary } from '../simulation/handshakeState';
+import { getBlockBalanceSnapshot } from '../simulation/yardBalancer';
+import { tankFarmSim, type TankFarmSnapshot } from '../simulation/tankFarmSim';
 
 export type CameraPresetId =
   | 'top'
@@ -171,6 +192,10 @@ export interface YardBlockEntity {
   zCenter: number;
   totalCapacity: number;
   occupied: number;
+  reservedInbound?: number;
+  overflowTo?: string;
+  balanceLabel?: string;
+  tierSpread?: string;
   rtgCount: number;
 }
 
@@ -183,6 +208,8 @@ export interface WarehouseEntity {
   zCenter: number;
   totalCapacity: number;
   occupied: number;
+  reservedInbound?: number;
+  overflowTo?: string;
   color: string;
 }
 
@@ -195,7 +222,7 @@ export interface TrainEntity {
   id: string;
   corridorCode: string;
   destination: string;
-  trackNumber: 1 | 2 | 3 | 4;
+  trackNumber: 1 | 2 | 3 | 4 | 5;
   trackOffset: number;
   locoClass: string;
   locoNumber: string;
@@ -203,21 +230,24 @@ export interface TrainEntity {
   locoStripeColor: string;
   totalWagons: number;
   loadedCount: number;
-  status: 'LOADING' | 'NEAR FULL' | 'DEPARTING' | 'ARRIVING';
+  status: 'LOADING' | 'NEAR FULL' | 'DEPARTING' | 'ARRIVING' | 'TRACK CLEAR';
   dispatchNonce: number;
   wagons: TrainWagonSlot[];
 }
 
 export interface LifecycleStage {
-  stage: 'Waiting' | 'Allocated' | 'Loading Slot' | 'In Transit' | 'Dispatched';
+  bucket: LifecycleBucketId;
+  stage: 'On Ship' | 'In Storage' | 'Crane / Rail' | 'In Transit' | 'Dispatched';
   count: number;
 }
 
 export interface EventLogItem {
   id: string;
   time: string;
-  tag: 'AI' | 'DOCK' | 'CRANE' | 'FLEET' | 'RAIL' | 'STORAGE' | 'ALERT';
+  tag: 'AI' | 'DOCK' | 'CRANE' | 'FLEET' | 'RAIL' | 'STORAGE' | 'WEATHER' | 'ALERT';
   message: string;
+  focusKind?: 'vessel' | 'dock' | 'crane' | 'warehouse' | 'rail' | 'block' | 'vehicle' | 'tankFarm' | 'tank' | 'tanker';
+  focusId?: string;
 }
 
 export interface ValidationAlert {
@@ -225,6 +255,8 @@ export interface ValidationAlert {
   message: string;
   suggestedDockId?: string;
 }
+
+export type PipeProductFilter = 'ALL' | 'HSD' | 'MS' | 'ATF' | 'OIL' | 'CHEM' | 'LPG' | 'WATER';
 
 export type SelectedEntity =
   | { kind: 'vessel'; id: string }
@@ -237,6 +269,10 @@ export type SelectedEntity =
   | { kind: 'rail'; id: string }
   | { kind: 'terminal'; id: string }
   | { kind: 'zone'; id: string }
+  | { kind: 'tankFarm'; id: string }
+  | { kind: 'tank'; id: string }
+  | { kind: 'tanker'; id: string }
+  | { kind: 'pipeXRay'; id: string }
   | null;
 
 /** Compute [x, z] offset from local (lx, lz) rotated by rotY */
@@ -285,7 +321,7 @@ const INITIAL_DOCKS: DockStation[] = [
     bridgeExit: [-9, 46],
     length: 46,
     craneIds: ['C-05', 'C-06'],
-    assignedVesselId: null,
+    assignedVesselId: 'V-03',
   },
   {
     id: 'DOCK-04',
@@ -318,28 +354,30 @@ const INITIAL_DOCKS: DockStation[] = [
     name: 'BPCL / Coastal Feeder L-Jetty',
     terminalCode: 'BPCL',
     sizeClass: 'SMALL',
-    x: -58,
-    z: 111,
-    rotY: -1.16,
-    bridgeExit: [-25, 90],
-    length: 20,
+    x: -50,
+    z: 105,
+    rotY: 0,
+    bridgeExit: [BMCT_ROAD_AXES.causewayMainlandSplit[0], BMCT_ROAD_AXES.causewayMainlandSplit[1]],
+    length: 18,
     craneIds: ['C-09'],
-    assignedVesselId: null,
+    assignedVesselId: 'V-06',
   },
 ];
 
 function computeBerthedPose(dock: DockStation): { x: number; z: number; rotY: number } {
   // Strict open-water clearance outside concrete pier edge & rubber dock fenders (zero pier clipping)
   const distSeaward =
-    dock.id === 'DOCK-06' ? -4.4 : dock.sizeClass === 'BIG' ? -6.65 : -5.95;
+    dock.id === 'DOCK-06' ? -5.8 : dock.sizeClass === 'BIG' ? -6.65 : -5.95;
   const [sx, sz] = localToWorldXZ(dock.x, dock.z, dock.rotY, distSeaward, 0);
   return { x: sx, z: sz, rotY: dock.rotY };
 }
 
 const dock1Ship = computeBerthedPose(INITIAL_DOCKS[0]);
 const dock2Ship = computeBerthedPose(INITIAL_DOCKS[1]);
+const dock3Ship = computeBerthedPose(INITIAL_DOCKS[2]);
 const dock4Ship = computeBerthedPose(INITIAL_DOCKS[3]);
 const dock5Ship = computeBerthedPose(INITIAL_DOCKS[4]);
+const dock6Ship = computeBerthedPose(INITIAL_DOCKS[5]);
 
 const INITIAL_VESSELS: VesselEntity[] = [
   {
@@ -393,20 +431,20 @@ const INITIAL_VESSELS: VesselEntity[] = [
     flag: 'Singapore',
     sizeClass: 'BIG',
     cargoCategory: 'High-Value Electronics',
-    dockId: null,
-    berthLabel: 'Deep Water Approach Channel',
-    x: -132,
-    z: -115,
-    rotY: 0.08,
-    eta: 'Approaching',
+    dockId: 'DOCK-03',
+    berthLabel: 'DOCK-03 · GTI',
+    x: dock3Ship.x,
+    z: dock3Ship.z,
+    rotY: dock3Ship.rotY,
+    eta: 'Berthed',
     teu: 210,
     priority: 'High',
-    unloadedPct: 0,
-    exportLoadedPct: 0,
-    remainingTime: 'Needs BIG Dock',
-    status: 'ARRIVING',
+    unloadedPct: 18,
+    exportLoadedPct: 22,
+    remainingTime: '5m 10s left',
+    status: 'BERTHED',
     stateTicks: 0,
-    cameraPose: { position: [-88, 28, -85], target: [-132, 2, -115] },
+    cameraPose: { position: [-18, 22, 86], target: [dock3Ship.x, 2, dock3Ship.z] },
   },
   {
     id: 'V-04',
@@ -459,20 +497,64 @@ const INITIAL_VESSELS: VesselEntity[] = [
     flag: 'Marshall Islands',
     sizeClass: 'SMALL',
     cargoCategory: 'Reefer / Cold-Chain',
-    dockId: null,
-    berthLabel: 'Elephanta Channel',
-    x: -88,
-    z: 62,
-    rotY: -0.78,
-    eta: 'Arriving',
+    dockId: 'DOCK-06',
+    berthLabel: 'DOCK-06 · BPCL',
+    x: dock6Ship.x,
+    z: dock6Ship.z,
+    rotY: dock6Ship.rotY,
+    eta: 'Berthed',
     teu: 62,
+    priority: 'Standard',
+    unloadedPct: 25,
+    exportLoadedPct: 19,
+    remainingTime: '4m 20s left',
+    status: 'BERTHED',
+    stateTicks: 0,
+    cameraPose: { position: [-40, 18, 118], target: [dock6Ship.x, 2, dock6Ship.z] },
+  },
+  {
+    id: 'V-07',
+    name: 'MV INDUS HORIZON',
+    imo: 'IMO 9921044',
+    flag: 'India',
+    sizeClass: 'BIG',
+    cargoCategory: 'Export / Import CFS',
+    dockId: null,
+    berthLabel: 'Elephanta Deep Channel',
+    x: -135,
+    z: -120,
+    rotY: 0.08,
+    eta: 'Queued',
+    teu: 196,
+    priority: 'High',
+    unloadedPct: 0,
+    exportLoadedPct: 0,
+    remainingTime: 'Next BIG Berth',
+    status: 'ARRIVING',
+    stateTicks: 4,
+    cameraPose: { position: [-95, 26, -90], target: [-135, 2, -120] },
+  },
+  {
+    id: 'V-08',
+    name: 'MV MALABAR TRADER',
+    imo: 'IMO 9689112',
+    flag: 'Panama',
+    sizeClass: 'SMALL',
+    cargoCategory: 'General Customs LCL',
+    dockId: null,
+    berthLabel: 'Elephanta Channel South',
+    x: -146,
+    z: 75,
+    rotY: -0.35,
+    eta: 'Queued',
+    teu: 64,
     priority: 'Standard',
     unloadedPct: 0,
     exportLoadedPct: 0,
-    remainingTime: 'Needs SMALL Dock',
+    remainingTime: 'Next SMALL Berth',
     status: 'ARRIVING',
-    stateTicks: 0,
-    cameraPose: { position: [-58, 22, 82], target: [-88, 2, 62] },
+    stateTicks: 4,
+    cameraPose: { position: [-108, 22, 95], target: [-146, 2, 75] },
   },
 ];
 
@@ -552,40 +634,59 @@ const INITIAL_CRANES: CraneEntity[] = [
   makeCraneOnDock('C-02', 'STS-02', INITIAL_DOCKS[0], 5.5, 'Amit Deshmukh', 'A. Kulkarni', 96, 'ACTIVE', 36, 'AGV-014'),
   makeCraneOnDock('C-03', 'STS-03', INITIAL_DOCKS[1], -7.0, 'Vikram Nair', 'A. Kulkarni', 99, 'ACTIVE', 40, 'ITV-318'),
   makeCraneOnDock('C-04', 'STS-04', INITIAL_DOCKS[1], 7.0, 'Suresh Jadhav', 'R. Menon', 92, 'ACTIVE', 33, 'AGV-012'),
-  makeCraneOnDock('C-05', 'STS-05', INITIAL_DOCKS[2], -7.5, 'Priya Sharma', 'R. Menon', 97, 'STANDBY', 35, 'ITV-405'),
-  makeCraneOnDock('C-06', 'STS-06', INITIAL_DOCKS[2], 7.5, 'Deepak Joshi', 'R. Menon', 95, 'STANDBY', 34, 'ITV-412'),
-  makeCraneOnDock('C-07', 'STS-07', INITIAL_DOCKS[3], 0, 'K. Gaikwad', 'S. Nair', 94, 'ACTIVE', 28, 'ITV-405'),
-  makeCraneOnDock('C-08', 'STS-08', INITIAL_DOCKS[4], 0, 'M. Sawant', 'S. Nair', 93, 'ACTIVE', 27, 'ITV-412'),
-  makeCraneOnDock('C-09', 'STS-09', INITIAL_DOCKS[5], 0, 'R. Bhosale', 'S. Nair', 96, 'STANDBY', 29, 'AGV-012'),
+  makeCraneOnDock('C-05', 'STS-05', INITIAL_DOCKS[2], -7.5, 'Priya Sharma', 'R. Menon', 97, 'ACTIVE', 35, 'ITV-309'),
+  makeCraneOnDock('C-06', 'STS-06', INITIAL_DOCKS[2], 7.5, 'Deepak Joshi', 'R. Menon', 95, 'ACTIVE', 34, 'ITV-311'),
+  makeCraneOnDock('C-07', 'STS-07', INITIAL_DOCKS[3], 0, 'K. Gaikwad', 'S. Nair', 94, 'ACTIVE', 28, 'ITV-313'),
+  makeCraneOnDock('C-08', 'STS-08', INITIAL_DOCKS[4], 0, 'M. Sawant', 'S. Nair', 93, 'ACTIVE', 27, 'ITV-315'),
+  makeCraneOnDock('C-09', 'STS-09', INITIAL_DOCKS[5], 0, 'R. Bhosale', 'S. Nair', 96, 'ACTIVE', 29, 'ITV-317'),
 ];
 
-const INITIAL_VEHICLES: VehicleEntity[] = [
-  { id: 'ITV-317', cabNumber: '317', driver: 'R. Deshmukh', coDriver: 'K. Sawant', fuelPct: 86, assignedCrane: 'STS-01', destination: 'BLOCK-A', cargoCategory: 'General Dry', cargoBrand: 'tex', status: 'HAULING' },
-  { id: 'AGV-014', cabNumber: '014', driver: 'N. Shinde', coDriver: 'Auto-Assist', fuelPct: 92, assignedCrane: 'STS-02', destination: 'RAIL-01', cargoCategory: 'Inland Rail Express', cargoBrand: 'cmacgm', status: 'HAULING' },
-  { id: 'ITV-318', cabNumber: '318', driver: 'S. Pawar', coDriver: 'P. More', fuelPct: 79, assignedCrane: 'STS-03', destination: 'WH-01', cargoCategory: 'Reefer / Cold-Chain', cargoBrand: 'maersk', status: 'LOADING' },
-  { id: 'ITV-319', cabNumber: '319', driver: 'D. Patil', coDriver: 'R. Mane', fuelPct: 84, assignedCrane: 'STS-04', destination: 'WH-01', cargoCategory: 'Reefer / Cold-Chain', cargoBrand: 'reefer', status: 'HAULING' },
-  { id: 'AGV-012', cabNumber: '012', driver: 'M. Vance', coDriver: 'Auto-Assist', fuelPct: 94, assignedCrane: 'STS-05', destination: 'WH-02', cargoCategory: 'High-Value Electronics', cargoBrand: 'msc', status: 'RETURNING' },
-  { id: 'ITV-405', cabNumber: '405', driver: 'V. Kale', coDriver: 'D. Rane', fuelPct: 81, assignedCrane: 'STS-07', destination: 'WH-04', cargoCategory: 'Hazardous / Chemical', cargoBrand: 'orange', status: 'HAULING' },
-  { id: 'ITV-412', cabNumber: '412', driver: 'A. More', coDriver: 'T. Shetty', fuelPct: 88, assignedCrane: 'STS-08', destination: 'WH-05', cargoCategory: 'General Customs LCL', cargoBrand: 'slate', status: 'HAULING' },
-  { id: 'ITV-419', cabNumber: '419', driver: 'H. Salvi', coDriver: 'P. Joshi', fuelPct: 77, assignedCrane: 'STS-09', destination: 'WH-03', cargoCategory: 'Export / Import CFS', cargoBrand: 'reefer', status: 'HAULING' },
-  { id: 'ITV-501', cabNumber: '501', driver: 'B. Thakur', coDriver: 'N. Naik', fuelPct: 91, assignedCrane: 'BMCT-STS-01', destination: 'BMCT-YARD', cargoCategory: 'General Dry', cargoBrand: 'maersk', status: 'HAULING' },
-  { id: 'ITV-502', cabNumber: '502', driver: 'K. Tawde', coDriver: 'S. Bane', fuelPct: 83, assignedCrane: 'BMCT-STS-02', destination: 'WH-01', cargoCategory: 'Reefer / Cold-Chain', cargoBrand: 'cmacgm', status: 'LOADING' },
-  { id: 'ITV-503', cabNumber: '503', driver: 'P. Mhatre', coDriver: 'A. Vaidya', fuelPct: 89, assignedCrane: 'BMCT-STS-03', destination: 'WH-02', cargoCategory: 'High-Value Electronics', cargoBrand: 'msc', status: 'HAULING' },
-  { id: 'ITV-504', cabNumber: '504', driver: 'R. Kamble', coDriver: 'V. Naik', fuelPct: 85, assignedCrane: 'BMCT-STS-04', destination: 'WH-05', cargoCategory: 'General Customs LCL', cargoBrand: 'tex', status: 'RETURNING' },
-  { id: 'ITV-601', cabNumber: '601', driver: 'S. Kulkarni', coDriver: 'Rail Ops', fuelPct: 91, assignedCrane: 'RMG-01', destination: 'BAY-01', cargoCategory: 'Inland Rail Express', cargoBrand: 'maersk', status: 'HAULING' },
-  { id: 'ITV-602', cabNumber: '602', driver: 'M. Shinde', coDriver: 'Rail Ops', fuelPct: 88, assignedCrane: 'RMG-02', destination: 'BAY-02', cargoCategory: 'Reefer / Cold-Chain', cargoBrand: 'reefer', status: 'HAULING' },
-  { id: 'ITV-603', cabNumber: '603', driver: 'A. Phadke', coDriver: 'Rail Ops', fuelPct: 90, assignedCrane: 'RMG-03', destination: 'BAY-03', cargoCategory: 'Inland Rail Express', cargoBrand: 'cmacgm', status: 'HAULING' },
-  { id: 'ITV-604', cabNumber: '604', driver: 'V. Joshi', coDriver: 'Rail Ops', fuelPct: 87, assignedCrane: 'RMG-04', destination: 'BAY-04', cargoCategory: 'High-Value Electronics', cargoBrand: 'msc', status: 'HAULING' },
-  { id: 'ITV-605', cabNumber: '605', driver: 'P. Rane', coDriver: 'Rail Ops', fuelPct: 84, assignedCrane: 'RMG-05', destination: 'BAY-05', cargoCategory: 'Inland Rail Express', cargoBrand: 'tex', status: 'HAULING' },
-  { id: 'ITV-606', cabNumber: '606', driver: 'K. Tawde', coDriver: 'Rail Ops', fuelPct: 89, assignedCrane: 'RMG-06', destination: 'BAY-06', cargoCategory: 'Hazardous / Chemical', cargoBrand: 'orange', status: 'HAULING' },
-];
+const INITIAL_VEHICLES: VehicleEntity[] = Array.from({ length: 44 }, (_, idx) => {
+  const num = 301 + idx;
+  const categories: CargoCategory[] = [
+    'General Dry',
+    'Reefer / Cold-Chain',
+    'High-Value Electronics',
+    'Export / Import CFS',
+    'Hazardous / Chemical',
+    'General Customs LCL',
+    'Inland Rail Express',
+  ];
+  const cat = categories[idx % categories.length];
+  return {
+    id: `ITV-${num}`,
+    cabNumber: String(num),
+    driver: idx % 5 === 1 ? 'N. Shinde' : idx % 3 === 0 ? 'R. Deshmukh' : 'S. Pawar',
+    coDriver: idx % 6 === 1 ? 'Auto-Assist' : 'Port Fleet',
+    fuelPct: 78 + (idx % 20),
+    assignedCrane: idx < 13 ? `STS-0${(idx % 9) + 1}` : idx < 22 ? `BLOCK-${['A', 'B', 'C', 'D'][idx % 4]}` : `RMG-0${(idx % 6) + 1}`,
+    destination: idx < 22 ? 'YARD / WH' : `BAY-0${(idx % 6) + 1}`,
+    cargoCategory: cat,
+    cargoBrand: idx % 4 === 0 ? 'maersk' : idx % 4 === 1 ? 'cmacgm' : idx % 4 === 2 ? 'msc' : 'tex',
+    status: 'HAULING',
+  };
+});
 
-// Open Container Yard inside verified Section A & Section B pads
+// Open Container Yard inside verified Section A & Section B pads + Expanded BMCT Multi-Row Terminal
 const INITIAL_BLOCKS: YardBlockEntity[] = [
-  { id: 'BLOCK-A', name: 'Block A', role: 'General Dry', xCenter: 10, zCenter: -48, totalCapacity: 120, occupied: 72, rtgCount: 3 },
-  { id: 'BLOCK-B', name: 'Block B', role: 'Heavy / Export', xCenter: 10, zCenter: -4, totalCapacity: 120, occupied: 84, rtgCount: 2 },
-  { id: 'BLOCK-C', name: 'Block C', role: 'Empty / Transship', xCenter: 10, zCenter: 30, totalCapacity: 120, occupied: 58, rtgCount: 1 },
-  { id: 'BLOCK-D', name: 'Block D', role: 'Overflow Buffer', xCenter: 8.5, zCenter: 65, totalCapacity: 120, occupied: 64, rtgCount: 2 },
+  { id: 'BLOCK-A', name: 'Block A', role: 'General Dry', xCenter: 10, zCenter: -48, totalCapacity: 2400, occupied: 1580, reservedInbound: 0, rtgCount: 4 },
+  { id: 'BLOCK-B', name: 'Block B', role: 'Heavy / Export', xCenter: 10, zCenter: -4, totalCapacity: 2000, occupied: 1320, reservedInbound: 0, rtgCount: 4 },
+  { id: 'BLOCK-C', name: 'Block C', role: 'Empty / Transship', xCenter: 10, zCenter: 30, totalCapacity: 1300, occupied: 840, reservedInbound: 0, rtgCount: 2 },
+  { id: 'BLOCK-D', name: 'Block D', role: 'Overflow Buffer', xCenter: 8.5, zCenter: 65, totalCapacity: 1800, occupied: 1120, reservedInbound: 0, rtgCount: 2 },
+  ...BMCT_BLOCK_SPECS.map((spec) => {
+    const [wx, wz] = bmctToWorld(spec.centerLx, 0);
+    return {
+      id: spec.id,
+      name: spec.id,
+      role: spec.name,
+      xCenter: wx,
+      zCenter: wz,
+      totalCapacity: spec.maxCapacityTEU,
+      occupied: 320,
+      reservedInbound: 0,
+      rtgCount: 2,
+    };
+  }),
 ];
 
 const TRAIN_BRAND_ROTATION: ContainerBrand[] = [
@@ -636,10 +737,10 @@ const INITIAL_TRAINS: TrainEntity[] = [
     locoColor: '#1D5EA8',
     locoStripeColor: '#38BDF8',
     totalWagons: 16,
-    loadedCount: 12,
+    loadedCount: 11,
     status: 'LOADING',
     dispatchNonce: 0,
-    wagons: makeInitialWagons('TRAIN-01', 1, 12, 1),
+    wagons: makeInitialWagons('TRAIN-01', 1, 11, 1),
   },
   {
     id: 'TRAIN-02',
@@ -659,7 +760,7 @@ const INITIAL_TRAINS: TrainEntity[] = [
   },
   {
     id: 'TRAIN-03',
-    corridorCode: 'JNPT-EXP3',
+    corridorCode: 'JNPA-EXP3',
     destination: 'Pune / Nagpur',
     trackNumber: 3,
     trackOffset: 0.0,
@@ -668,10 +769,10 @@ const INITIAL_TRAINS: TrainEntity[] = [
     locoColor: '#C2410C',
     locoStripeColor: '#1D5EA8',
     totalWagons: 16,
-    loadedCount: 15,
+    loadedCount: 13,
     status: 'NEAR FULL',
     dispatchNonce: 0,
-    wagons: makeInitialWagons('TRAIN-03', 3, 15, 3),
+    wagons: makeInitialWagons('TRAIN-03', 3, 13, 3),
   },
   {
     id: 'TRAIN-04',
@@ -684,10 +785,26 @@ const INITIAL_TRAINS: TrainEntity[] = [
     locoColor: '#15549A',
     locoStripeColor: '#FACC15',
     totalWagons: 16,
+    loadedCount: 4,
+    status: 'LOADING',
+    dispatchNonce: 0,
+    wagons: makeInitialWagons('TRAIN-04', 4, 4, 4),
+  },
+  {
+    id: 'TRAIN-05',
+    corridorCode: 'JNPA-S5',
+    destination: 'Bangalore / ICD',
+    trackNumber: 5,
+    trackOffset: 3.2,
+    locoClass: 'WAG-9 #31944',
+    locoNumber: '31944',
+    locoColor: '#0F766E',
+    locoStripeColor: '#FDE047',
+    totalWagons: 16,
     loadedCount: 2,
     status: 'LOADING',
     dispatchNonce: 0,
-    wagons: makeInitialWagons('TRAIN-04', 4, 2, 4),
+    wagons: makeInitialWagons('TRAIN-05', 5, 2, 5),
   },
 ];
 
@@ -701,7 +818,18 @@ const INITIAL_WAREHOUSES: WarehouseEntity[] = [
 ];
 
 function formatClockTime(): string {
-  return new Date().toTimeString().slice(0, 8);
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date());
+  } catch {
+    const d = new Date(Date.now() + 19800000);
+    return d.toISOString().slice(11, 19);
+  }
 }
 
 export function getRouteTargetForCategory(
@@ -711,7 +839,7 @@ export function getRouteTargetForCategory(
   railPriority: boolean
 ): { kind: 'yard' | 'warehouse' | 'rail'; id: string; label: string; color: string } {
   if (railPriority || category === 'Inland Rail Express') {
-    return { kind: 'rail', id: 'RAIL-01', label: 'JNPT ICD Rail Terminal', color: CATEGORY_COLORS['Inland Rail Express'] };
+    return { kind: 'rail', id: 'RAIL-01', label: 'JNPA ICD Rail Terminal', color: CATEGORY_COLORS['Inland Rail Express'] };
   }
   const wh = warehouses.find((w) => w.cargoCategory === category);
   if (wh) {
@@ -734,6 +862,8 @@ export interface PortStoreState {
   fullView: boolean;
   nightMode: boolean;
   hologramMode: boolean;
+  pipeXRayActive: boolean;
+  pipeXRayFilter: PipeProductFilter;
   indiaMapOpen: boolean;
   showDataAudit: boolean;
   showPerfPill: boolean;
@@ -742,6 +872,7 @@ export interface PortStoreState {
   selectedContainer: ContainerManifest | null;
   validationAlert: ValidationAlert | null;
   highlightedDockId: string | null;
+  hoveredShip: { shipId: string; x: number; y: number } | null;
 
   gisAudit: GisAuditSummary;
 
@@ -754,10 +885,12 @@ export interface PortStoreState {
     rail: boolean;
     roads: boolean;
     nature: boolean;
+    weather: boolean;
     callouts: boolean;
     zoningMap: boolean;
     labels: boolean;
     truckIds: boolean;
+    allRouteSplines: boolean;
   };
 
   whatIf: {
@@ -767,9 +900,16 @@ export interface PortStoreState {
     yardCongestion: number;
   };
 
+  weatherMode: WeatherMode;
+  weatherAffectsOps: boolean;
+  simPaused: boolean;
+  simSpeed: 0.5 | 1 | 2 | 4;
+  eventFilter: 'ALL' | 'OPS' | 'ALERTS' | 'WEATHER';
+
   timelineMinutes: number;
   tickCount: number;
   avgTurnaroundSec: number;
+  lifecycleMovesPerMin: number;
   approvedAllocations: number;
   activeCategoryHighlight: CargoCategory;
   highlightFlashUntil: number;
@@ -778,6 +918,7 @@ export interface PortStoreState {
   railTotalWagons: number;
   trainDispatchCount: number;
   trainDispatchNonce: number;
+  fleetSummary: FleetDutySummary;
 
   trains: TrainEntity[];
   docks: DockStation[];
@@ -786,6 +927,7 @@ export interface PortStoreState {
   vehicles: VehicleEntity[];
   blocks: YardBlockEntity[];
   warehouses: WarehouseEntity[];
+  tankFarm: TankFarmSnapshot;
   lifecycle: LifecycleStage[];
   eventStream: EventLogItem[];
 
@@ -794,18 +936,26 @@ export interface PortStoreState {
   setFullView: (v: boolean) => void;
   setNightMode: (v: boolean) => void;
   setHologramMode: (v: boolean) => void;
+  setPipeXRayActive: (active: boolean) => void;
+  setPipeXRayFilter: (filter: PipeProductFilter) => void;
   setIndiaMapOpen: (v: boolean) => void;
   setShowDataAudit: (v: boolean) => void;
   setShowPerfPill: (v: boolean) => void;
   setShowCompareModal: (v: boolean) => void;
   setSelectedEntity: (entity: SelectedEntity) => void;
   selectContainer: (manifest: ContainerManifest | null) => void;
+  setHoveredShip: (hovered: { shipId: string; x: number; y: number } | null) => void;
   setGisAudit: (audit: GisAuditSummary) => void;
   clearValidationAlert: () => void;
   toggleLayer: (key: keyof PortStoreState['layers']) => void;
   toggleWhatIf: (key: 'vesselSurge' | 'craneC04Maintenance' | 'railPriority') => void;
   setYardCongestion: (val: number) => void;
   setTimelineMinutes: (mins: number) => void;
+  setWeatherMode: (mode: WeatherMode) => void;
+  setWeatherAffectsOps: (v: boolean) => void;
+  toggleSimPause: () => void;
+  setSimSpeed: (spd: 0.5 | 1 | 2 | 4) => void;
+  setEventFilter: (f: 'ALL' | 'OPS' | 'ALERTS' | 'WEATHER') => void;
 
   assignVesselToDock: (vesselId: string, dockId: string) => { ok: boolean; message: string };
   departVessel: (vesselId: string) => void;
@@ -813,12 +963,22 @@ export interface PortStoreState {
   spawnArrivingShip: (sizeClass: ShipSizeClass, cargoCategory: CargoCategory) => void;
   deployRailContainer: (trainId: string, wagonIdx0: number, brand: ContainerBrand, cycleKey?: number) => void;
   loadRailWagon: (trainId?: string) => void;
-  dispatchTrain: (trainId?: string) => void;
+  dispatchTrain: (trainId?: string, forceManual?: boolean) => void;
+  markTrainTrackClear: (trainId: string) => void;
   startIncomingEmptyTrain: (trainId: string) => void;
   completeTrainArrival: (trainId: string) => void;
   recordDelivery: (cargoCategory: CargoCategory) => void;
+  toggleTankMov: (tankId: string) => void;
+  toggleTankPump: (pumpId: string) => void;
+  toggleTankCustoms: (tankId: string) => void;
+  triggerTankFarmDeluge: () => void;
+  toggleTankFarmEsd: () => void;
+  addZone3SafetyEvent: (message: string, focusKind?: 'tankFarm' | 'tank' | 'tanker', focusId?: string) => void;
+  syncLedgerToStore: () => void;
   stepSimulation: () => void;
 }
+
+let lastLedgerSnapshotSync = -1;
 
 export const usePortStore = create<PortStoreState>((set, get) => ({
   cameraPreset: 'free',
@@ -827,6 +987,8 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   fullView: false,
   nightMode: false,
   hologramMode: false,
+  pipeXRayActive: false,
+  pipeXRayFilter: 'ALL',
   indiaMapOpen: false,
   showDataAudit: false,
   showPerfPill: true,
@@ -835,6 +997,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   selectedContainer: null,
   validationAlert: null,
   highlightedDockId: null,
+  hoveredShip: null,
 
   gisAudit: {
     loaded: false,
@@ -860,10 +1023,12 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     rail: true,
     roads: true,
     nature: true,
+    weather: true,
     callouts: true,
     zoningMap: false,
     labels: false,
     truckIds: true,
+    allRouteSplines: false,
   },
 
   whatIf: {
@@ -873,9 +1038,16 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     yardCongestion: 25,
   },
 
+  weatherMode: 'CLEAR_WINTER',
+  weatherAffectsOps: true,
+  simPaused: false,
+  simSpeed: 1,
+  eventFilter: 'ALL',
+
   timelineMinutes: 0,
   tickCount: 0,
   avgTurnaroundSec: 318,
+  lifecycleMovesPerMin: 0,
   approvedAllocations: 0,
   activeCategoryHighlight: 'High-Value Electronics',
   highlightFlashUntil: 0,
@@ -884,6 +1056,24 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   railTotalWagons: INITIAL_TRAINS.length * 16,
   trainDispatchCount: 0,
   trainDispatchNonce: 0,
+  fleetSummary: {
+    totalTrucks: 44,
+    activeTrucks: 44,
+    idleTrucks: 0,
+    activeCranes: 13,
+    totalCranes: 13,
+    trucksPerDock: {
+      'DOCK-01': 4,
+      'DOCK-02': 4,
+      'DOCK-03': 4,
+      'DOCK-04': 2,
+      'DOCK-05': 2,
+      'DOCK-06': 2,
+      'BMCT-A': 4,
+      'BMCT-B': 4,
+    },
+    craneStates: {},
+  },
 
   trains: INITIAL_TRAINS,
   docks: INITIAL_DOCKS,
@@ -892,17 +1082,18 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   vehicles: INITIAL_VEHICLES,
   blocks: INITIAL_BLOCKS,
   warehouses: INITIAL_WAREHOUSES,
+  tankFarm: tankFarmSim.getSnapshot(),
   lifecycle: [
-    { stage: 'Waiting', count: 44 },
-    { stage: 'Allocated', count: 68 },
-    { stage: 'Loading Slot', count: 36 },
-    { stage: 'In Transit', count: 52 },
-    { stage: 'Dispatched', count: 214 },
+    { bucket: 'ON_SHIP', stage: 'On Ship', count: 0 },
+    { bucket: 'IN_STORAGE', stage: 'In Storage', count: 0 },
+    { bucket: 'CRANE_RAIL', stage: 'Crane / Rail', count: 0 },
+    { bucket: 'IN_TRANSIT', stage: 'In Transit', count: 0 },
+    { bucket: 'DISPATCHED', stage: 'Dispatched', count: 0 },
   ],
   eventStream: [
-    { id: 'E-1', time: '02:48:12', tag: 'CRANE', message: 'STS-01 & STS-02 unloading MV OCEAN TITAN at NSICT Pier → Open Yard.' },
-    { id: 'E-2', time: '02:49:04', tag: 'STORAGE', message: 'WH-01 Cold Storage Hub receiving Reefer boxes via NSFT Approach Bridge.' },
-    { id: 'E-3', time: '02:50:19', tag: 'AI', message: 'PRATYAKSH AI ready: Assign MV AURORA (BIG) to GTI Deep Berth (DOCK-03) + WH-02.' },
+    { id: 'E-1', time: formatClockTime(), tag: 'CRANE', message: 'STS-01 & STS-02 unloading MV OCEAN TITAN at NSIGT Pier → Open Yard.', focusKind: 'dock', focusId: 'DOCK-01' },
+    { id: 'E-2', time: formatClockTime(), tag: 'STORAGE', message: 'WH-01 Cold Storage Hub receiving Reefer boxes via NSFT Approach Bridge.', focusKind: 'warehouse', focusId: 'WH-01' },
+    { id: 'E-3', time: formatClockTime(), tag: 'WEATHER', message: WEATHER_PRESETS.CLEAR_WINTER.imdBulletin },
   ],
 
   setCameraPreset: (preset) =>
@@ -921,6 +1112,16 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   setFullView: (v) => set({ fullView: v }),
   setNightMode: (v) => set({ nightMode: v }),
   setHologramMode: (v) => set({ hologramMode: v }),
+  setPipeXRayActive: (active) =>
+    set((s) => ({
+      pipeXRayActive: active,
+      selectedEntity: active
+        ? { kind: 'pipeXRay', id: 'BPCL-CORRIDOR' }
+        : s.selectedEntity?.kind === 'pipeXRay'
+          ? null
+          : s.selectedEntity,
+    })),
+  setPipeXRayFilter: (filter) => set({ pipeXRayFilter: filter }),
   setIndiaMapOpen: (v) => set({ indiaMapOpen: v }),
   setShowDataAudit: (v) => set({ showDataAudit: v }),
   setShowPerfPill: (v) => set({ showPerfPill: v }),
@@ -929,6 +1130,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     set((s) => ({
       selectedEntity: entity,
       selectedContainer: entity?.kind === 'container' ? s.selectedContainer : null,
+      pipeXRayActive: entity === null ? false : entity.kind === 'pipeXRay' ? true : s.pipeXRayActive,
     })),
   selectContainer: (manifest) =>
     set(
@@ -939,6 +1141,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
           }
         : { selectedEntity: null, selectedContainer: null }
     ),
+  setHoveredShip: (hovered) => set({ hoveredShip: hovered }),
   setGisAudit: (audit) => set({ gisAudit: audit }),
   clearValidationAlert: () => set({ validationAlert: null, highlightedDockId: null }),
 
@@ -947,39 +1150,55 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       layers: { ...s.layers, [key]: !s.layers[key] },
     })),
 
-  toggleWhatIf: (key) =>
-    set((s) => {
-      const nextVal = !s.whatIf[key];
-      const nextWhatIf = { ...s.whatIf, [key]: nextVal };
-      const nextCranes = s.cranes.map((c) => {
-        if (c.code === 'STS-04') {
-          return { ...c, status: nextWhatIf.craneC04Maintenance ? ('MAINTENANCE' as const) : ('ACTIVE' as const) };
-        }
-        return c;
-      });
-      const msg =
-        key === 'vesselSurge'
+  toggleWhatIf: (key) => {
+    const s = get();
+    const nextVal = !s.whatIf[key];
+    const nextWhatIf = { ...s.whatIf, [key]: nextVal };
+    const nextCranes = s.cranes.map((c) => {
+      if (c.code === 'STS-04') {
+        return { ...c, status: nextWhatIf.craneC04Maintenance ? ('MAINTENANCE' as const) : ('ACTIVE' as const) };
+      }
+      return c;
+    });
+    const msg =
+      key === 'vesselSurge'
+        ? nextVal
+          ? 'What-If Surge ON: 2 extra ships (+1 BIG, +1 SMALL) queued in Elephanta Channel TSS.'
+          : 'What-If Surge OFF: channel arrival rate normalized.'
+        : key === 'craneC04Maintenance'
           ? nextVal
-            ? 'What-If: Vessel Surge (+2 ships) queued in Elephanta Channel.'
-            : 'What-If: Vessel Surge cleared.'
-          : key === 'craneC04Maintenance'
-            ? nextVal
-              ? 'What-If: STS-04 placed into amber maintenance lock.'
-              : 'What-If: STS-04 returned to service.'
-            : nextVal
-              ? 'What-If: Dispatch Mode set to Inland Rail Priority (Emerald flow).'
-              : 'What-If: Category-aligned Yard/Warehouse routing restored.';
+            ? 'What-If: STS-04 placed into amber maintenance lock (trucks rerouted to STS-03).'
+            : 'What-If: STS-04 returned to active hoist service.'
+          : nextVal
+            ? 'What-If: Dispatch Mode set to Inland Rail Priority (TRAIN-01..05 boost).'
+            : 'What-If: Balanced Yard/Warehouse/Rail routing restored.';
 
-      return {
-        whatIf: nextWhatIf,
-        cranes: nextCranes,
-        activeCategoryHighlight: nextWhatIf.railPriority ? 'Inland Rail Express' : s.activeCategoryHighlight,
-        eventStream: [
-          { id: `W-${Date.now()}`, time: formatClockTime(), tag: 'ALERT', message: msg },
-          ...s.eventStream.slice(0, 9),
-        ],
-      };
-    }),
+    set({
+      whatIf: nextWhatIf,
+      cranes: nextCranes,
+      activeCategoryHighlight: nextWhatIf.railPriority ? 'Inland Rail Express' : s.activeCategoryHighlight,
+      eventStream: [
+        {
+          id: `W-${Date.now()}`,
+          time: formatClockTime(),
+          tag: 'ALERT',
+          message: msg,
+          focusKind: key === 'craneC04Maintenance' ? 'crane' : key === 'railPriority' ? 'rail' : 'vessel',
+          focusId: key === 'craneC04Maintenance' ? 'C-04' : key === 'railPriority' ? 'TRAIN-01' : 'V-07',
+        },
+        ...s.eventStream.slice(0, 14),
+      ],
+    });
+
+    if (key === 'vesselSurge' && nextVal) {
+      get().spawnArrivingShip('BIG', 'General Dry');
+      get().spawnArrivingShip('SMALL', 'General Customs LCL');
+    } else if (key === 'vesselSurge' && !nextVal) {
+      set((curr) => ({
+        vessels: curr.vessels.filter((v, idx) => idx < 8 || v.status !== 'ARRIVING'),
+      }));
+    }
+  },
 
   setYardCongestion: (val) =>
     set((s) => ({
@@ -987,6 +1206,43 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     })),
 
   setTimelineMinutes: (mins) => set({ timelineMinutes: Math.max(0, Math.min(30, mins)) }),
+
+  setWeatherMode: (mode) =>
+    set((s) => {
+      const p = WEATHER_PRESETS[mode];
+      return {
+        weatherMode: mode,
+        eventStream: [
+          {
+            id: `WX-${Date.now()}`,
+            time: formatClockTime(),
+            tag: 'WEATHER',
+            message: p.imdBulletin,
+          },
+          ...s.eventStream.slice(0, 14),
+        ],
+      };
+    }),
+
+  setWeatherAffectsOps: (v) =>
+    set((s) => ({
+      weatherAffectsOps: v,
+      eventStream: [
+        {
+          id: `WXO-${Date.now()}`,
+          time: formatClockTime(),
+          tag: 'WEATHER',
+          message: v
+            ? 'Operational weather response ENABLED (wind/rain/cyclone rules govern vessels, cranes & ITVs).'
+            : 'Operational weather response OVERRIDDEN (3D weather visuals only; normal ops speeds).',
+        },
+        ...s.eventStream.slice(0, 14),
+      ],
+    })),
+
+  toggleSimPause: () => set((s) => ({ simPaused: !s.simPaused })),
+  setSimSpeed: (spd) => set({ simSpeed: spd }),
+  setEventFilter: (f) => set({ eventFilter: f }),
 
   assignVesselToDock: (vesselId, dockId) => {
     const s = get();
@@ -1140,8 +1396,6 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
               ? { ...b, occupied: Math.min(b.totalCapacity, b.occupied + 4) }
               : b
           ),
-          railLoadedWagons:
-            route.kind === 'rail' ? Math.min(curr.railTotalWagons, curr.railLoadedWagons + 2) : curr.railLoadedWagons,
           eventStream: [
             {
               id: `AI-${Date.now()}`,
@@ -1244,42 +1498,20 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       idx === wagonIdx0 ? { ...slot, container: manifest } : slot
     );
     const nextLoaded = nextWagons.filter((w) => w.container !== null).length;
-    const isNowFull = nextLoaded >= target.totalWagons;
-
     const updatedTrains: TrainEntity[] = s.trains.map((tr) => {
       if (tr.id !== trainId) return tr;
       return {
         ...tr,
         wagons: nextWagons,
         loadedCount: nextLoaded,
-        status: isNowFull
-          ? 'DEPARTING'
-          : nextLoaded >= 14
-            ? 'NEAR FULL'
-            : 'LOADING',
-        dispatchNonce: isNowFull ? tr.dispatchNonce + 1 : tr.dispatchNonce,
+        status: nextLoaded >= 13 ? 'NEAR FULL' : 'LOADING',
       };
     });
 
     const totalLoaded = updatedTrains.reduce((acc, tr) => acc + tr.loadedCount, 0);
-    const newEvents = isNowFull
-      ? [
-          {
-            id: `RLD-${Date.now()}-${trainId}`,
-            time: formatClockTime(),
-            tag: 'RAIL' as const,
-            message: `${trainId} (${target.corridorCode} · ${target.destination}) departed Track 0${target.trackNumber} with 16/16 TEU.`,
-          },
-          ...s.eventStream.slice(0, 9),
-        ]
-      : s.eventStream;
-
     set({
       trains: updatedTrains,
       railLoadedWagons: totalLoaded,
-      trainDispatchCount: isNowFull ? s.trainDispatchCount + 1 : s.trainDispatchCount,
-      trainDispatchNonce: isNowFull ? s.trainDispatchNonce + 1 : s.trainDispatchNonce,
-      eventStream: newEvents,
     });
   },
 
@@ -1295,16 +1527,29 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     get().deployRailContainer(target.id, emptyIdx, brand);
   },
 
-  dispatchTrain: (trainId) => {
+  dispatchTrain: (trainId, forceManual = false) => {
     const s = get();
     const target =
       (trainId ? s.trains.find((t) => t.id === trainId) : null) ||
       s.trains.find((t) => t.status === 'NEAR FULL' || t.status === 'LOADING');
-    if (!target || target.status === 'DEPARTING' || target.status === 'ARRIVING') return;
+    if (!target || target.status === 'DEPARTING' || target.status === 'ARRIVING' || target.status === 'TRACK CLEAR') return;
+
+    const liveLoaded = getTrainLoadedCount(target.id as TrainId);
+    // Strict full-load guard: automatic dispatch ONLY runs when ledger proves all 16 wagons are loaded
+    if (!forceManual && liveLoaded < 16) {
+      return;
+    }
+
+    const hs = liveTrainHandshake.get(target.id as TrainId);
+    if (hs) {
+      if (forceManual) hs.manualDispatchRequested = true;
+      hs.status = 'DEPARTING';
+      hs.signalGreen = true;
+    }
 
     const updatedTrains = s.trains.map((tr) =>
       tr.id === target.id
-        ? { ...tr, status: 'DEPARTING' as const, dispatchNonce: tr.dispatchNonce + 1 }
+        ? { ...tr, loadedCount: liveLoaded, status: 'DEPARTING' as const, dispatchNonce: tr.dispatchNonce + 1 }
         : tr
     );
     set({
@@ -1316,10 +1561,33 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
           id: `RL-${Date.now()}-${target.id}`,
           time: formatClockTime(),
           tag: 'RAIL',
-          message: `${target.id} (${target.corridorCode} · ${target.destination}) departed Track 0${target.trackNumber} with ${target.loadedCount}/16 TEU.`,
+          message:
+            !forceManual || liveLoaded >= 16
+              ? `${target.id} FULL (16/16 TEU) — auto-departing to DFC Mainline.`
+              : `${target.id} (${target.corridorCode} · ${target.destination}) manually dispatched Track 0${target.trackNumber} (${liveLoaded}/16 TEU).`,
+          focusKind: 'rail',
+          focusId: target.id,
         },
-        ...s.eventStream.slice(0, 9),
+        ...s.eventStream.slice(0, 14),
       ],
+    });
+  },
+
+  markTrainTrackClear: (trainId) => {
+    const s = get();
+    const updatedTrains = s.trains.map((tr) =>
+      tr.id === trainId
+        ? {
+            ...tr,
+            loadedCount: 0,
+            status: 'TRACK CLEAR' as const,
+            wagons: makeInitialWagons(trainId, tr.trackNumber, 0, tr.trackNumber),
+          }
+        : tr
+    );
+    set({
+      trains: updatedTrains,
+      railLoadedWagons: updatedTrains.reduce((acc, tr) => acc + tr.loadedCount, 0),
     });
   },
 
@@ -1346,18 +1614,39 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
           time: formatClockTime(),
           tag: 'RAIL',
           message: `Fresh empty rake for ${trainId} arriving into Track 0${target.trackNumber} (0/16 TEU · 16 Free).`,
+          focusKind: 'rail',
+          focusId: trainId,
         },
-        ...s.eventStream.slice(0, 9),
+        ...s.eventStream.slice(0, 14),
       ],
     });
   },
 
   completeTrainArrival: (trainId) => {
     const s = get();
+    const target = s.trains.find((t) => t.id === trainId);
+    const liveLoaded = getTrainLoadedCount(trainId as TrainId);
     const updatedTrains = s.trains.map((tr) =>
-      tr.id === trainId ? { ...tr, status: 'LOADING' as const } : tr
+      tr.id === trainId
+        ? { ...tr, loadedCount: liveLoaded, status: (liveLoaded >= 13 ? 'NEAR FULL' : 'LOADING') as TrainEntity['status'] }
+        : tr
     );
-    set({ trains: updatedTrains });
+    set({
+      trains: updatedTrains,
+      eventStream: target
+        ? [
+            {
+              id: `RLP-${Date.now()}-${trainId}`,
+              time: formatClockTime(),
+              tag: 'RAIL' as const,
+              message: `${trainId} parked at Track 0${target.trackNumber} (${liveLoaded}/16 TEU) — RMG loading started.`,
+              focusKind: 'rail' as const,
+              focusId: trainId,
+            },
+            ...s.eventStream.slice(0, 14),
+          ]
+        : s.eventStream,
+    });
   },
 
   recordDelivery: (cargoCategory) => {
@@ -1386,26 +1675,283 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     });
   },
 
+  syncLedgerToStore: () => {
+    ensureLedgerInitialized();
+    const snapChanged = ledgerVersions.snapshot !== lastLedgerSnapshotSync;
+    lastLedgerSnapshotSync = ledgerVersions.snapshot;
+
+    set((s) => {
+      const fleetSummary: FleetDutySummary = {
+        totalTrucks: liveFleetSummary.totalTrucks,
+        activeTrucks: liveFleetSummary.activeTrucks,
+        idleTrucks: liveFleetSummary.idleTrucks,
+        activeCranes: liveFleetSummary.activeCranes,
+        totalCranes: liveFleetSummary.totalCranes,
+        trucksPerDock: { ...liveFleetSummary.trucksPerDock },
+        craneStates: { ...liveFleetSummary.craneStates },
+      };
+      const warehouses = s.warehouses.map((w) => {
+        const capSnap = getBlockCapacitySnapshot(w.id as WarehouseId);
+        return {
+          ...w,
+          occupied: capSnap.occupiedTEU,
+          totalCapacity: capSnap.maxCapacityTEU,
+          reservedInbound: capSnap.reservedInboundTEU,
+          overflowTo: capSnap.overflowTo,
+        };
+      });
+
+      const blocks = s.blocks.map((b) => {
+        const capSnap = getBlockCapacitySnapshot(b.id as YardBlockId);
+        const balSnap = getBlockBalanceSnapshot(b.id as YardBlockId);
+        return {
+          ...b,
+          occupied: capSnap.occupiedTEU,
+          totalCapacity: capSnap.maxCapacityTEU,
+          reservedInbound: capSnap.reservedInboundTEU,
+          overflowTo: capSnap.overflowTo,
+          balanceLabel: balSnap.statusLabel,
+          tierSpread: `T${balSnap.minTier}–T${balSnap.maxTier} (Avg ${balSnap.avgTier})`,
+        };
+      });
+
+      const lc = getLifecycleMetrics();
+      const lifecycle: LifecycleStage[] = [
+        { bucket: 'ON_SHIP', stage: 'On Ship', count: lc.onShip },
+        { bucket: 'IN_STORAGE', stage: 'In Storage', count: lc.inStorage },
+        { bucket: 'CRANE_RAIL', stage: 'Crane / Rail', count: lc.craneAndRail },
+        { bucket: 'IN_TRANSIT', stage: 'In Transit', count: lc.inTransit },
+        { bucket: 'DISPATCHED', stage: 'Dispatched', count: lc.dispatched },
+      ];
+      const wx = WEATHER_PRESETS[s.weatherMode];
+      const craneRatio = Math.max(0.4, fleetSummary.activeCranes / Math.max(1, fleetSummary.totalCranes));
+      const wxDelay = s.weatherAffectsOps ? Math.round((1 / Math.max(0.45, wx.shipSpeedMult) - 1) * 90 + (wx.craneHold ? 110 : 0)) : 0;
+      const avgTurnaroundSec = Math.max(210, Math.round(285 / craneRatio + fleetSummary.idleTrucks * 6 - (s.whatIf.railPriority ? 18 : 0) + wxDelay));
+
+      if (!snapChanged) {
+        return {
+          fleetSummary,
+          warehouses,
+          blocks,
+          lifecycle,
+          lifecycleMovesPerMin: lc.movesPerMin,
+          avgTurnaroundSec,
+          tankFarm: tankFarmSim.getSnapshot(),
+        };
+      }
+
+      const trains = s.trains.map((tr) => {
+        const tId = tr.id as TrainId;
+        const boxes = getTrainContainers(tId);
+        const byWagon = new Map<number, NonNullable<(typeof boxes)[number]>>();
+        boxes.forEach((b) => {
+          if (b && b.location.wagonIndex !== undefined) byWagon.set(b.location.wagonIndex, b);
+        });
+
+        const wagons = tr.wagons.map((slot, idx) => {
+          const ent = byWagon.get(idx);
+          if (!ent) return { ...slot, container: null };
+          return {
+            ...slot,
+            container: {
+              id: ent.id,
+              isoNumber: ent.id,
+              brand: shippingLineToPbrBrand(ent.shippingLine),
+              brandLabel: SHIPPING_LINE_LABEL[ent.shippingLine],
+              colorHex: ent.colorHex,
+              sizeType: "40' High-Cube",
+              category: ledgerCategoryToStoreCategory(ent.category),
+              contents: ent.cargoDescription,
+              grossWeightMt: `${ent.weightMT.toFixed(1)} MT`,
+              sealId: ent.sealId,
+              carrierKind: 'train' as const,
+              carrierId: tr.id,
+              locationText: `Loaded on ${tr.id} (${tr.corridorCode}) · Wagon #${String(idx + 1).padStart(2, '0')}`,
+            },
+          };
+        });
+
+        const loadedCount = boxes.filter(Boolean).length;
+        const hs = liveTrainHandshake.get(tId);
+        let status: TrainEntity['status'];
+        if (hs?.status === 'ABSENT') {
+          status = 'TRACK CLEAR';
+        } else if (hs?.status === 'ARRIVING') {
+          status = 'ARRIVING';
+        } else if (hs?.status === 'DEPARTING') {
+          status = 'DEPARTING';
+        } else if (loadedCount >= 13) {
+          status = 'NEAR FULL';
+        } else {
+          status = 'LOADING';
+        }
+
+        return { ...tr, loadedCount, status, wagons };
+      });
+
+      const railLoadedWagons = trains.reduce((acc, t) => acc + t.loadedCount, 0);
+
+      const vessels = s.vessels.map((v) => {
+        if (v.status !== 'BERTHED') return v;
+        const prog = getShipProgress(v.id);
+        return {
+          ...v,
+          unloadedPct: prog.unloadedPct,
+          exportLoadedPct: prog.exportLoadedPct,
+        };
+      });
+
+      return {
+        fleetSummary,
+        warehouses,
+        blocks,
+        trains,
+        railLoadedWagons,
+        vessels,
+        tankFarm: tankFarmSim.getSnapshot(),
+        lifecycle,
+        lifecycleMovesPerMin: lc.movesPerMin,
+        avgTurnaroundSec,
+      };
+    });
+  },
+
+  toggleTankMov: (tankId) =>
+    set((s) => {
+      const tk = tankFarmSim.toggleMov(tankId);
+      if (!tk) return s;
+      return {
+        tankFarm: tankFarmSim.getSnapshot(),
+        eventStream: [
+          {
+            id: `Z3-MOV-${Date.now()}-${tankId}`,
+            time: formatClockTime(),
+            tag: 'STORAGE',
+            message: `Zone 3 Tank ${tk.code} MOV manifold valve ${tk.movOpen ? 'OPENED' : 'CLOSED'}.`,
+            focusKind: 'tank',
+            focusId: tk.id,
+          },
+          ...s.eventStream.slice(0, 14),
+        ],
+      };
+    }),
+
+  toggleTankPump: (pumpId) =>
+    set((s) => {
+      const pm = tankFarmSim.togglePump(pumpId);
+      if (!pm) return s;
+      return {
+        tankFarm: tankFarmSim.getSnapshot(),
+        eventStream: [
+          {
+            id: `Z3-PMP-${Date.now()}-${pumpId}`,
+            time: formatClockTime(),
+            tag: 'STORAGE',
+            message: `Zone 3 Pump ${pm.code} (${pm.label}) ${pm.running ? 'STARTED' : 'STOPPED'}.`,
+            focusKind: 'tankFarm',
+            focusId: 'ZONE-3',
+          },
+          ...s.eventStream.slice(0, 14),
+        ],
+      };
+    }),
+
+  toggleTankCustoms: (tankId) =>
+    set((s) => {
+      const tk = tankFarmSim.toggleCustomsStatus(tankId);
+      if (!tk) return s;
+      return {
+        tankFarm: tankFarmSim.getSnapshot(),
+        eventStream: [
+          {
+            id: `Z3-CUST-${Date.now()}-${tankId}`,
+            time: formatClockTime(),
+            tag: 'STORAGE',
+            message: `JNPA Customs status for ${tk.code} switched to ${tk.customsStatus}.`,
+            focusKind: 'tank',
+            focusId: tk.id,
+          },
+          ...s.eventStream.slice(0, 14),
+        ],
+      };
+    }),
+
+  triggerTankFarmDeluge: () =>
+    set((s) => {
+      tankFarmSim.triggerDeluge(18);
+      return {
+        tankFarm: tankFarmSim.getSnapshot(),
+        eventStream: [
+          {
+            id: `Z3-DLG-${Date.now()}`,
+            time: formatClockTime(),
+            tag: 'ALERT',
+            message: 'Zone 3 Fire-Water Deluge System activated (10.6 bar ring main · corner monitors active).',
+            focusKind: 'tankFarm',
+            focusId: 'ZONE-3',
+          },
+          ...s.eventStream.slice(0, 14),
+        ],
+      };
+    }),
+
+  toggleTankFarmEsd: () =>
+    set((s) => {
+      tankFarmSim.toggleEsd();
+      const active = tankFarmSim.esdActive;
+      return {
+        tankFarm: tankFarmSim.getSnapshot(),
+        eventStream: [
+          {
+            id: `Z3-ESD-${Date.now()}`,
+            time: formatClockTime(),
+            tag: 'ALERT',
+            message: active
+              ? 'ESD-1 EMERGENCY SHUTDOWN TRIPPED — Zone 3 MOVs closed, cargo pumps & loading bays halted.'
+              : 'ESD-1 Emergency Shutdown RESET — Zone 3 non-cutoff MOVs and transfer pumps restored.',
+            focusKind: 'tankFarm',
+            focusId: 'ZONE-3',
+          },
+          ...s.eventStream.slice(0, 14),
+        ],
+      };
+    }),
+
+  addZone3SafetyEvent: (message, focusKind = 'tankFarm', focusId = 'ZONE-3') =>
+    set((s) => ({
+      tankFarm: tankFarmSim.getSnapshot(),
+      eventStream: [
+        {
+          id: `Z3-SAFE-${Date.now()}`,
+          time: formatClockTime(),
+          tag: 'ALERT',
+          message,
+          focusKind,
+          focusId,
+        },
+        ...s.eventStream.slice(0, 14),
+      ],
+    })),
+
   stepSimulation: () =>
     set((s) => {
+      if (s.simPaused) return s;
       const nextTick = s.tickCount + 1;
-      let warehouses = s.warehouses;
-      let blocks = s.blocks;
-      let railLoadedWagons = s.railLoadedWagons;
+      const warehouses = s.warehouses;
+      const blocks = s.blocks;
+      const railLoadedWagons = s.railLoadedWagons;
       let docks = s.docks;
       let cranes = s.cranes;
       const newEvents: EventLogItem[] = [];
+      const wxHold = s.weatherAffectsOps && WEATHER_PRESETS[s.weatherMode].dockHold;
 
-      // 1. Advance berthed cargo ops, auto de-assign at 100%, and cycle departing ships out to sea
+      // 1. Auto de-assign berthed ships once ledger remainingImport == 0 && exportLoadedPct >= 100
       let vessels: VesselEntity[] = s.vessels.map((v) => {
         const st = (v.stateTicks ?? 0) + 1;
 
         if (v.status === 'BERTHED') {
-          const speed = v.sizeClass === 'BIG' ? 0.85 : 1.15;
-          const nextUnload = Math.min(100, +(v.unloadedPct + speed).toFixed(1));
-          const nextExport = Math.min(100, +(v.exportLoadedPct + speed * 0.95).toFixed(1));
-
-          if (nextUnload >= 100 && v.dockId) {
+          const prog = getShipProgress(v.id);
+          if (prog.isFull && v.dockId && !wxHold) {
             const freedDock = docks.find((d) => d.id === v.dockId);
             docks = docks.map((d) =>
               d.id === v.dockId ? { ...d, assignedVesselId: null } : d
@@ -1419,7 +1965,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
               id: `AUTO-DEP-${nextTick}-${v.id}`,
               time: formatClockTime(),
               tag: 'DOCK',
-              message: `${v.name} completed cargo ops (100%) — ${v.dockId} freed & departing to Arabian Sea.`,
+              message: `${v.name} at ${prog.capacityPct}% capacity (ops complete) — auto-departing to ocean, ${v.dockId} freed.`,
+              focusKind: 'vessel',
+              focusId: v.id,
             });
             const dep = computeDepartureVector(v.id, v.dockId, v.x, v.z);
             return {
@@ -1438,21 +1986,20 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
             };
           }
 
-          const remMin = Math.max(1, Math.ceil(((100 - nextUnload) / speed) * 0.03));
           return {
             ...v,
-            unloadedPct: nextUnload,
-            exportLoadedPct: nextExport,
+            unloadedPct: prog.unloadedPct,
+            exportLoadedPct: prog.exportLoadedPct,
             stateTicks: st,
-            remainingTime: `${remMin}m left`,
+            remainingTime: wxHold ? 'Storm Anchor Hold' : `${prog.remainingImport} imp left`,
           };
         }
 
         if (v.status === 'DEPARTING') {
-          // After ~18 ticks sailing into ocean horizon, recycle back cleanly into northern approach channel
-          if (st >= 18) {
+          // After sailing past horizon, recycle fresh arriving ship into northern channel
+          if (st >= 24) {
             const slotIdx = parseInt(v.id.replace(/\D/g, ''), 10) || 1;
-            const anchX = v.sizeClass === 'BIG' ? -76 - (slotIdx % 2) * 12 : -90 - (slotIdx % 2) * 8;
+            const anchX = v.sizeClass === 'BIG' ? -158 : -112;
             const anchZ = v.sizeClass === 'BIG' ? -42 + (slotIdx % 3) * 26 : 38 + (slotIdx % 3) * 18;
             return {
               ...v,
@@ -1475,8 +2022,8 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
         return { ...v, stateTicks: st };
       });
 
-      // 2. Auto-assign waiting ARRIVING vessels to compatible freed docks after 4 ticks clearance
-      if (nextTick % 2 === 0) {
+      // 2. Auto-assign waiting ARRIVING vessels to compatible freed docks (held cleanly during CYCLONE_ALERT)
+      if (!wxHold && nextTick % 2 === 0) {
         const waiting = vessels.find((v) => v.status === 'ARRIVING' && (v.stateTicks ?? 0) >= 4);
         if (waiting) {
           const freeDock =
@@ -1508,7 +2055,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
                     unloadedPct: 0,
                     exportLoadedPct: 0,
                     stateTicks: 0,
-                    remainingTime: '4m 30s left',
+                    remainingTime: 'Active Berth',
                     cameraPose: { position: [camX, 22, camZ], target: [berthedPose.x, 2, berthedPose.z] },
                   }
                 : v
@@ -1518,47 +2065,12 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
               time: formatClockTime(),
               tag: 'AI',
               message: `Auto-berthed ${waiting.name} (${waiting.sizeClass}) at freed ${freeDock.id} (${freeDock.terminalCode}).`,
+              focusKind: 'dock',
+              focusId: freeDock.id,
             });
           }
         }
       }
-
-      if (nextTick % 4 === 0) {
-        const activeBerthed = vessels.filter((v) => v.status === 'BERTHED');
-        const pick = activeBerthed[Math.floor(nextTick / 4) % Math.max(1, activeBerthed.length)];
-        if (pick) {
-          const route = getRouteTargetForCategory(pick.cargoCategory, warehouses, blocks, s.whatIf.railPriority);
-          if (route.kind === 'warehouse') {
-            warehouses = warehouses.map((w) => {
-              if (w.id !== route.id) return w;
-              const nextOcc = w.occupied >= w.totalCapacity ? Math.floor(w.totalCapacity * 0.58) : w.occupied + 1;
-              if (nextOcc / w.totalCapacity >= 0.95 && w.occupied / w.totalCapacity < 0.95) {
-                newEvents.push({
-                  id: `OVF-${Date.now()}`,
-                  time: formatClockTime(),
-                  tag: 'STORAGE',
-                  message: `${w.id} reached 95% capacity — overflow rerouted to BLOCK-D.`,
-                });
-              }
-              return { ...w, occupied: nextOcc };
-            });
-          } else if (route.kind === 'rail') {
-            // RMG cranes handle exact one-by-one wagon deployment physically
-          } else {
-            blocks = blocks.map((b) => {
-              if (b.id !== route.id) return b;
-              const nextOcc = b.occupied >= b.totalCapacity ? Math.floor(b.totalCapacity * 0.55) : b.occupied + 1;
-              return { ...b, occupied: nextOcc };
-            });
-          }
-        }
-      }
-
-      const lifecycle = s.lifecycle.map((item) => {
-        if (item.stage === 'Dispatched') return { ...item, count: item.count + (nextTick % 3 === 0 ? 1 : 0) };
-        if (item.stage === 'In Transit') return { ...item, count: 48 + ((nextTick % 7) - 3) };
-        return item;
-      });
 
       return {
         tickCount: nextTick,
@@ -1568,8 +2080,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
         warehouses,
         blocks,
         railLoadedWagons,
-        lifecycle,
-        eventStream: newEvents.length ? [...newEvents, ...s.eventStream].slice(0, 10) : s.eventStream,
+        eventStream: newEvents.length ? [...newEvents, ...s.eventStream].slice(0, 15) : s.eventStream,
       };
     }),
 }));

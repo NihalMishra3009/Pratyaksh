@@ -33,7 +33,7 @@ function configureTexture(
   }: { srgb?: boolean; repeatX?: number; repeatY?: number; clamp?: boolean } = {}
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 16;
+  tex.anisotropy = 4;
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -51,7 +51,7 @@ function hash2d(x: number, y: number): number {
 }
 
 /**
- * Draws the circular JNPT wave-globe emblem cleanly on a 2D canvas.
+ * Draws the circular JNPA wave-globe emblem cleanly on a 2D canvas.
  */
 export function drawJnptWaveGlobe(
   ctx: CanvasRenderingContext2D,
@@ -556,23 +556,23 @@ export function getAsphaltRoadTextures(repeatX = 2, repeatY = 12): PbrTextureSet
   rough.height = size;
   const rCtx = rough.getContext('2d')!;
 
-  ctx.fillStyle = '#2b2e33';
+  ctx.fillStyle = '#3b3f45';
   ctx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#7E7E7E';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#D4D4D4';
+  rCtx.fillStyle = '#D0D0D0';
   rCtx.fillRect(0, 0, size, size);
 
   // Subtle weathered tire wear tracks along both lanes
-  ctx.fillStyle = 'rgba(24, 26, 30, 0.36)';
-  ctx.fillRect(size * 0.24, 0, size * 0.14, size);
-  ctx.fillRect(size * 0.62, 0, size * 0.14, size);
+  ctx.fillStyle = 'rgba(42, 46, 52, 0.34)';
+  ctx.fillRect(size * 0.22, 0, size * 0.16, size);
+  ctx.fillRect(size * 0.62, 0, size * 0.16, size);
 
-  for (let i = 0; i < 6000; i++) {
+  for (let i = 0; i < 6500; i++) {
     const x = hash2d(i, 5) * size;
     const y = hash2d(i, 9) * size;
-    const v = Math.floor(62 + hash2d(i, 17) * 30);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    const v = Math.floor(54 + hash2d(i, 17) * 32);
+    ctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
     ctx.fillRect(x, y, 2, 2);
 
     const bv = Math.floor(95 + hash2d(i, 31) * 70);
@@ -581,7 +581,7 @@ export function getAsphaltRoadTextures(repeatX = 2, repeatY = 12): PbrTextureSet
   }
 
   // Worn wheel tracks
-  ctx.fillStyle = 'rgba(38, 41, 46, 0.28)';
+  ctx.fillStyle = 'rgba(44, 48, 54, 0.28)';
   ctx.fillRect(210, 0, 96, size);
   ctx.fillRect(710, 0, 96, size);
 
@@ -601,6 +601,128 @@ export function getAsphaltRoadTextures(repeatX = 2, repeatY = 12): PbrTextureSet
   };
   pbrSetCache.set(key, set);
   return set;
+}
+
+/** Seamless weathered dark-grey tarmac (#3b3f45) with aggregate grain & wheel-track wear (no baked lines) */
+export function getCleanTarmacTextures(repeatX = 1, repeatY = 1): PbrTextureSet {
+  const key = `clean-tarmac-${repeatX}-${repeatY}`;
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const diff = document.createElement('canvas');
+  diff.width = size;
+  diff.height = size;
+  const ctx = diff.getContext('2d')!;
+
+  const bump = document.createElement('canvas');
+  bump.width = size;
+  bump.height = size;
+  const bCtx = bump.getContext('2d')!;
+
+  const rough = document.createElement('canvas');
+  rough.width = size;
+  rough.height = size;
+  const rCtx = rough.getContext('2d')!;
+
+  ctx.fillStyle = '#3b3f45';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#D2D2D2';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Subtle tire-wear longitudinal bands
+  ctx.fillStyle = 'rgba(42, 46, 52, 0.22)';
+  ctx.fillRect(size * 0.16, 0, size * 0.18, size);
+  ctx.fillRect(size * 0.66, 0, size * 0.18, size);
+
+  for (let i = 0; i < 5200; i++) {
+    const x = hash2d(i, 7) * size;
+    const y = hash2d(i, 13) * size;
+    const v = Math.floor(52 + hash2d(i, 23) * 34);
+    ctx.fillStyle = `rgba(${v},${v + 3},${v + 7},0.72)`;
+    ctx.fillRect(x, y, 2, 2);
+
+    const bv = Math.floor(92 + hash2d(i, 37) * 72);
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(x, y, 2, 2);
+  }
+
+  const set: PbrTextureSet = {
+    map: configureTexture(diff, { srgb: true, repeatX, repeatY }),
+    bumpMap: configureTexture(bump, { srgb: false, repeatX, repeatY }),
+    roughnessMap: configureTexture(rough, { srgb: false, repeatX, repeatY }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
+}
+
+/** Alpha-transparent dashed white lane marking texture (repeats along V) */
+export function getDashedLineTexture(): THREE.CanvasTexture {
+  const key = 'road-dashed-line-alpha';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 64;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.fillRect(16, 14, 32, 132);
+
+  return configureTexture(c, { srgb: true, repeatX: 1, repeatY: 1 });
+}
+
+/** Alpha-transparent directional turn/straight arrow marking */
+export function getRoadArrowTexture(kind: 'straight' | 'left' | 'right' | 'chevron'): THREE.CanvasTexture {
+  const key = `road-arrow-${kind}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 128;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+
+  if (kind === 'chevron') {
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.88)';
+    ctx.lineWidth = 14;
+    for (let y = 36; y < h - 20; y += 54) {
+      ctx.beginPath();
+      ctx.moveTo(16, y + 32);
+      ctx.lineTo(w / 2, y);
+      ctx.lineTo(w - 16, y + 32);
+      ctx.stroke();
+    }
+  } else if (kind === 'straight') {
+    ctx.fillRect(w / 2 - 10, 78, 20, 148);
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 24);
+    ctx.lineTo(w / 2 - 34, 86);
+    ctx.lineTo(w / 2 + 34, 86);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    const dir = kind === 'right' ? 1 : -1;
+    ctx.fillRect(w / 2 - 10, 118, 20, 110);
+    ctx.fillRect(dir > 0 ? w / 2 - 10 : 28, 108, w / 2 - 18, 20);
+    ctx.beginPath();
+    ctx.moveTo(w / 2 + dir * 48, 118);
+    ctx.lineTo(w / 2 + dir * 16, 86);
+    ctx.lineTo(w / 2 + dir * 16, 150);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  return configureTexture(c, { srgb: true, clamp: true });
 }
 
 export function getSafetyCurbTextures(repeatX = 24): PbrTextureSet {
@@ -680,6 +802,31 @@ export function getLongitudinalCurbTexture(): THREE.CanvasTexture {
   return configureTexture(c, { srgb: true, repeatX: 1, repeatY: 2 });
 }
 
+export function getWorldCurbTexture(repeatX = 1): THREE.CanvasTexture {
+  const key = `world-curb-${repeatX.toFixed(2)}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const half = w / 2;
+  ctx.fillStyle = '#F4B400';
+  ctx.fillRect(0, 0, half, h);
+  ctx.fillStyle = '#1E2229';
+  ctx.fillRect(half, 0, half, h);
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.fillRect(0, 0, w, 10);
+  ctx.fillRect(0, h - 10, w, 10);
+
+  const tex = configureTexture(canvas, { srgb: true, repeatX, repeatY: 1 });
+  textureCache.set(key, tex);
+  return tex;
+}
+
 export function getHazardBumperTexture(variant: 'itv' | 'jersey' = 'itv'): THREE.CanvasTexture {
   const key = `hazard-${variant}`;
   const cached = textureCache.get(key);
@@ -729,7 +876,7 @@ export function getJnptCraneSignTexture(craneCode?: string): THREE.CanvasTexture
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  // JNPT Royal Cobalt Blue steel plate
+  // JNPA Royal Cobalt Blue steel plate
   ctx.fillStyle = '#15549A';
   ctx.fillRect(0, 0, w, h);
 
@@ -738,14 +885,14 @@ export function getJnptCraneSignTexture(craneCode?: string): THREE.CanvasTexture
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, w - 8, h - 8);
 
-  // White circular JNPT wave-globe logo
+  // White circular JNPA wave-globe logo
   drawJnptWaveGlobe(ctx, 320, h / 2, 74, '#FFFFFF', '#15549A');
 
-  // Bold white JNPT text
+  // Bold white JNPA text
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '900 112px Inter, Arial, sans-serif';
   ctx.textBaseline = 'middle';
-  ctx.fillText('JNPT', 425, h / 2 + 4);
+  ctx.fillText('JNPA', 425, h / 2 + 4);
 
   // Optional individual white STS ID plate on right side (STS-01 .. STS-06)
   if (craneCode) {
@@ -766,7 +913,7 @@ export function getJnptCraneSignTexture(craneCode?: string): THREE.CanvasTexture
 }
 
 export function getJnptAdminFacadeTexture(): PbrTextureSet {
-  const key = 'jnpt-admin-facade';
+  const key = 'jnpa-admin-facade-v2';
   const cached = pbrSetCache.get(key);
   if (cached) return cached;
 
@@ -787,22 +934,28 @@ export function getJnptAdminFacadeTexture(): PbrTextureSet {
   rough.height = h;
   const rCtx = rough.getContext('2d')!;
 
-  // White-grey architectural concrete cladding
-  ctx.fillStyle = '#E5E7EB';
+  // Clean corporate off-white architectural cladding with cobalt accent top band
+  ctx.fillStyle = '#F1F5F9';
   ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#0F4C8C';
+  ctx.fillRect(0, 0, w, 42);
+  ctx.fillStyle = '#0284C7';
+  ctx.fillRect(0, 42, w, 10);
+
   bCtx.fillStyle = '#888888';
   bCtx.fillRect(0, 0, w, h);
-  rCtx.fillStyle = '#C4C4C4';
+  rCtx.fillStyle = '#BDBDBD';
   rCtx.fillRect(0, 0, w, h);
 
-  // Architectural panel grid lines
-  ctx.strokeStyle = '#BFC5CE';
+  // Subtle architectural panel seam grid
+  ctx.strokeStyle = '#CBD5E1';
   ctx.lineWidth = 3;
+  ctx.strokeRect(18, 66, w - 36, h - 84);
   bCtx.strokeStyle = '#404040';
   bCtx.lineWidth = 4;
   for (let x = 0; x <= w; x += 128) {
     ctx.beginPath();
-    ctx.moveTo(x, 0);
+    ctx.moveTo(x, 52);
     ctx.lineTo(x, h);
     ctx.stroke();
     bCtx.beginPath();
@@ -810,29 +963,24 @@ export function getJnptAdminFacadeTexture(): PbrTextureSet {
     bCtx.lineTo(x, h);
     bCtx.stroke();
   }
-  for (let y = 0; y <= h; y += 128) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-    bCtx.beginPath();
-    bCtx.moveTo(0, y);
-    bCtx.lineTo(w, y);
-    bCtx.stroke();
-  }
 
-  // Cobalt-blue circular JNPT wave-globe emblem + bold blue JNPT + Jawaharlal Nehru Port Trust
-  drawJnptWaveGlobe(ctx, 355, 198, 72, '#15549A', '#E5E7EB');
+  // Cobalt-blue circular JNPA wave-globe emblem + bold JNPA + Jawaharlal Nehru Port Authority
+  drawJnptWaveGlobe(ctx, 345, 224, 78, '#0F4C8C', '#F1F5F9');
 
-  ctx.fillStyle = '#15549A';
-  ctx.font = '900 106px Inter, Arial, sans-serif';
+  ctx.fillStyle = '#0F4C8C';
+  ctx.font = '900 116px Inter, Arial, sans-serif';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('JNPT', 455, 202);
+  ctx.fillText('JNPA', 450, 228);
 
-  ctx.fillStyle = '#153F75';
-  ctx.font = '700 42px Inter, Arial, sans-serif';
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '800 44px Inter, Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('Jawaharlal Nehru Port Trust', w / 2, 318);
+  ctx.fillText('Jawaharlal Nehru Port Authority', w / 2, 368);
+
+  ctx.fillStyle = '#475569';
+  ctx.font = '700 24px monospace';
+  ctx.fillText('ADMINISTRATIVE HEADQUARTERS · NHAVA SHEVA', w / 2, 434);
 
   const set: PbrTextureSet = {
     map: configureTexture(diff, { srgb: true, clamp: true }),
@@ -843,46 +991,126 @@ export function getJnptAdminFacadeTexture(): PbrTextureSet {
   return set;
 }
 
-export function getHighwayGantrySignTexture(): THREE.CanvasTexture {
-  const key = 'highway-gantry-sign';
+export function getJnpaTollFasciaTexture(): THREE.CanvasTexture {
+  const key = 'jnpa-toll-fascia-v1';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
   const w = 1024;
-  const h = 512;
+  const h = 192;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#0F5298';
+  ctx.fillStyle = '#0F4C8C';
   ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#FACC15';
+  ctx.fillRect(0, 0, w, 10);
+  ctx.fillRect(0, h - 10, w, 10);
 
-  // Crisp white rounded border
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(22, 22, w - 44, h - 44);
+  drawJnptWaveGlobe(ctx, 118, h / 2, 54, '#FFFFFF', '#0F4C8C');
 
-  // Header
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 76px Inter, Arial, sans-serif';
+  ctx.font = '900 68px Inter, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('JNPA', 194, h / 2 - 14);
+
+  ctx.fillStyle = '#E0F2FE';
+  ctx.font = '700 28px Inter, Arial, sans-serif';
+  ctx.fillText('JAWAHARLAL NEHRU PORT AUTHORITY — MAIN GATE', 196, h / 2 + 38);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getTollLaneSignTexture(laneNum: string, isOpen: boolean): THREE.CanvasTexture {
+  const key = `toll-lane-${laneNum}-${isOpen ? 'open' : 'closed'}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 128;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = isOpen ? '#22C55E' : '#EF4444';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '800 32px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('JNPT', w / 2, 96);
+  ctx.fillText(laneNum, w / 2, 34);
 
-  ctx.fillRect(64, 152, w - 128, 5);
+  ctx.fillStyle = isOpen ? '#22C55E' : '#EF4444';
+  ctx.font = '900 54px Inter, Arial, sans-serif';
+  ctx.fillText(isOpen ? '↓' : '✕', w / 2, 86);
 
-  // Rows
-  const rows = ['Container Terminal', 'Rail Terminal', 'Port Exit'];
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getHighwayGantrySignTexture(): THREE.CanvasTexture {
+  const key = 'highway-gantry-sign-jnpa-v2';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 1024;
+  const h = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0D4E96';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(16, 16, w - 32, h - 32);
+
+  // Wave-globe + bold JNPA header
+  drawJnptWaveGlobe(ctx, 392, 68, 36, '#FFFFFF', '#0D4E96');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 62px Inter, Arial, sans-serif';
   ctx.textAlign = 'left';
-  ctx.font = '700 56px Inter, Arial, sans-serif';
-  rows.forEach((label, idx) => {
-    const y = 225 + idx * 92;
-    ctx.fillText(label, 90, y);
-    ctx.textAlign = 'right';
-    ctx.fillText('→', w - 90, y);
+  ctx.textBaseline = 'middle';
+  ctx.fillText('JNPA', 446, 70);
+
+  ctx.fillStyle = '#FACC15';
+  ctx.fillRect(42, 118, w - 84, 4);
+
+  const cols = [
+    { label: 'Container Terminals', arrow: '→' },
+    { label: 'Rail Terminal', arrow: '↑' },
+    { label: 'Warehouses / CFS', arrow: '↑' },
+    { label: 'Port Exit', arrow: '←' },
+  ];
+  cols.forEach((item, idx) => {
+    const colX = idx % 2 === 0 ? 52 : 532;
+    const rowY = idx < 2 ? 185 : 292;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 34px Inter, Arial, sans-serif';
     ctx.textAlign = 'left';
+    ctx.fillText(item.label, colX, rowY);
+    ctx.fillStyle = '#FACC15';
+    ctx.font = '900 42px Inter, Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(item.arrow, colX + 440, rowY);
   });
+
+  // Subtle vertical separator between columns
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.fillRect(w / 2 - 2, 144, 4, h - 182);
 
   const tex = configureTexture(canvas, { srgb: true, clamp: true });
   textureCache.set(key, tex);
@@ -951,7 +1179,7 @@ export function getShipHullTexture(shipName = 'MV OCEAN TITAN', lineName = 'MSC'
 
   ctx.fillStyle = '#93C5FD';
   ctx.font = '700 22px Inter, Arial, sans-serif';
-  ctx.fillText('JNPT · NHAVA SHEVA', 62, 102);
+  ctx.fillText('JNPA · NHAVA SHEVA', 62, 102);
 
   // Plimsoll mark midship
   ctx.strokeStyle = '#F8FAFC';
@@ -1289,8 +1517,8 @@ export function getLeafyCanopyTexture(): THREE.CanvasTexture {
     const cx = size / 2 + Math.cos(ang) * rad * 0.95;
     const cy = size / 2 + Math.sin(ang) * rad * 0.88;
     const leafR = 11 + hash2d(i, 23) * 16;
-    const g = Math.floor(85 + hash2d(i, 37) * 55);
-    ctx.fillStyle = `rgb(${Math.floor(g * 0.68)}, ${g}, ${Math.floor(g * 0.56)})`;
+    const g = Math.floor(172 + hash2d(i, 37) * 68);
+    ctx.fillStyle = `rgb(${Math.floor(g * 0.78)}, ${g}, ${Math.floor(g * 0.56)})`;
     ctx.beginPath();
     ctx.ellipse(cx, cy, leafR, leafR * 0.72, hash2d(i, 41) * Math.PI, 0, Math.PI * 2);
     ctx.fill();
@@ -1315,7 +1543,7 @@ export function getPalmFrondTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, w, h);
 
   // Central stem + arched leaflets
-  ctx.strokeStyle = '#536B3F';
+  ctx.strokeStyle = '#7ea35a';
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(12, h / 2);
@@ -1327,7 +1555,7 @@ export function getPalmFrondTexture(): THREE.CanvasTexture {
     const x = 18 + t * (w - 34);
     const y = h / 2 - Math.sin(t * Math.PI) * 28;
     const len = 18 + Math.sin(t * Math.PI) * 52;
-    ctx.fillStyle = i % 2 === 0 ? '#4B673B' : '#3C542E';
+    ctx.fillStyle = i % 2 === 0 ? '#7ea859' : '#689347';
     // Upper & lower leaflets
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -1400,7 +1628,7 @@ export function getTankFarmOperatorSignTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#F59E0B';
   ctx.font = '800 38px Inter, Arial, sans-serif';
   ctx.textBaseline = 'middle';
-  ctx.fillText('ZONE 3 · JNPT LIQUID TANK FARM (60.48 ha)', 42, 62);
+  ctx.fillText('ZONE 3 · JNPA LIQUID TANK FARM (60.48 ha)', 42, 62);
 
   ctx.fillStyle = '#F8FAFC';
   ctx.font = '800 32px Inter, Arial, sans-serif';
@@ -1436,7 +1664,7 @@ export function getCustomOfficeFacadeTexture(): THREE.CanvasTexture {
   ctx.font = '800 30px Inter, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('JNPT CUSTOM HOUSE', w / 2, 30);
+  ctx.fillText('JNPA CUSTOM HOUSE', w / 2, 30);
 
   ctx.fillStyle = '#0F172A';
   ctx.font = '700 22px Inter, Arial, sans-serif';
@@ -1550,19 +1778,19 @@ export function getYardBoulevardTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#2b2e33';
+  ctx.fillStyle = '#3b3f45';
   ctx.fillRect(0, 0, w, h);
 
   for (let i = 0; i < 4200; i++) {
     const gx = hash2d(i * 1.7, 3.1) * w;
     const gy = hash2d(i * 2.3, 7.9) * h;
-    const v = Math.floor(36 + hash2d(i, 11.4) * 24);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    const v = Math.floor(52 + hash2d(i, 11.4) * 28);
+    ctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
     ctx.fillRect(gx, gy, 2, 2);
   }
 
   // Subtle tire wear along both lanes
-  ctx.fillStyle = 'rgba(20, 22, 26, 0.34)';
+  ctx.fillStyle = 'rgba(42, 46, 52, 0.34)';
   ctx.fillRect(82, 0, 90, h);
   ctx.fillRect(340, 0, 90, h);
 
@@ -1613,14 +1841,14 @@ export function getYardCrossAlleyTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#2b2e33';
+  ctx.fillStyle = '#3b3f45';
   ctx.fillRect(0, 0, w, h);
 
   for (let i = 0; i < 2400; i++) {
     const gx = hash2d(i * 2.1, 5.3) * w;
     const gy = hash2d(i * 3.7, 1.9) * h;
-    const v = Math.floor(36 + hash2d(i, 9.7) * 24);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    const v = Math.floor(52 + hash2d(i, 9.7) * 28);
+    ctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
     ctx.fillRect(gx, gy, 2, 2);
   }
 
@@ -1651,14 +1879,14 @@ export function getYardIntersectionHatchTexture(): THREE.CanvasTexture {
   c.height = size;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#2b2e33';
+  ctx.fillStyle = '#3b3f45';
   ctx.fillRect(0, 0, size, size);
 
   for (let i = 0; i < 900; i++) {
     const gx = hash2d(i * 1.9, 4.1) * size;
     const gy = hash2d(i * 2.7, 6.3) * size;
-    const v = Math.floor(36 + hash2d(i, 8.2) * 24);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    const v = Math.floor(52 + hash2d(i, 8.2) * 28);
+    ctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
     ctx.fillRect(gx, gy, 2, 2);
   }
 
@@ -1986,4 +2214,584 @@ export function getCoastalTerrainTextures(variant: 'mainland' | 'mangrove' = 'ma
   };
   pbrSetCache.set(key, set);
   return set;
+}
+
+/** API-650 bolted/welded steel tank shell texture with hazard band & JNPA Zone 3 stencil */
+export function getApi650TankShellTexture(
+  bandColor: string,
+  tankCode: string,
+  productLabel: string,
+  shellBase = '#f1f5f9'
+): THREE.CanvasTexture {
+  const key = `api650-shell-${tankCode}-${bandColor}-${shellBase}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = shellBase;
+  ctx.fillRect(0, 0, w, h);
+
+  // Horizontal API-650 shell courses (7 courses) & staggered vertical plate welds
+  const courses = 7;
+  const ch = h / courses;
+  for (let c = 0; c < courses; c++) {
+    const y0 = c * ch;
+    const tone = c % 2 === 0 ? 'rgba(15, 23, 42, 0.028)' : 'rgba(255, 255, 255, 0.08)';
+    ctx.fillStyle = tone;
+    ctx.fillRect(0, y0, w, ch);
+    ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, y0);
+    ctx.lineTo(w, y0);
+    ctx.stroke();
+
+    const offset = (c % 2) * 84;
+    for (let x = offset; x < w; x += 168) {
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x, y0 + ch);
+      ctx.stroke();
+    }
+  }
+
+  // Upper & mid color-coded hazard band
+  ctx.fillStyle = bandColor;
+  ctx.fillRect(0, 78, w, 46);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+  ctx.fillRect(0, 124, w, 6);
+
+  // Dual front/back tank stencils around cylinder circumference
+  [256, 768].forEach((cx) => {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(cx - 118, 178, 236, 132);
+    ctx.strokeStyle = bandColor;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(cx - 118, 178, 236, 132);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 44px Inter, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tankCode, cx, 224);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 22px monospace';
+    ctx.fillText(productLabel.toUpperCase(), cx, 276);
+  });
+
+  const tex = configureTexture(canvas, { srgb: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Shared horizontal & vertical weld-seam bump map for Zone 3 industrial storage tanks */
+export function getApi650TankBumpTexture(): THREE.CanvasTexture {
+  const key = 'api650-tank-bump';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, w, h);
+  const ch = h / 7;
+  for (let c = 0; c < 7; c++) {
+    ctx.fillStyle = '#a8a8a8';
+    ctx.fillRect(0, c * ch, w, 3);
+    const offset = (c % 2) * 42;
+    for (let x = offset; x < w; x += 84) {
+      ctx.fillRect(x, c * ch, 2, ch);
+    }
+  }
+
+  const tex = configureTexture(canvas, { srgb: false });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Crisp signage texture for Zone 3 Pump House, Fire Station, PESO Gatehouse, Custody Skid & Gantry */
+export function getZone3FacilitySignTexture(
+  title: string,
+  subtitle: string,
+  accentColor: string
+): THREE.CanvasTexture {
+  const key = `zone3-sign-${title}-${subtitle}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 768;
+  const h = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = accentColor;
+  ctx.fillRect(0, 0, w, 14);
+  ctx.fillRect(0, h - 10, w, 10);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 34px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title.toUpperCase(), w / 2, 74);
+
+  ctx.fillStyle = accentColor;
+  ctx.font = '700 24px monospace';
+  ctx.fillText(subtitle.toUpperCase(), w / 2, 132);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Flat asphalt road stencil for 'HAZMAT' or '15' speed markings */
+export function getRoadStencilTexture(label: 'HAZMAT' | '15'): THREE.CanvasTexture {
+  const key = `road-stencil-${label}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = label === 'HAZMAT' ? '#f59e0b' : '#f8fafc';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, w - 20, h - 20);
+  ctx.fillStyle = label === 'HAZMAT' ? '#facc15' : '#f8fafc';
+  ctx.font = label === 'HAZMAT' ? '900 44px Inter, Arial, sans-serif' : '900 66px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, w / 2, h / 2 + 2);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+
+/** Neutral pale-tinted leafy cutout texture so InstancedMesh.setColorAt yields crisp vibrant Konkan greens */
+export function getLeafyCanopyBrightTexture(): THREE.CanvasTexture {
+  const key = 'leafy-canopy-bright-alpha';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  for (let i = 0; i < 210; i++) {
+    const ang = hash2d(i, 3) * Math.PI * 2;
+    const rad = Math.pow(hash2d(i, 11), 0.62) * 104;
+    const cx = size / 2 + Math.cos(ang) * rad * 0.94;
+    const cy = size / 2 + Math.sin(ang) * rad * 0.88;
+    const leafR = 11 + hash2d(i, 23) * 16;
+    const l = Math.floor(210 + hash2d(i, 37) * 44);
+    ctx.fillStyle = `rgb(${Math.floor(l * 0.92)}, ${l}, ${Math.floor(l * 0.86)})`;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, leafR, leafR * 0.72, hash2d(i, 41) * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Pale neutral palm frond cutout texture for rich tinted coconut & coastal palms */
+export function getPalmFrondBrightTexture(): THREE.CanvasTexture {
+  const key = 'palm-frond-bright-alpha';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 256;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#d9ecd2';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(12, h / 2);
+  ctx.quadraticCurveTo(w * 0.55, h * 0.34, w - 10, h * 0.58);
+  ctx.stroke();
+
+  for (let i = 0; i < 24; i++) {
+    const t = i / 23;
+    const x = 18 + t * (w - 34);
+    const y = h / 2 - Math.sin(t * Math.PI) * 28;
+    const len = 18 + Math.sin(t * Math.PI) * 54;
+    ctx.fillStyle = i % 2 === 0 ? '#ecf7e6' : '#d5ebd0';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + 12, y - len * 0.7, x + 26, y - len);
+    ctx.quadraticCurveTo(x + 10, y - len * 0.4, x + 4, y);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + 12, y + len * 0.7, x + 26, y + len);
+    ctx.quadraticCurveTo(x + 10, y + len * 0.4, x + 4, y);
+    ctx.fill();
+  }
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Crisp high-resolution 1024x1024 Konkan grass, dry earth & basalt soil PBR set for vertex-color splatting */
+export function getGreenHillEarthTextures(): PbrTextureSet {
+  const key = 'green-hill-earth-pbr-1024';
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const s = 1024;
+  const colC = document.createElement('canvas');
+  colC.width = s;
+  colC.height = s;
+  const ctx = colC.getContext('2d')!;
+
+  const bumpC = document.createElement('canvas');
+  bumpC.width = s;
+  bumpC.height = s;
+  const bCtx = bumpC.getContext('2d')!;
+
+  const roughC = document.createElement('canvas');
+  roughC.width = s;
+  roughC.height = s;
+  const rCtx = roughC.getContext('2d')!;
+
+  ctx.fillStyle = '#dcded7';
+  ctx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = '#ebebeb';
+  rCtx.fillRect(0, 0, s, s);
+
+  // Broad organic earth/turf patches & dry straw mottling
+  for (let i = 0; i < 1600; i++) {
+    const x = hash2d(i * 1.9, 3.1) * s;
+    const y = hash2d(i * 3.7, 7.2) * s;
+    const rad = 10 + hash2d(i * 2.3, 5.4) * 34;
+    const tone = hash2d(i, 9.1);
+    ctx.fillStyle =
+      tone > 0.55
+        ? 'rgba(244, 246, 232, 0.28)'
+        : tone > 0.25
+          ? 'rgba(176, 174, 154, 0.25)'
+          : 'rgba(132, 134, 118, 0.24)';
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Fine Konkan grass blades, basalt pebble grit & soil pores
+  for (let i = 0; i < 14000; i++) {
+    const x = hash2d(i * 5.7, 1.3) * s;
+    const y = hash2d(i * 8.1, 4.9) * s;
+    const w = 1 + hash2d(i, 6.2) * 2.4;
+    const h = 2 + hash2d(i, 4.1) * 4.5;
+    const bv = Math.floor(72 + hash2d(i * 2.9, 3.7) * 110);
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(x, y, w, h);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(84,82,70,0.22)';
+    ctx.fillRect(x, y, w, h);
+  }
+
+  const set: PbrTextureSet = {
+    map: configureTexture(colC, { srgb: true, repeatX: 0.055, repeatY: 0.055 }),
+    bumpMap: configureTexture(bumpC, { srgb: false, repeatX: 0.055, repeatY: 0.055 }),
+    roughnessMap: configureTexture(roughC, { srgb: false, repeatX: 0.055, repeatY: 0.055 }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
+}
+
+/** Wet tidal intertidal silt / mudflat PBR texture set for Zone 8 Nhava Creek */
+export function getWetMudflatTextures(): PbrTextureSet {
+  const key = 'wet-mudflat-pbr';
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const s = 512;
+  const colC = document.createElement('canvas');
+  colC.width = s;
+  colC.height = s;
+  const ctx = colC.getContext('2d')!;
+
+  const bumpC = document.createElement('canvas');
+  bumpC.width = s;
+  bumpC.height = s;
+  const bCtx = bumpC.getContext('2d')!;
+
+  const roughC = document.createElement('canvas');
+  roughC.width = s;
+  roughC.height = s;
+  const rCtx = roughC.getContext('2d')!;
+
+  ctx.fillStyle = '#4e483c';
+  ctx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = '#525252'; // glossy wet mud puddles
+  rCtx.fillRect(0, 0, s, s);
+
+  for (let i = 0; i < 360; i++) {
+    const x = hash2d(i * 2.1, 4.4) * s;
+    const y = hash2d(i * 3.9, 6.2) * s;
+    const rw = 16 + hash2d(i, 8.3) * 46;
+    const rh = 6 + hash2d(i, 1.9) * 16;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(64, 72, 52, 0.34)' : 'rgba(94, 84, 68, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, rw, rh, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    rCtx.fillStyle = i % 2 === 0 ? 'rgb(48,48,48)' : 'rgb(112,112,112)';
+    rCtx.beginPath();
+    rCtx.ellipse(x, y, rw * 0.85, rh * 0.85, 0.15, 0, Math.PI * 2);
+    rCtx.fill();
+  }
+
+  const set: PbrTextureSet = {
+    map: configureTexture(colC, { srgb: true, repeatX: 0.04, repeatY: 0.04 }),
+    bumpMap: configureTexture(bumpC, { srgb: false, repeatX: 0.04, repeatY: 0.04 }),
+    roughnessMap: configureTexture(roughC, { srgb: false, repeatX: 0.04, repeatY: 0.04 }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
+}
+
+/** 1024x256 upright Eco-Reserve entrance signboard for Zone 2 Green Zone Hill */
+export function getZone2EcoReserveSignTexture(): THREE.CanvasTexture {
+  const key = 'zone2-eco-reserve-sign';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 1024;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f2419';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#22c55e';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, w - 16, h - 16);
+
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(24, 24, 18, h - 48);
+
+  ctx.fillStyle = '#4ade80';
+  ctx.font = '900 44px Inter, Arial, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ZONE 2 · GREEN ZONE HILL & FOOTHILLS', 68, 86);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 32px Inter, Arial, sans-serif';
+  ctx.fillText('JNPA Eco-Buffer · VTS & Mangrove Reserve', 68, 166);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Upright CRZ-IA Mangrove Conservation Boardwalk Sign */
+export function getMangroveBufferSignTexture(): THREE.CanvasTexture {
+  const key = 'zone8-mangrove-boardwalk-sign';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 768;
+  const h = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0d2b22';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#10b981';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(6, 6, w - 12, h - 12);
+
+  ctx.fillStyle = '#34d399';
+  ctx.font = '900 30px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('JNPA MANGROVE CONSERVATION BUFFER · CRZ-IA', w / 2, 68);
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '700 22px monospace';
+  ctx.fillText('NHAVA CREEK RHIZOPHORA SANCTUARY · ZONE 8 (913.6 ha)', w / 2, 128);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** High-resolution fascia sign for JNPA SEZ Gate 05 & CFS-01 / CFS-02 / EDI Customs Office */
+export function getZone5SezSignTexture(title: string, subtitle: string, accent = '#ec4899'): THREE.CanvasTexture {
+  const key = `zone5-sez-${title}-${subtitle}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 1024;
+  const h = 224;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, w, 16);
+  ctx.fillRect(0, h - 12, w, 12);
+
+  drawJnptWaveGlobe(ctx, 108, h / 2, 54, '#FFFFFF', '#0f172a');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 44px Inter, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title.toUpperCase(), 188, 82);
+
+  ctx.fillStyle = accent;
+  ctx.font = '700 28px monospace';
+  ctx.fillText(subtitle.toUpperCase(), 188, 148);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** High-resolution 1024x256 fascia sign for JNPA · VTS & MET STATION */
+export function getVtsStationSignTexture(): THREE.CanvasTexture {
+  const key = 'vts-station-fascia-1024';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 1024;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0f2342';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(0, 0, w, 16);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(0, h - 14, w, 14);
+
+  drawJnptWaveGlobe(ctx, 118, h / 2, 62, '#FFFFFF', '#0f2342');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 50px Inter, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('JNPA · VTS & MET STATION', 206, 94);
+
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = '700 32px Inter, Arial, sans-serif';
+  ctx.fillText('Vessel Traffic Service · Nhava Sheva', 206, 168);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Crisp Perimeter Gate Warning Plaque for Zone 2 Hilltop VTS Gate */
+export function getVtsGateSignTexture(): THREE.CanvasTexture {
+  const key = 'vts-gate-restricted-sign';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 768;
+  const h = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, w - 16, h - 16);
+
+  ctx.fillStyle = '#facc15';
+  ctx.font = '900 32px Inter, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('RESTRICTED AREA · JNPA VTS & MET STATION', w / 2, 72);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 22px monospace';
+  ctx.fillText('COASTAL RADAR & PORT METEOROLOGY · AUTHORIZED PERSONNEL', w / 2, 130);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/** Crisp Flat Concrete Header Strip for SEZ-E1..E4, EV Charging & Emergency Exit Pads */
+export function getSezBayHeaderTexture(code: string, subtitle: string, accent = '#22d3ee'): THREE.CanvasTexture {
+  const key = `sez-bay-header-${code}-${subtitle}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const w = 768;
+  const h = 144;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, 22, h);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 42px Inter, Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(code.toUpperCase(), 48, 52);
+
+  ctx.fillStyle = accent;
+  ctx.font = '700 26px monospace';
+  ctx.fillText(subtitle.toUpperCase(), 48, 104);
+
+  const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
 }

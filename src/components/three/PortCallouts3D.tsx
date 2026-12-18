@@ -29,7 +29,7 @@ const _vec = new THREE.Vector3();
 const _anchorVec = new THREE.Vector3();
 const _placedX = new Float32Array(12);
 const _placedY = new Float32Array(12);
-const TRAIN_IDS = ['TRAIN-01', 'TRAIN-02', 'TRAIN-03', 'TRAIN-04'] as const;
+const TRAIN_IDS = ['TRAIN-01', 'TRAIN-02', 'TRAIN-03', 'TRAIN-04', 'TRAIN-05'] as const;
 
 export function PortCallouts3D() {
   const { camera, size } = useThree();

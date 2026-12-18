@@ -16,6 +16,8 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
     setShowPerfPill,
     layers,
     toggleLayer,
+    pipeXRayActive,
+    setPipeXRayActive,
   } = usePortStore(
     useShallow((s) => ({
       cameraPreset: s.cameraPreset,
@@ -26,20 +28,23 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
       setShowPerfPill: s.setShowPerfPill,
       layers: s.layers,
       toggleLayer: s.toggleLayer,
+      pipeXRayActive: s.pipeXRayActive,
+      setPipeXRayActive: s.setPipeXRayActive,
     }))
   );
 
   const [layersOpen, setLayersOpen] = useState(false);
 
   const layerItems: { key: keyof typeof layers; label: string }[] = [
-    { key: 'docks', label: 'Terminals' },
-    { key: 'cranes', label: 'Cranes' },
-    { key: 'vehicles', label: 'Vehicles' },
-    { key: 'yardBlocks', label: 'Open Yard' },
+    { key: 'docks', label: 'Ships & Docks' },
+    { key: 'cranes', label: 'STS Cranes' },
+    { key: 'vehicles', label: 'ITV & Bikes' },
+    { key: 'yardBlocks', label: 'Yard Stacks' },
     { key: 'warehouses', label: 'Warehouses (5)' },
-    { key: 'rail', label: 'Railways' },
+    { key: 'rail', label: 'Rail & Trains' },
     { key: 'roads', label: 'Roads' },
-    { key: 'nature', label: 'Mangroves & Hill' },
+    { key: 'nature', label: 'Trees, Hill & Mangroves' },
+    { key: 'weather', label: 'Weather FX' },
     { key: 'truckIds', label: 'Truck IDs' },
   ];
 
@@ -138,6 +143,18 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setPipeXRayActive(!pipeXRayActive)}
+              className={`cursor-pointer whitespace-nowrap rounded-md px-2 py-1 text-[9.5px] font-semibold transition ${
+                pipeXRayActive
+                  ? 'border border-sky-400/70 bg-sky-500/25 text-sky-200'
+                  : 'border border-white/10 bg-slate-800/70 text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              {pipeXRayActive ? '✓ ' : ''}
+              Pipe X-Ray
+            </button>
           </div>
         )}
       </div>

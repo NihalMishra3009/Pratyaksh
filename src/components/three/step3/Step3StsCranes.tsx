@@ -2,19 +2,331 @@ import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useShallow } from 'zustand/react/shallow';
-import { localToWorldXZ, usePortStore } from '../../../store/usePortStore';
+import { usePortStore } from '../../../store/usePortStore';
+import { BMCT_STS_CRANE_POSITIONS, BMCT_TOP_Y } from '../../../simulation/bmctLayout';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import {
   getContainerTextureSet,
   getJnptCraneSignTexture,
   getSafetyCurbTextures,
 } from '../../../utils/pbrTextures';
-import { evaluateCraneCycle } from './step3Sync';
+import {
+  containerMap,
+  ensureLedgerInitialized,
+  reserveOpenShipSlot,
+  reserveTopShipContainer,
+  setContainerState,
+} from '../../../simulation/containerLedger';
+import { getBayLock, liveShipHandshake, liveStsStatus } from '../../../simulation/handshakeState';
+import { BAY_ANCHORS } from '../../../simulation/roadGraph';
+import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
 
-const BMCT_STS_SPECS = [-30, -10, 10, 30].map((lz, i) => {
-  const [x, z] = localToWorldXZ(-78, 149, -0.35, -12.325, lz);
-  return { id: `BMCT-STS-0${i + 1}`, x, z, rotY: -0.35, baseY: 0.68, phase: i * 0.23 };
-});
+type StsPhase =
+  | 'IDLE_STANDBY'
+  | 'ALIGN_GANTRY'
+  | 'PICK_LOWER'
+  | 'LOCK_HOLD'
+  | 'HOIST_UP'
+  | 'TROLLEY_MOVE'
+  | 'PLACE_LOWER'
+  | 'UNLOCK_RELEASE'
+  | 'RETRACT';
+
+interface StsCraneMachine {
+  phase: StsPhase;
+  timer: number;
+  isExport: boolean;
+  shipId: string | null;
+  containerId: string | null;
+  containerColor: string;
+  targetSlot: { bay: number; row: number; tier: number } | null;
+  shipLocalX: number;
+  truckLocalX: number;
+  trolleyLx: number;
+  spreaderY: number;
+  holdsContainer: boolean;
+  clampActive: boolean;
+}
+
+const PHASE_DURATIONS: Record<StsPhase, number> = {
+  IDLE_STANDBY: 0.1,
+  ALIGN_GANTRY: 0.35,
+  PICK_LOWER: 0.65,
+  LOCK_HOLD: 0.3,
+  HOIST_UP: 0.65,
+  TROLLEY_MOVE: 0.85,
+  PLACE_LOWER: 0.65,
+  UNLOCK_RELEASE: 0.28,
+  RETRACT: 0.55,
+};
+
+const _boxColor = new THREE.Color();
+
+function getBayRangeForCrane(code: string, sizeClass: 'BIG' | 'SMALL'): [number, number] {
+  const maxBay = sizeClass === 'BIG' ? 11 : 5;
+  const mid = Math.ceil(maxBay / 2);
+  if (code === 'STS-01' || code === 'STS-03' || code === 'STS-05' || code === 'STS-07' || code === 'BMCT-STS-01' || code === 'BMCT-STS-03') {
+    return [1, mid];
+  }
+  if (code === 'STS-02' || code === 'STS-04' || code === 'STS-06' || code === 'STS-08' || code === 'BMCT-STS-02' || code === 'BMCT-STS-04') {
+    return [mid + 1, maxBay];
+  }
+  return [1, maxBay];
+}
+
+function stepStsCraneMachine(
+  m: StsCraneMachine,
+  craneCode: string,
+  dockId: string,
+  craneX: number,
+  craneZ: number,
+  craneRotY: number,
+  baseY: number,
+  sy: number,
+  isOperational: boolean,
+  weatherHold: boolean,
+  isBpcl: boolean,
+  dt: number
+) {
+  ensureLedgerInitialized();
+  const parkY = baseY + 3.85 * sy;
+  const highCarryY = baseY + (isBpcl ? 3.2 : 4.25) * sy;
+  const shipPickY = baseY + (isBpcl ? 1.55 : 2.15) * sy;
+  const truckPickY = baseY + 0.92;
+  const cs = Math.cos(craneRotY);
+  const sn = Math.sin(craneRotY);
+
+  const bayAnchor = BAY_ANCHORS[craneCode];
+  const truckLxDefault = bayAnchor
+    ? THREE.MathUtils.clamp((bayAnchor.x - craneX) * cs - (bayAnchor.z - craneZ) * sn, -5.5, 5.5)
+    : isBpcl
+      ? 3.7
+      : 3.1;
+  const shipLxDefault = craneCode.startsWith('BMCT-') ? -6.4 : isBpcl ? -5.6 : -4.8;
+
+  if (!isOperational || weatherHold) {
+    if (!isOperational || !m.holdsContainer) {
+      m.phase = 'IDLE_STANDBY';
+      m.trolleyLx = THREE.MathUtils.lerp(m.trolleyLx, 0.2, Math.min(1, dt * 4));
+      m.spreaderY = THREE.MathUtils.lerp(m.spreaderY, parkY, Math.min(1, dt * 4));
+      m.holdsContainer = false;
+      m.clampActive = false;
+    }
+    liveStsStatus.set(craneCode, {
+      state: weatherHold ? 'STORM HOLD' : 'MAINT',
+      dockId,
+      isActive: false,
+    });
+    return;
+  }
+
+  const lock = getBayLock(craneCode);
+  let assignedShip = null;
+  for (const sh of liveShipHandshake.values()) {
+    if (craneCode.startsWith('BMCT-')) {
+      const wantShipId = craneCode === 'BMCT-STS-01' || craneCode === 'BMCT-STS-02' ? 'BMCT-V1' : 'BMCT-V2';
+      if (sh.shipId === wantShipId) {
+        assignedShip = sh;
+        break;
+      }
+    } else if (sh.dockId === dockId && sh.shipId.startsWith('V-')) {
+      assignedShip = sh;
+      break;
+    }
+  }
+
+  liveStsStatus.set(craneCode, {
+    state: m.phase !== 'IDLE_STANDBY'
+      ? 'ACTIVE'
+      : !assignedShip
+        ? 'STANDBY'
+        : assignedShip.navState !== 'BERTHED_READY'
+          ? 'BERTHING'
+          : 'WAITING TRUCK',
+    dockId,
+    isActive: m.phase !== 'IDLE_STANDBY' || assignedShip?.navState === 'BERTHED_READY',
+  });
+
+  m.timer += dt;
+
+  if (m.phase === 'IDLE_STANDBY') {
+    m.trolleyLx = THREE.MathUtils.lerp(m.trolleyLx, 0.2, Math.min(1, dt * 5));
+    m.spreaderY = THREE.MathUtils.lerp(m.spreaderY, parkY, Math.min(1, dt * 5));
+    m.holdsContainer = false;
+    m.clampActive = false;
+
+    const shipReady = assignedShip?.navState === 'BERTHED_READY';
+    const truckReady = lock.truckStoppedAtBay && !lock.transferDone;
+    if (shipReady && truckReady && assignedShip) {
+      const [minBay, maxBay] = getBayRangeForCrane(craneCode, assignedShip.sizeClass);
+      const isExport = m.isExport;
+      if (!isExport && lock.transferMode === 'PICK') {
+        const picked =
+          reserveTopShipContainer(assignedShip.shipId, craneCode, minBay, maxBay) ??
+          reserveTopShipContainer(assignedShip.shipId, craneCode, 1, 15);
+        if (picked) {
+          m.shipId = assignedShip.shipId;
+          m.containerId = picked.id;
+          m.containerColor = picked.colorHex;
+          m.targetSlot = null;
+          m.shipLocalX = shipLxDefault;
+          m.truckLocalX = truckLxDefault;
+          m.phase = 'ALIGN_GANTRY';
+          m.timer = 0;
+        }
+      } else if (isExport && lock.transferMode === 'DROP' && lock.containerId) {
+        const box = containerMap.get(lock.containerId);
+        const slot =
+          reserveOpenShipSlot(assignedShip.shipId, assignedShip.sizeClass, minBay, maxBay) ??
+          reserveOpenShipSlot(assignedShip.shipId, assignedShip.sizeClass, 1, 15);
+        if (box && slot) {
+          m.shipId = assignedShip.shipId;
+          m.containerId = box.id;
+          m.containerColor = box.colorHex;
+          m.targetSlot = slot;
+          m.shipLocalX = shipLxDefault;
+          m.truckLocalX = truckLxDefault;
+          m.phase = 'ALIGN_GANTRY';
+          m.timer = 0;
+        }
+      }
+    }
+    return;
+  }
+
+  const pickX = m.isExport ? m.truckLocalX : m.shipLocalX;
+  const placeX = m.isExport ? m.shipLocalX : m.truckLocalX;
+  const pickY = m.isExport ? truckPickY : shipPickY;
+  const placeY = m.isExport ? shipPickY : truckPickY;
+  const dur = PHASE_DURATIONS[m.phase];
+  const u = Math.min(1, m.timer / dur);
+
+  switch (m.phase) {
+    case 'ALIGN_GANTRY': {
+      m.trolleyLx = THREE.MathUtils.lerp(m.trolleyLx, pickX, Math.min(1, dt * 6));
+      m.spreaderY = THREE.MathUtils.lerp(m.spreaderY, highCarryY, Math.min(1, dt * 5));
+      if (u >= 1) {
+        m.phase = 'PICK_LOWER';
+        m.timer = 0;
+      }
+      break;
+    }
+    case 'PICK_LOWER': {
+      m.trolleyLx = pickX;
+      m.spreaderY = THREE.MathUtils.lerp(highCarryY, pickY, u);
+      if (u >= 1) {
+        if (m.containerId) {
+          setContainerState(m.containerId, 'ON_STS_CRANE', { craneId: craneCode });
+        }
+        m.holdsContainer = true;
+        m.clampActive = true;
+        m.phase = 'LOCK_HOLD';
+        m.timer = 0;
+      }
+      break;
+    }
+    case 'LOCK_HOLD': {
+      m.trolleyLx = pickX;
+      m.spreaderY = pickY;
+      m.holdsContainer = true;
+      m.clampActive = true;
+      if (u >= 1) {
+        m.phase = 'HOIST_UP';
+        m.timer = 0;
+      }
+      break;
+    }
+    case 'HOIST_UP': {
+      m.trolleyLx = pickX;
+      m.spreaderY = THREE.MathUtils.lerp(pickY, highCarryY, u);
+      m.holdsContainer = true;
+      m.clampActive = true;
+      if (u >= 1) {
+        m.phase = 'TROLLEY_MOVE';
+        m.timer = 0;
+      }
+      break;
+    }
+    case 'TROLLEY_MOVE': {
+      const ease = u * u * (3 - 2 * u);
+      m.trolleyLx = THREE.MathUtils.lerp(pickX, placeX, ease);
+      m.spreaderY = highCarryY;
+      m.holdsContainer = true;
+      m.clampActive = true;
+      if (u >= 1) {
+        m.phase = 'PLACE_LOWER';
+        m.timer = 0;
+      }
+      break;
+    }
+    case 'PLACE_LOWER': {
+      m.trolleyLx = placeX;
+      m.spreaderY = THREE.MathUtils.lerp(highCarryY, placeY, u);
+      m.holdsContainer = true;
+      m.clampActive = true;
+      if (u >= 1) {
+        if (m.containerId) {
+          if (m.isExport && m.shipId && m.targetSlot) {
+            setContainerState(
+              m.containerId,
+              'ON_SHIP',
+              {
+                shipId: m.shipId,
+                bay: m.targetSlot.bay,
+                row: m.targetSlot.row,
+                tier: m.targetSlot.tier,
+              },
+              { clearReservation: true, markExport: true }
+            );
+            lock.transferDone = true;
+          } else {
+            setContainerState(m.containerId, 'ON_TRUCK', {
+              truckId: lock.occupiedByTruckId ?? undefined,
+            });
+            lock.containerId = m.containerId;
+            lock.transferDone = true;
+          }
+        }
+        m.holdsContainer = false;
+        m.clampActive = false;
+        m.phase = 'UNLOCK_RELEASE';
+        m.timer = 0;
+      }
+      break;
+    }
+    case 'UNLOCK_RELEASE': {
+      m.trolleyLx = placeX;
+      m.spreaderY = placeY;
+      m.holdsContainer = false;
+      m.clampActive = false;
+      if (u >= 1) {
+        m.phase = 'RETRACT';
+        m.timer = 0;
+      }
+      break;
+    }
+    case 'RETRACT': {
+      m.trolleyLx = THREE.MathUtils.lerp(placeX, 0.2, u);
+      m.spreaderY = THREE.MathUtils.lerp(placeY, parkY, u);
+      m.holdsContainer = false;
+      m.clampActive = false;
+      if (u >= 1) {
+        m.phase = 'IDLE_STANDBY';
+        m.timer = 0;
+        m.containerId = null;
+        m.shipId = null;
+        m.targetSlot = null;
+      }
+      break;
+    }
+  }
+}
+
+const BMCT_STS_SPECS = BMCT_STS_CRANE_POSITIONS.map((c, i) => ({
+  ...c,
+  baseY: BMCT_TOP_Y,
+  phase: i * 0.23,
+}));
 
 const JNPT_BLUE = '#1d64b8';
 const PIER_TOP_Y = 0.62;
@@ -258,23 +570,54 @@ export function Step3StsCranes({
   const heldBoxRef = useRef<THREE.InstancedMesh>(null);
   const importBadgeRef = useRef<THREE.InstancedMesh>(null);
   const exportBadgeRef = useRef<THREE.InstancedMesh>(null);
+  const machinesRef = useRef<Map<string, StsCraneMachine>>(new Map());
 
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    const liveCranes = usePortStore.getState().cranes;
-    const docks = usePortStore.getState().docks;
+  const getMachine = (code: string, isExport: boolean): StsCraneMachine => {
+    let m = machinesRef.current.get(code);
+    if (!m) {
+      m = {
+        phase: 'IDLE_STANDBY',
+        timer: 0,
+        isExport,
+        shipId: null,
+        containerId: null,
+        containerColor: '#2c86b8',
+        targetSlot: null,
+        shipLocalX: -4.8,
+        truckLocalX: 3.1,
+        trolleyLx: 0.2,
+        spreaderY: 4.4,
+        holdsContainer: false,
+        clampActive: false,
+      };
+      machinesRef.current.set(code, m);
+    }
+    return m;
+  };
+
+  useFrame((_, rawDelta) => {
+    const {
+      cranes: liveCranes,
+      simPaused,
+      simSpeed,
+      weatherMode,
+      weatherAffectsOps,
+    } = usePortStore.getState();
+    const wPreset = WEATHER_PRESETS[weatherMode];
+    const craneHold = weatherAffectsOps && wPreset.craneHold;
+    const dt = simPaused
+      ? 0
+      : Math.min(rawDelta, 0.05) * simSpeed * (weatherAffectsOps ? wPreset.craneSpeedMult : 1);
 
     for (let i = 0; i < liveCranes.length; i++) {
       const c = liveCranes[i];
-      const dock = docks.find((d) => d.id === c.dockId);
       const isBpcl = c.dockId === 'DOCK-06';
       const baseY = isBpcl ? 0.58 : PIER_TOP_Y;
 
       const sy = c.sizeClass === 'BIG' ? 1.0 : 0.72;
-      const sx = isBpcl ? 0.68 : 1.0; // Keeps NSFT cranes squarely on twin steel rails (-2.85..+1.30)
+      const sx = isBpcl ? 0.68 : 1.0;
       const sz = c.sizeClass === 'BIG' ? 1.0 : 0.74;
 
-      // Static base crane assemblies
       _mObj.position.set(c.x, baseY, c.z);
       _mObj.rotation.set(0, c.rotY, 0);
       _mObj.scale.set(sx, sy, sz);
@@ -285,28 +628,38 @@ export function Step3StsCranes({
       cablesRef.current?.setMatrixAt(i, _mObj.matrix);
       signsRef.current?.setMatrixAt(i, _mObj.matrix);
 
-      const isActive = c.status === 'ACTIVE' && Boolean(dock?.assignedVesselId);
-      const cycle = isActive
-        ? evaluateCraneCycle(t, c.code, c.sizeClass, isBpcl)
-        : null;
+      const isExport = c.code === 'STS-03' || c.code === 'STS-05';
+      const machine = getMachine(c.code, isExport);
+      stepStsCraneMachine(
+        machine,
+        c.code,
+        c.dockId,
+        c.x,
+        c.z,
+        c.rotY,
+        baseY,
+        sy,
+        c.status === 'ACTIVE',
+        craneHold,
+        isBpcl,
+        dt
+      );
 
       const boomY = baseY + 5.15 * sy;
-      const trolleyLx = cycle ? cycle.trolleyLx : -1.2;
-      const spreaderWorldY = cycle ? cycle.spreaderY : baseY + 3.85 * sy;
+      const trolleyLx = machine.trolleyLx;
+      const spreaderWorldY = machine.spreaderY;
 
       const cs = Math.cos(c.rotY);
       const sn = Math.sin(c.rotY);
       const wx = c.x + trolleyLx * cs;
       const wz = c.z - trolleyLx * sn;
 
-      // Trolley + cab riding on boom
       _mObj.position.set(wx, boomY - 0.08, wz);
       _mObj.rotation.set(0, c.rotY, 0);
       _mObj.scale.set(c.sizeClass === 'BIG' ? 1 : 0.82, c.sizeClass === 'BIG' ? 1 : 0.82, c.sizeClass === 'BIG' ? 1 : 0.82);
       _mObj.updateMatrix();
       trolleyRef.current?.setMatrixAt(i, _mObj.matrix);
 
-      // Hoist cables stretched dynamically from trolley down to spreader
       const cableLen = Math.max(0.25, boomY - 0.15 - spreaderWorldY);
       _mObj.position.set(wx, boomY - 0.15, wz);
       _mObj.rotation.set(0, c.rotY, 0);
@@ -314,34 +667,34 @@ export function Step3StsCranes({
       _mObj.updateMatrix();
       hoistRef.current?.setMatrixAt(i, _mObj.matrix);
 
-      // Yellow-and-black spreader
       _mObj.position.set(wx, spreaderWorldY, wz);
       _mObj.rotation.set(0, c.rotY, 0);
       _mObj.scale.set(1, 1, 1);
       _mObj.updateMatrix();
       spreaderRef.current?.setMatrixAt(i, _mObj.matrix);
 
-      // Spreader LED beacon: bright green during clamp, amber in maintenance, cyan active
+      const isActive = machine.phase !== 'IDLE_STANDBY';
       _mObj.position.set(wx, spreaderWorldY + 0.14, wz);
       _mObj.scale.set(1, 1, 1);
       _mObj.updateMatrix();
       ledRef.current?.setMatrixAt(i, _mObj.matrix);
       _ledColor.set(
-        c.status === 'MAINTENANCE'
+        c.status === 'MAINTENANCE' || craneHold
           ? '#f59e0b'
-          : cycle?.clampActive
+          : machine.clampActive
             ? '#22c55e'
             : isActive
               ? '#38bdf8'
-              : '#64748b'
+              : '#f59e0b'
       );
       ledRef.current?.setColorAt(i, _ledColor);
 
-      // Hoisted Container hung flush beneath spreader during lift/traverse/drop
-      if (cycle?.holdsContainer) {
-        _mObj.position.set(wx, cycle.containerWorldYAtSpreader, wz);
+      if (machine.holdsContainer) {
+        _mObj.position.set(wx, spreaderWorldY - 0.23, wz);
         _mObj.rotation.set(0, c.rotY, 0);
         _mObj.scale.set(1, 1, 1);
+        _boxColor.set(machine.containerColor);
+        heldBoxRef.current?.setColorAt(i, _boxColor);
       } else {
         _mObj.position.set(wx, -20, wz);
         _mObj.scale.setScalar(0);
@@ -349,10 +702,8 @@ export function Step3StsCranes({
       _mObj.updateMatrix();
       heldBoxRef.current?.setMatrixAt(i, _mObj.matrix);
 
-      // Subtle 3D mode badge (IMPORT UNLOAD vs EXPORT LOAD) floating cleanly beside machinery house
-      const isExport = c.code === 'STS-03' || c.code === 'STS-05';
-      const showImport = isActive && !isExport;
-      const showExport = isActive && isExport;
+      const showImport = c.status === 'ACTIVE' && !isExport;
+      const showExport = c.status === 'ACTIVE' && isExport;
       _mObj.position.set(c.x + 2.4 * cs, baseY + 6.35 * sy, c.z - 2.4 * sn);
       _mObj.rotation.set(0, c.rotY + Math.PI / 2, 0);
       _mObj.scale.setScalar(showImport ? 1 : 0);
@@ -364,7 +715,7 @@ export function Step3StsCranes({
       exportBadgeRef.current?.setMatrixAt(i, _mObj.matrix);
     }
 
-    // Populate & Animate BMCT 4th Container Terminal 4 Heavy Royal Blue STS Quay Cranes (full ship->truck cycles)
+    // BMCT 4th Container Terminal 4 Heavy Royal Blue STS Quay Cranes (handshake-driven)
     for (let j = 0; j < BMCT_STS_SPECS.length; j++) {
       const idx = liveCranes.length + j;
       const bc = BMCT_STS_SPECS[j];
@@ -381,10 +732,13 @@ export function Step3StsCranes({
       cablesRef.current?.setMatrixAt(idx, _mObj.matrix);
       signsRef.current?.setMatrixAt(idx, _mObj.matrix);
 
-      const cycle = evaluateCraneCycle(t, bc.id, 'BIG', false, true);
+      const isExport = j === 1; // BMCT-STS-02 is Export, BMCT-STS-01/03/04 are Import
+      const machine = getMachine(bc.id, isExport);
+      stepStsCraneMachine(machine, bc.id, 'DOCK-BMCT', bc.x, bc.z, bc.rotY, bc.baseY, 1.04, true, craneHold, false, dt);
+
       const boomY = bc.baseY + 5.15 * 1.04;
-      const wx = bc.x + cycle.trolleyLx * cs;
-      const wz = bc.z - cycle.trolleyLx * sn;
+      const wx = bc.x + machine.trolleyLx * cs;
+      const wz = bc.z - machine.trolleyLx * sn;
 
       _mObj.position.set(wx, boomY - 0.08, wz);
       _mObj.rotation.set(0, bc.rotY, 0);
@@ -393,25 +747,29 @@ export function Step3StsCranes({
       trolleyRef.current?.setMatrixAt(idx, _mObj.matrix);
 
       _mObj.position.set(wx, boomY - 0.15, wz);
-      _mObj.scale.set(1, Math.max(0.3, boomY - 0.15 - cycle.spreaderY), 1);
+      _mObj.scale.set(1, Math.max(0.3, boomY - 0.15 - machine.spreaderY), 1);
       _mObj.updateMatrix();
       hoistRef.current?.setMatrixAt(idx, _mObj.matrix);
 
-      _mObj.position.set(wx, cycle.spreaderY, wz);
+      _mObj.position.set(wx, machine.spreaderY, wz);
       _mObj.scale.setScalar(1);
       _mObj.updateMatrix();
       spreaderRef.current?.setMatrixAt(idx, _mObj.matrix);
 
-      _mObj.position.set(wx, cycle.spreaderY + 0.14, wz);
+      _mObj.position.set(wx, machine.spreaderY + 0.14, wz);
       _mObj.updateMatrix();
       ledRef.current?.setMatrixAt(idx, _mObj.matrix);
-      _ledColor.set(cycle.clampActive ? '#22c55e' : '#38bdf8');
+      _ledColor.set(
+        craneHold ? '#f59e0b' : machine.clampActive ? '#22c55e' : machine.phase !== 'IDLE_STANDBY' ? '#38bdf8' : '#f59e0b'
+      );
       ledRef.current?.setColorAt(idx, _ledColor);
 
-      if (cycle.holdsContainer) {
-        _mObj.position.set(wx, cycle.containerWorldYAtSpreader, wz);
+      if (machine.holdsContainer) {
+        _mObj.position.set(wx, machine.spreaderY - 0.23, wz);
         _mObj.rotation.set(0, bc.rotY, 0);
         _mObj.scale.setScalar(1);
+        _boxColor.set(machine.containerColor);
+        heldBoxRef.current?.setColorAt(idx, _boxColor);
       } else {
         _mObj.position.set(wx, -20, wz);
         _mObj.scale.setScalar(0);
@@ -421,11 +779,11 @@ export function Step3StsCranes({
 
       _mObj.position.set(bc.x + 2.6 * cs, bc.baseY + 6.45, bc.z - 2.6 * sn);
       _mObj.rotation.set(0, bc.rotY + Math.PI / 2, 0);
-      _mObj.scale.setScalar(cycle.isUpload ? 0 : 1);
+      _mObj.scale.setScalar(isExport ? 0 : 1);
       _mObj.updateMatrix();
       importBadgeRef.current?.setMatrixAt(idx, _mObj.matrix);
 
-      _mObj.scale.setScalar(cycle.isUpload ? 1 : 0);
+      _mObj.scale.setScalar(isExport ? 1 : 0);
       _mObj.updateMatrix();
       exportBadgeRef.current?.setMatrixAt(idx, _mObj.matrix);
     }
@@ -447,6 +805,7 @@ export function Step3StsCranes({
       if (r.current) r.current.instanceMatrix.needsUpdate = true;
     });
     if (ledRef.current?.instanceColor) ledRef.current.instanceColor.needsUpdate = true;
+    if (heldBoxRef.current?.instanceColor) heldBoxRef.current.instanceColor.needsUpdate = true;
   });
 
   const handleClick = (e: { stopPropagation: () => void; instanceId?: number }) => {
@@ -534,10 +893,10 @@ export function Step3StsCranes({
         args={[undefined, undefined, count]}
         castShadow
         receiveShadow
+        frustumCulled={false}
       >
         <boxGeometry args={[0.48, 0.34, 1.24]} />
         <meshStandardMaterial
-          map={cargoPbr.map}
           bumpMap={cargoPbr.bumpMap}
           bumpScale={0.14}
           roughnessMap={cargoPbr.roughnessMap}

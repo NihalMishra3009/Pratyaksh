@@ -148,7 +148,7 @@ export const BASE_LAND_SECTIONS: BaseSectionInfo[] = [
   {
     id: 'SEC-H',
     code: 'SECTION H',
-    name: 'SEZ, JNPT Township & Nhava Creek Mangroves',
+    name: 'SEZ, JNPA Township & Nhava Creek Mangroves',
     kind: 'landuse',
     color: '#10b981',
     metrics: 'SEZ 277.38 ha · Township 111 ha · Mangroves 913.6 ha',

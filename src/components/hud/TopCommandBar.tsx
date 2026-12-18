@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Box, ChevronDown, GitCompare, Globe2, Moon, Plus, Ship, Sun } from 'lucide-react';
+import { Activity, Box, ChevronDown, CloudRain, GitCompare, Globe2, Moon, Plus, Ship, Sun } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   CATEGORY_COLORS,
@@ -7,6 +7,11 @@ import {
   type CargoCategory,
   type ShipSizeClass,
 } from '../../store/usePortStore';
+import {
+  IMD_BADGE_STYLES,
+  WEATHER_MODE_ORDER,
+  WEATHER_PRESETS,
+} from '../../simulation/weatherConfig';
 
 const CATEGORIES: CargoCategory[] = [
   'General Dry',
@@ -24,20 +29,34 @@ function formatSeconds(sec: number): string {
   return `${m}m ${s.toString().padStart(2, '0')}s`;
 }
 
+function getIstClockString(): string {
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date(Date.now() + 19800000).toISOString().slice(11, 19);
+  }
+}
+
 const LiveClock = React.memo(function LiveClock() {
-  const [utcTime, setUtcTime] = useState(() => new Date().toISOString().slice(11, 19));
+  const [istTime, setIstTime] = useState(() => getIstClockString());
 
   useEffect(() => {
     const id = setInterval(() => {
-      setUtcTime(new Date().toISOString().slice(11, 19));
+      setIstTime(getIstClockString());
     }, 1000);
     return () => clearInterval(id);
   }, []);
 
   return (
-    <div className="flex items-center gap-1 font-mono-tech text-slate-200">
+    <div className="flex items-center gap-1 font-mono-tech text-slate-200" title="India Standard Time (UTC+5:30)">
       <Activity className="h-3.5 w-3.5 text-cyan-400" />
-      <span>{utcTime} UTC</span>
+      <span>{istTime} IST</span>
     </div>
   );
 });
@@ -47,12 +66,16 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
     docks,
     blocks,
     warehouses,
-    yardCongestion,
     avgTurnaroundSec,
     railLoadedWagons,
     railTotalWagons,
+    fleetSummary,
     nightMode,
     setNightMode,
+    weatherMode,
+    setWeatherMode,
+    weatherAffectsOps,
+    setWeatherAffectsOps,
     spawnArrivingShip,
     setShowCompareModal,
     setIndiaMapOpen,
@@ -61,12 +84,16 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
       docks: s.docks,
       blocks: s.blocks,
       warehouses: s.warehouses,
-      yardCongestion: s.whatIf.yardCongestion,
       avgTurnaroundSec: s.avgTurnaroundSec,
       railLoadedWagons: s.railLoadedWagons,
       railTotalWagons: s.railTotalWagons,
+      fleetSummary: s.fleetSummary,
       nightMode: s.nightMode,
       setNightMode: s.setNightMode,
+      weatherMode: s.weatherMode,
+      setWeatherMode: s.setWeatherMode,
+      weatherAffectsOps: s.weatherAffectsOps,
+      setWeatherAffectsOps: s.setWeatherAffectsOps,
       spawnArrivingShip: s.spawnArrivingShip,
       setShowCompareModal: s.setShowCompareModal,
       setIndiaMapOpen: s.setIndiaMapOpen,
@@ -74,20 +101,29 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
   );
 
   const [spawnOpen, setSpawnOpen] = useState(false);
+  const [weatherOpen, setWeatherOpen] = useState(false);
   const [spawnSize, setSpawnSize] = useState<ShipSizeClass>('BIG');
   const [spawnCat, setSpawnCat] = useState<CargoCategory>('Export / Import CFS');
 
+  const curWeather = WEATHER_PRESETS[weatherMode];
+  const imdDotCls =
+    curWeather.imdAlert === 'RED'
+      ? 'bg-rose-500 animate-pulse'
+      : curWeather.imdAlert === 'ORANGE'
+        ? 'bg-orange-400'
+        : curWeather.imdAlert === 'YELLOW'
+          ? 'bg-amber-400'
+          : 'bg-emerald-400';
+
   const yardTotal = blocks.reduce((acc, b) => acc + b.totalCapacity, 0);
-  const yardOccupiedRaw = blocks.reduce((acc, b) => acc + b.occupied, 0);
-  const congestionAdjust = Math.round(((yardCongestion - 25) / 100) * yardTotal * 0.45);
-  const yardOccupied = Math.max(40, Math.min(yardTotal, yardOccupiedRaw + congestionAdjust));
-  const yardFree = yardTotal - yardOccupied;
-  const yardFreePct = Math.round((yardFree / yardTotal) * 100);
+  const yardOccupied = blocks.reduce((acc, b) => acc + b.occupied + (b.reservedInbound ?? 0), 0);
+  const yardFree = Math.max(0, yardTotal - yardOccupied);
+  const yardFreePct = Math.round((yardFree / Math.max(1, yardTotal)) * 100);
 
   const whTotal = warehouses.reduce((acc, w) => acc + w.totalCapacity, 0);
-  const whOccupied = warehouses.reduce((acc, w) => acc + w.occupied, 0);
-  const whFree = whTotal - whOccupied;
-  const whFreePct = Math.round((whFree / whTotal) * 100);
+  const whOccupied = warehouses.reduce((acc, w) => acc + w.occupied + (w.reservedInbound ?? 0), 0);
+  const whFree = Math.max(0, whTotal - whOccupied);
+  const whFreePct = Math.round((whFree / Math.max(1, whTotal)) * 100);
 
   const docksOccupied = docks.filter((d) => d.assignedVesselId !== null).length;
   const bigOcc = docks.filter((d) => d.sizeClass === 'BIG' && d.assignedVesselId).length;
@@ -142,9 +178,17 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
           </div>
 
           <div className="border-r border-white/10 pr-2 xl:pr-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Rail (4 Tracks)</div>
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Rail (5 Tracks)</div>
             <div className="font-mono-tech font-bold text-emerald-300">
               {railLoadedWagons}/{railTotalWagons} TEU
+            </div>
+          </div>
+
+          <div className="border-r border-white/10 pr-2 xl:pr-2.5">
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Trucks / Cranes</div>
+            <div className="font-mono-tech font-bold text-cyan-200">
+              Active: {fleetSummary.activeTrucks}/{fleetSummary.totalTrucks} · Idle: {fleetSummary.idleTrucks}{' '}
+              <span className="text-emerald-300">({fleetSummary.activeCranes}/{fleetSummary.totalCranes} STS)</span>
             </div>
           </div>
 
@@ -167,8 +211,100 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
           }`}
         >
           {nightMode ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-          {nightMode ? '🌙 Night' : '☀️ Day'}
+          {nightMode ? 'Night' : 'Day'}
         </button>
+
+        {/* Indian / Konkan Seasonal Weather Selector */}
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setWeatherOpen((v) => !v);
+              setSpawnOpen(false);
+            }}
+            title="Select India / JNPA Seasonal Weather Preset"
+            className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-slate-800/80 px-2 py-1 text-[10.5px] font-semibold text-slate-100 transition hover:border-cyan-400/45 hover:bg-slate-800 xl:px-2.5"
+          >
+            <span className={`h-2 w-2 shrink-0 rounded-full ${imdDotCls}`} />
+            <span>{curWeather.icon} {curWeather.shortLabel}</span>
+            <ChevronDown className="h-3 w-3 text-slate-400" />
+          </button>
+
+          {weatherOpen && (
+            <div className="pointer-events-auto absolute right-0 z-50 mt-1.5 w-80 rounded-xl border border-white/20 bg-slate-900/95 p-2.5 text-slate-100 shadow-2xl backdrop-blur-xl">
+              <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
+                  <CloudRain className="h-3.5 w-3.5" />
+                  JNPA / Konkan Weather Presets
+                </div>
+                <span className={`rounded border px-1.5 py-0.5 font-mono-tech text-[8.5px] font-bold ${IMD_BADGE_STYLES[curWeather.imdAlert]}`}>
+                  IMD {curWeather.imdAlert}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                {WEATHER_MODE_ORDER.map((modeId) => {
+                  const p = WEATHER_PRESETS[modeId];
+                  const active = weatherMode === modeId;
+                  return (
+                    <button
+                      key={modeId}
+                      type="button"
+                      onClick={() => {
+                        setWeatherMode(modeId);
+                        setWeatherOpen(false);
+                      }}
+                      className={`w-full cursor-pointer rounded-lg border px-2 py-1.5 text-left transition ${
+                        active
+                          ? 'border-cyan-400/60 bg-cyan-500/20'
+                          : 'border-white/10 bg-slate-800/55 hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[10px]">
+                        <span className="font-bold text-white">
+                          {p.icon} {p.label}
+                        </span>
+                        <span className={`rounded border px-1 py-0 font-mono-tech text-[8px] font-bold ${IMD_BADGE_STYLES[p.imdAlert]}`}>
+                          {p.imdAlert}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8.5px] text-slate-300">
+                        <span>{p.season}</span>
+                        <span>
+                          {p.tempC}°C · {p.humidityPct}% · {p.windKnots}kn · {p.rainMmHr}mm/h · {p.visibilityKm}km
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-2 border-t border-white/10 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setWeatherAffectsOps(!weatherAffectsOps)}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-slate-800/70 px-2.5 py-1.5 text-left text-[10px] hover:border-white/25"
+                >
+                  <div>
+                    <div className="font-semibold text-white">Weather Affects Port Ops</div>
+                    <div className="text-[8.5px] text-slate-400">Monsoon slowdown & cyclone crane hold</div>
+                  </div>
+                  <span
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
+                      weatherAffectsOps ? 'bg-cyan-400' : 'bg-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-slate-950 transition ${
+                        weatherAffectsOps ? 'translate-x-3.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
 
         <button
           type="button"

@@ -1,6 +1,9 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { usePortStore } from '../../store/usePortStore';
+import { WEATHER_PRESETS } from '../../simulation/weatherConfig';
+import { NO_OP_RAYCAST } from './sharedAssets';
 
 const SKY_DOME_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -206,54 +209,99 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
   const birdRef = useRef<THREE.InstancedMesh>(null);
   const cloudRef = useRef<THREE.InstancedMesh>(null);
   const birdMatRef = useRef<THREE.ShaderMaterial>(null);
+  const cloudMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const starsRef = useRef<THREE.Points>(null);
+  const simTimeRef = useRef(0);
+  const cloudDriftRef = useRef(0);
+
+  const skyTargets = useMemo(
+    () => ({
+      zenith: new THREE.Color(),
+      mid: new THREE.Color(),
+      horizon: new THREE.Color(),
+      sun: new THREE.Color(),
+      cloudDry: new THREE.Color(),
+      cloudStorm: new THREE.Color('#475569'),
+    }),
+    []
+  );
 
   useLayoutEffect(() => {
     if (birdMatRef.current) {
       birdMatRef.current.uniforms.uColor.value.set(nightMode ? '#94a3b8' : '#f8fafc');
     }
     if (skyMatRef.current) {
-      skyMatRef.current.uniforms.uZenith.value.set(nightMode ? '#030816' : '#1e62b5');
-      skyMatRef.current.uniforms.uMid.value.set(nightMode ? '#081834' : '#64a5e4');
-      skyMatRef.current.uniforms.uHorizon.value.set(nightMode ? '#0d2242' : '#d8e8f5');
       skyMatRef.current.uniforms.uSunDir.value
         .set(nightMode ? -95 : 140, nightMode ? 72 : 82, nightMode ? -105 : -85)
         .normalize();
-      skyMatRef.current.uniforms.uSunColor.value.set(nightMode ? '#cbdcf7' : '#fff4d8');
     }
   }, [nightMode]);
 
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
+  useFrame((state, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const { weatherMode, simPaused, simSpeed } = usePortStore.getState();
+    const preset = WEATHER_PRESETS[weatherMode];
+    const effDt = simPaused ? 0 : dt * simSpeed;
+    simTimeRef.current += effDt;
+    cloudDriftRef.current += effDt * (1 + preset.windKnots * 0.045);
+    const t = simTimeRef.current;
+    const cloudT = cloudDriftRef.current;
+
+    if (skyMatRef.current) {
+      const k = 1 - Math.exp(-2.2 * dt);
+      skyTargets.zenith.set(nightMode ? preset.skyZenithNight : preset.skyZenithDay);
+      skyTargets.mid.set(nightMode ? preset.skyMidNight : preset.skyMidDay);
+      skyTargets.horizon.set(nightMode ? preset.skyHorizonNight : preset.skyHorizonDay);
+      skyTargets.sun.set(nightMode ? '#cbdcf7' : preset.sunColor);
+
+      skyMatRef.current.uniforms.uZenith.value.lerp(skyTargets.zenith, k);
+      skyMatRef.current.uniforms.uMid.value.lerp(skyTargets.mid, k);
+      skyMatRef.current.uniforms.uHorizon.value.lerp(skyTargets.horizon, k);
+      skyMatRef.current.uniforms.uSunColor.value.lerp(skyTargets.sun, k);
+    }
+
+    if (starsRef.current) {
+      starsRef.current.visible = nightMode && preset.cloudCoverage < 0.65;
+    }
+
     if (birdMatRef.current) {
       birdMatRef.current.uniforms.uTime.value = t;
     }
 
     const birds = birdRef.current;
     if (birds) {
-      for (let i = 0; i < birdSpecs.length; i++) {
-        const b = birdSpecs[i];
-        const ang = b.offset + t * b.speed;
-        const x = b.cx + Math.cos(ang) * b.rx;
-        const z = b.cz + Math.sin(ang) * b.rz;
-        const y = b.cy + Math.sin(t * 0.9 + b.offset) * b.bobAmp;
-        const dx = -Math.sin(ang) * b.rx * b.speed;
-        const dz = Math.cos(ang) * b.rz * b.speed;
-        const heading = Math.atan2(dx, dz);
+      birds.visible = !preset.hideBirds;
+      if (birds.visible) {
+        for (let i = 0; i < birdSpecs.length; i++) {
+          const b = birdSpecs[i];
+          const ang = b.offset + t * b.speed;
+          const x = b.cx + Math.cos(ang) * b.rx;
+          const z = b.cz + Math.sin(ang) * b.rz;
+          const y = b.cy + Math.sin(t * 0.9 + b.offset) * b.bobAmp;
+          const dx = -Math.sin(ang) * b.rx * b.speed;
+          const dz = Math.cos(ang) * b.rz * b.speed;
+          const heading = Math.atan2(dx, dz);
 
-        _bObj.position.set(x, y, z);
-        _bObj.rotation.set(0, heading, Math.sin(ang) * 0.14);
-        _bObj.scale.setScalar(b.scale);
-        _bObj.updateMatrix();
-        birds.setMatrixAt(i, _bObj.matrix);
+          _bObj.position.set(x, y, z);
+          _bObj.rotation.set(0, heading, Math.sin(ang) * 0.14);
+          _bObj.scale.setScalar(b.scale);
+          _bObj.updateMatrix();
+          birds.setMatrixAt(i, _bObj.matrix);
+        }
+        birds.instanceMatrix.needsUpdate = true;
       }
-      birds.instanceMatrix.needsUpdate = true;
     }
 
     const clouds = cloudRef.current;
     if (clouds) {
-      for (let i = 0; i < cloudPuffs.length; i++) {
+      const targetCloudCount = Math.max(
+        1,
+        Math.min(cloudPuffs.length, Math.round(cloudPuffs.length * (0.35 + preset.cloudCoverage * 0.65)))
+      );
+      clouds.count = targetCloudCount;
+      for (let i = 0; i < targetCloudCount; i++) {
         const cp = cloudPuffs[i];
-        const wrappedX = (((cp.baseX + t * cp.speed + 460) % 920) + 920) % 920 - 460;
+        const wrappedX = (((cp.baseX + cloudT * cp.speed + 460) % 920) + 920) % 920 - 460;
         _cObj.position.set(wrappedX, cp.baseY, cp.baseZ);
         _cObj.quaternion.copy(state.camera.quaternion);
         _cObj.scale.set(cp.sx, cp.sy, 1);
@@ -262,12 +310,23 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
       }
       clouds.instanceMatrix.needsUpdate = true;
     }
+
+    if (cloudMatRef.current) {
+      skyTargets.cloudDry.set(nightMode ? '#6e8bb5' : '#fffaf0');
+      skyTargets.cloudStorm.set(nightMode ? '#1e293b' : '#475569');
+      skyTargets.cloudDry.lerp(skyTargets.cloudStorm, preset.cloudDarkness);
+      cloudMatRef.current.color.lerp(skyTargets.cloudDry, 1 - Math.exp(-2.2 * dt));
+      const targetOp = nightMode
+        ? 0.25 + preset.cloudCoverage * 0.25
+        : 0.62 + preset.cloudCoverage * 0.30;
+      cloudMatRef.current.opacity = THREE.MathUtils.damp(cloudMatRef.current.opacity, targetOp, 2.2, dt);
+    }
   });
 
   return (
     <group name="AtmosphereAndWildlife">
       {/* 360° Rayleigh/Mie Coastal Atmospheric Sky Dome */}
-      <mesh renderOrder={-10}>
+      <mesh renderOrder={-10} raycast={NO_OP_RAYCAST}>
         <sphereGeometry args={[2100, 32, 18]} />
         <shaderMaterial
           ref={skyMatRef}
@@ -281,14 +340,15 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
       </mesh>
 
       {/* GPU-Flapping Coastal Seabirds */}
-      <instancedMesh ref={birdRef} geometry={birdGeo} args={[undefined, undefined, birdCount]}>
+      <instancedMesh ref={birdRef} geometry={birdGeo} args={[undefined, undefined, birdCount]} raycast={NO_OP_RAYCAST}>
         <shaderMaterial ref={birdMatRef} {...birdShader} />
       </instancedMesh>
 
       {/* Soft Drifting Coastal Clouds */}
-      <instancedMesh ref={cloudRef} args={[undefined, undefined, cloudPuffs.length]}>
+      <instancedMesh ref={cloudRef} args={[undefined, undefined, cloudPuffs.length]} raycast={NO_OP_RAYCAST}>
         <planeGeometry args={[1, 1]} />
         <meshBasicMaterial
+          ref={cloudMatRef}
           map={cloudTex}
           color={nightMode ? '#6e8bb5' : '#fffaf0'}
           transparent
@@ -297,9 +357,9 @@ export function AtmosphereAndWildlife3D({ nightMode }: { nightMode: boolean }) {
         />
       </instancedMesh>
 
-      {/* Night Starfield Dome */}
+      {/* Night Starfield Dome (hidden during heavy cloud overcast) */}
       {nightMode && (
-        <points geometry={starsGeo}>
+        <points ref={starsRef} geometry={starsGeo} raycast={NO_OP_RAYCAST}>
           <pointsMaterial color="#e2e8f0" size={2.4} sizeAttenuation={false} transparent opacity={0.85} />
         </points>
       )}

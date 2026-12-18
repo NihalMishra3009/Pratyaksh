@@ -1,13 +1,14 @@
 import type { CargoCategory } from '../store/usePortStore';
 import type { ContainerBrand } from './pbrTextures';
 
-export type ContainerCarrierKind = 'yard' | 'truck' | 'train' | 'ship';
+export type ContainerCarrierKind = 'yard' | 'truck' | 'train' | 'ship' | 'warehouse';
 
 export interface ContainerManifest {
   id: string;
   isoNumber: string;
   brand: ContainerBrand;
   brandLabel: string;
+  colorHex?: string;
   sizeType: string;
   category: CargoCategory;
   contents: string;
@@ -122,7 +123,7 @@ export function buildDeterministicContainerManifest(params: {
 
   const weightTenths = 164 + (h % 128);
   const grossWeightMt = `${(weightTenths / 10).toFixed(1)} MT`;
-  const sealId = `JNPT-SEAL-${1000 + (h % 8999)}`;
+  const sealId = `JNPA-SEAL-${1000 + (h % 8999)}`;
 
   return {
     id: params.id,

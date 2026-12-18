@@ -6,15 +6,23 @@ import { usePortStore } from '../../../store/usePortStore';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import {
   getContainerTextureSet,
-  getManagerShirtTexture,
-  getSafetyVestTexture,
   getSolarPanelTexture,
   getWarehouseFacadeTextures,
   getWarehouseLabelTexture,
   getWarehouseRoofTextures,
-  getWorkTrousersTexture,
   getZebraCrosswalkTexture,
 } from '../../../utils/pbrTextures';
+import {
+  containerMap,
+  ensureLedgerInitialized,
+  ledgerCategoryToStoreCategory,
+  ledgerVersions,
+  shippingLineToPbrBrand,
+  SHIPPING_LINE_LABEL,
+  type ContainerEntity,
+} from '../../../simulation/containerLedger';
+import { liveWarehouseActivity, liveWarehouseScannerPulse } from '../../../simulation/handshakeState';
+import { NO_OP_RAYCAST } from '../sharedAssets';
 
 export interface Step2WarehouseInfo {
   id: string;
@@ -112,6 +120,8 @@ export const STEP2_WAREHOUSES: Step2WarehouseInfo[] = [
 
 const PAD_TOP_Y = 0.54;
 
+export const WH_ACTIVE_BAY_Z_OFFSETS = [-6.0, -3.6, 1.2, 3.6, 6.0] as const;
+
 let cachedWh2Geos: {
   walls: THREE.BufferGeometry;
   roof: THREE.BufferGeometry;
@@ -120,12 +130,6 @@ let cachedWh2Geos: {
   orangeTrim: THREE.BufferGeometry;
   apronAndGuards: THREE.BufferGeometry;
   darkBays: THREE.BufferGeometry;
-  rustContainers: THREE.BufferGeometry;
-  navyContainers: THREE.BufferGeometry;
-  whiteContainers: THREE.BufferGeometry;
-  truckCabsWhite: THREE.BufferGeometry;
-  truckCabsRed: THREE.BufferGeometry;
-  truckChassis: THREE.BufferGeometry;
   racks: THREE.BufferGeometry;
   bumpers: THREE.BufferGeometry;
 } | null = null;
@@ -223,7 +227,7 @@ function getSharedWh2Geos() {
     { geo: gableEdgeBeam, pos: [W / 4 + 0.08, H + apexRise * 0.5, L / 2 + 0.24], rot: [0, 0, -slopeAngle] },
     { geo: gableEdgeBeam, pos: [-(W / 4 + 0.08), H + apexRise * 0.5, -L / 2 - 0.24], rot: [0, 0, slopeAngle] },
     { geo: gableEdgeBeam, pos: [W / 4 + 0.08, H + apexRise * 0.5, -L / 2 - 0.24], rot: [0, 0, -slopeAngle] },
-    { geo: annexRoofTrim, pos: [-W / 2 - 4.7, 1.18, L / 2 + 0.4] },
+    { geo: annexRoofTrim, pos: [-W / 2 - 3.9, 1.18, L / 2 - 1.2] },
   ]);
   cornerPil.dispose();
   canopyDeck.dispose();
@@ -254,23 +258,24 @@ function getSharedWh2Geos() {
   const annexWalls = new THREE.BoxGeometry(2.5, 1.12, 2.7);
   const guardBooth = new THREE.BoxGeometry(0.85, 0.92, 0.95);
   const fencePost = new THREE.BoxGeometry(0.07, 0.72, 0.07);
+  // Office Annex & Security Guardhouse tucked inside warehouse pad bounds (100% clear of 5 rail connectors!)
   const apronParts: GeometryPart[] = [
     { geo: plinth, pos: [0, 0.09, 0] },
     { geo: platform, pos: [-W / 2 - 0.54, 0.20, 0] },
     { geo: ramp, pos: [-W / 2 - 0.54, 0.12, L / 2 - 0.3], rot: [0.22, 0, 0] },
-    { geo: annexWalls, pos: [-W / 2 - 4.7, 0.56, L / 2 + 0.4] },
-    { geo: guardBooth, pos: [-W / 2 - 2.9, 0.46, -L / 2 - 0.2] },
+    { geo: annexWalls, pos: [-W / 2 - 3.9, 0.56, L / 2 - 1.2] },
+    { geo: guardBooth, pos: [-W / 2 - 2.35, 0.46, -L / 2 + 1.1] },
   ];
   const bayZs = [-6.0, -3.6, -1.2, 1.2, 3.6, 6.0];
   [-7.2, -4.8, -2.4, 0, 2.4, 4.8, 7.2].forEach((pz) => {
     apronParts.push({ geo: pierCol, pos: [-W / 2 - 0.14, 0.95, pz] });
   });
-  // Perimeter fence strictly enclosing the corner office annex island (NEVER blocking loading truck apron!)
-  [-6.0, -4.8, -3.6].forEach((fx) => {
-    apronParts.push({ geo: fencePost, pos: [-W / 2 + fx, 0.36, L / 2 + 1.95] });
+  // Perimeter fence strictly enclosing the corner office annex island (NEVER blocking loading apron or gap roads!)
+  [-5.1, -3.9, -2.8].forEach((fx) => {
+    apronParts.push({ geo: fencePost, pos: [-W / 2 + fx, 0.36, L / 2 + 0.25] });
   });
-  [L / 2 - 0.9, L / 2 + 0.5, L / 2 + 1.9].forEach((fz) => {
-    apronParts.push({ geo: fencePost, pos: [-W / 2 - 6.1, 0.36, fz] });
+  [L / 2 - 2.4, L / 2 - 1.0, L / 2 + 0.2].forEach((fz) => {
+    apronParts.push({ geo: fencePost, pos: [-W / 2 - 5.25, 0.36, fz] });
   });
   const apronAndGuards = buildMergedGeometry(apronParts);
   platform.dispose();
@@ -281,113 +286,33 @@ function getSharedWh2Geos() {
   guardBooth.dispose();
   fencePost.dispose();
 
-  // 7. 6 Deep Recessed Dock Doors, Clerestory Louver Strip, Black Rubber Seals, & Realistic Truck Windshields/Tires
+  // 7. 6 Deep Recessed Dock Doors, Clerestory Louver Strip & Black Rubber Seals (100% free of frozen bay trucks)
   const door = new THREE.BoxGeometry(0.16, 1.24, 1.48);
   const dockSeal = new THREE.BoxGeometry(0.14, 1.28, 1.62);
   const louverBar = new THREE.BoxGeometry(1.40, 0.16, L - 1.1);
-  const chassisBar = new THREE.BoxGeometry(2.68, 0.11, 0.56);
-  const wheelTire = new THREE.CylinderGeometry(0.14, 0.14, 0.11, 10);
-  const windshieldGeo = new THREE.BoxGeometry(0.06, 0.21, 0.58);
-  const grilleGeo = new THREE.BoxGeometry(0.05, 0.15, 0.48);
-  const mirrorGeo = new THREE.BoxGeometry(0.07, 0.16, 0.05);
-  const stackGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.55, 6);
   const bayParts: GeometryPart[] = [{ geo: louverBar, pos: [0, H + apexRise + 0.13, 0] }];
   bayZs.forEach((bz) => {
     bayParts.push({ geo: dockSeal, pos: [-W / 2 - 0.04, 0.94, bz] });
     bayParts.push({ geo: door, pos: [-W / 2 - 0.08, 0.92, bz] });
   });
-  const backedBayZs = [-6.0, -3.6, 1.2, 3.6, 6.0]; // Keep bay -1.2 clear for visible dock recess & forklifts
-  backedBayZs.forEach((bz) => {
-    bayParts.push({ geo: chassisBar, pos: [-W / 2 - 2.26, 0.25, bz] });
-    // Narrow left/right truck tires tucked cleanly inside wheelbase (NO protruding drum!)
-    [-1.48, -1.92, -2.86, -3.44].forEach((wx) => {
-      [-0.27, 0.27].forEach((wz) => {
-        bayParts.push({
-          geo: wheelTire,
-          pos: [-W / 2 + wx, 0.14, bz + wz],
-          rot: [Math.PI / 2, 0, 0],
-        });
-      });
-    });
-    // Windshields, grilles, side mirrors & exhaust stacks facing outward (-X)
-    bayParts.push(
-      { geo: windshieldGeo, pos: [-W / 2 - 3.74, 0.58, bz] },
-      { geo: grilleGeo, pos: [-W / 2 - 3.80, 0.36, bz] },
-      { geo: mirrorGeo, pos: [-W / 2 - 3.65, 0.58, bz - 0.36] },
-      { geo: mirrorGeo, pos: [-W / 2 - 3.65, 0.58, bz + 0.36] },
-      { geo: stackGeo, pos: [-W / 2 - 3.04, 0.72, bz + 0.28] }
-    );
-  });
   const darkBays = buildMergedGeometry(bayParts);
   door.dispose();
   dockSeal.dispose();
   louverBar.dispose();
-  chassisBar.dispose();
-  wheelTire.dispose();
-  windshieldGeo.dispose();
-  grilleGeo.dispose();
-  mirrorGeo.dispose();
-  stackGeo.dispose();
 
-  // 8. Yellow dock bumpers + tractor front hazard bumpers + corner office bollards (clear of road)
+  // 8. Yellow dock bumpers + corner office bollards strictly on pad corners outside truck sweeps
   const bumperGeo = new THREE.BoxGeometry(0.16, 0.20, 1.72);
-  const truckBumper = new THREE.BoxGeometry(0.10, 0.14, 0.68);
   const bollardGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.55, 6);
   const bumperParts: GeometryPart[] = bayZs.map((bz) => ({
     geo: bumperGeo,
     pos: [-W / 2 - 1.12, 0.28, bz],
   }));
-  backedBayZs.forEach((bz) => {
-    bumperParts.push({ geo: truckBumper, pos: [-W / 2 - 3.78, 0.20, bz] });
-  });
   [-L / 2 - 0.8, L / 2 + 2.0].forEach((bz) => {
     bumperParts.push({ geo: bollardGeo, pos: [-W / 2 - 3.4, 0.28, bz] });
   });
   const bumpers = buildMergedGeometry(bumperParts);
   bumperGeo.dispose();
-  truckBumper.dispose();
   bollardGeo.dispose();
-
-  // 9. Multi-colored Backed 40ft Containers & Staging Boxes (Rust Red, Deep Navy, White Reefer)
-  const box40 = new THREE.BoxGeometry(2.05, 0.68, 0.66);
-  const rustContainers = buildMergedGeometry([
-    { geo: box40, pos: [-W / 2 - 2.08, 0.66, -6.0] },
-    { geo: box40, pos: [-W / 2 - 2.08, 0.66, 3.6] },
-    { geo: box40, pos: [-W / 2 - 4.7, 0.34, -L / 2 - 1.3], rot: [0, Math.PI / 2, 0] }, // Corner staging box clear of apron
-  ]);
-  const navyContainers = buildMergedGeometry([
-    { geo: box40, pos: [-W / 2 - 2.08, 0.66, -3.6] },
-  ]);
-  const whiteContainers = buildMergedGeometry([
-    { geo: box40, pos: [-W / 2 - 2.08, 0.66, 6.0] },
-  ]);
-  box40.dispose();
-
-  // 10. Sculpted Tractor Cabs (Sleeper + Nose + Roof Fairing) aligned cleanly over steer axle
-  const cabBody = new THREE.BoxGeometry(0.66, 0.52, 0.66);
-  const cabNose = new THREE.BoxGeometry(0.16, 0.28, 0.64);
-  const cabRoof = new THREE.BoxGeometry(0.56, 0.11, 0.60);
-  const addCabAt = (list: GeometryPart[], bz: number) => {
-    list.push(
-      { geo: cabBody, pos: [-W / 2 - 3.36, 0.48, bz] },
-      { geo: cabNose, pos: [-W / 2 - 3.71, 0.36, bz], rot: [0, 0, -0.18] },
-      { geo: cabRoof, pos: [-W / 2 - 3.32, 0.78, bz] }
-    );
-  };
-  const whiteCabParts: GeometryPart[] = [];
-  addCabAt(whiteCabParts, -6.0);
-  addCabAt(whiteCabParts, 3.6);
-  addCabAt(whiteCabParts, 6.0);
-  const truckCabsWhite = buildMergedGeometry(whiteCabParts);
-
-  const redCabParts: GeometryPart[] = [];
-  addCabAt(redCabParts, -3.6);
-  addCabAt(redCabParts, 1.2);
-  const truckCabsRed = buildMergedGeometry(redCabParts);
-  const truckChassis = buildMergedGeometry([{ geo: cabBody, pos: [0, -20, 0] }]);
-  cabBody.dispose();
-  cabNose.dispose();
-  cabRoof.dispose();
 
   // Interior pallet racks (only rendered when warehouse is clicked in X-Ray mode)
   const upright = new THREE.BoxGeometry(0.82, 1.75, 0.08);
@@ -409,12 +334,6 @@ function getSharedWh2Geos() {
     orangeTrim,
     apronAndGuards,
     darkBays,
-    rustContainers,
-    navyContainers,
-    whiteContainers,
-    truckCabsWhite,
-    truckCabsRed,
-    truckChassis,
     racks,
     bumpers,
   };
@@ -423,67 +342,82 @@ function getSharedWh2Geos() {
 
 function WarehouseInterior({ wh, isXray }: { wh: Step2WarehouseInfo; isXray: boolean }) {
   const geos = useMemo(() => getSharedWh2Geos(), []);
-  const vestPbr = useMemo(() => getSafetyVestTexture(), []);
-  const shirtTex = useMemo(() => getManagerShirtTexture(), []);
-  const trousersTex = useMemo(() => getWorkTrousersTexture(), []);
+  const boxPbr = useMemo(() => getContainerTextureSet('tex'), []);
   const crateMeshRef = useRef<THREE.InstancedMesh>(null);
-  const workerGroupRef = useRef<THREE.Group>(null);
   const interiorForkRef = useRef<THREE.Group>(null);
+  const lastLedgerVerRef = useRef(-1);
+  const rackContainersRef = useRef<{ c: ContainerEntity; pos: [number, number, number] }[]>([]);
+  const _boxCol = useMemo(() => new THREE.Color(), []);
 
   const interiorSlots = useMemo(() => {
-    const slots: { pos: [number, number, number]; threshold: number }[] = [];
+    const slots: [number, number, number][] = [];
     const aisleXs = [-2.0, 0, 2.0];
     const bayZs = [-5.4, -3.2, -1.1, 1.1, 3.2, 5.4];
     const tierYs = [0.46, 1.28];
-    let counter = 0;
-    const total = aisleXs.length * bayZs.length * tierYs.length;
     aisleXs.forEach((ax) => {
       bayZs.forEach((bz) => {
         tierYs.forEach((ty) => {
-          counter++;
-          slots.push({ pos: [ax, ty, bz], threshold: counter / total });
+          slots.push([ax, ty, bz]);
         });
       });
     });
     return slots;
   }, []);
 
-  const occRatio = Math.min(1, wh.occupied / wh.totalCapacity);
+  const syncRackContainers = () => {
+    if (!crateMeshRef.current) return;
+    ensureLedgerInitialized();
+    const list: ContainerEntity[] = [];
+    for (const c of containerMap.values()) {
+      if (c.state === 'IN_WAREHOUSE' && c.location.warehouseId === wh.id) {
+        list.push(c);
+      }
+    }
+    const dummy = new THREE.Object3D();
+    const mapped: { c: ContainerEntity; pos: [number, number, number] }[] = [];
+    for (let i = 0; i < interiorSlots.length; i++) {
+      const pos = interiorSlots[i];
+      const item = list[i];
+      if (item) {
+        mapped[i] = { c: item, pos };
+        dummy.position.set(...pos);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        crateMeshRef.current.setMatrixAt(i, dummy.matrix);
+        _boxCol.set(item.colorHex);
+        crateMeshRef.current.setColorAt(i, _boxCol);
+      } else {
+        dummy.position.set(0, -30, 0);
+        dummy.scale.setScalar(0);
+        dummy.updateMatrix();
+        crateMeshRef.current.setMatrixAt(i, dummy.matrix);
+      }
+    }
+    rackContainersRef.current = mapped;
+    crateMeshRef.current.instanceMatrix.needsUpdate = true;
+    if (crateMeshRef.current.instanceColor) crateMeshRef.current.instanceColor.needsUpdate = true;
+  };
 
   useLayoutEffect(() => {
-    if (!crateMeshRef.current) return;
-    const dummy = new THREE.Object3D();
-    interiorSlots.forEach((slot, i) => {
-      const visible = slot.threshold <= occRatio;
-      dummy.position.set(...slot.pos);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(visible ? 1 : 0);
-      dummy.updateMatrix();
-      crateMeshRef.current!.setMatrixAt(i, dummy.matrix);
-    });
-    crateMeshRef.current.instanceMatrix.needsUpdate = true;
-    crateMeshRef.current.matrixAutoUpdate = false;
-  }, [interiorSlots, occRatio]);
+    syncRackContainers();
+  }, [interiorSlots, wh.id]);
 
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
+  useFrame(() => {
+    const act = liveWarehouseActivity.get(wh.id);
     if (interiorForkRef.current) {
-      const u = (t * 0.16) % 1;
-      const z = -5.2 + (0.5 - 0.5 * Math.cos(u * Math.PI * 2)) * 10.4;
-      interiorForkRef.current.position.set(1.0, 0.08, z);
-      interiorForkRef.current.rotation.y = u < 0.5 ? 0 : Math.PI;
+      if (act?.active) {
+        const z = -5.2 + Math.sin(act.progress * Math.PI) * 10.4;
+        interiorForkRef.current.position.set(1.0, 0.08, z);
+        interiorForkRef.current.rotation.y = act.progress < 0.5 ? 0 : Math.PI;
+      } else {
+        interiorForkRef.current.position.set(1.0, 0.08, -5.2);
+        interiorForkRef.current.rotation.y = 0;
+      }
     }
-    if (workerGroupRef.current) {
-      const children = workerGroupRef.current.children;
-      if (children[0]) {
-        children[0].position.z = -3.0 + Math.sin(t * 0.55) * 2.2;
-      }
-      if (children[1]) {
-        children[1].position.z = 2.8 - Math.sin(t * 0.48) * 2.4;
-      }
-      if (children[2]) {
-        children[2].rotation.y = Math.sin(t * 0.9) * 0.5;
-      }
+    if (crateMeshRef.current && lastLedgerVerRef.current !== ledgerVersions.warehouses) {
+      lastLedgerVerRef.current = ledgerVersions.warehouses;
+      syncRackContainers();
     }
   });
 
@@ -496,81 +430,45 @@ function WarehouseInterior({ wh, isXray }: { wh: Step2WarehouseInfo; isXray: boo
       <mesh geometry={geos.racks}>
         <meshStandardMaterial color="#F97316" metalness={0.55} roughness={0.45} />
       </mesh>
-      <instancedMesh ref={crateMeshRef} args={[undefined, undefined, interiorSlots.length]}>
-        <boxGeometry args={[0.68, 0.5, 1.32]} />
-        <meshStandardMaterial color={wh.color} roughness={0.52} metalness={0.2} />
+      {/* Real Corrugated ISO Containers linked 1-to-1 with containerLedger.ts */}
+      <instancedMesh
+        ref={crateMeshRef}
+        args={[undefined, undefined, interiorSlots.length]}
+        onClick={(e) => {
+          if (e.instanceId === undefined) return;
+          const hit = rackContainersRef.current[e.instanceId];
+          if (!hit) return;
+          e.stopPropagation();
+          const c = hit.c;
+          usePortStore.getState().selectContainer({
+            id: c.id,
+            isoNumber: c.id,
+            brand: shippingLineToPbrBrand(c.shippingLine),
+            brandLabel: SHIPPING_LINE_LABEL[c.shippingLine],
+            colorHex: c.colorHex,
+            sizeType: "40' High-Cube",
+            category: ledgerCategoryToStoreCategory(c.category),
+            contents: c.cargoDescription,
+            grossWeightMt: `${c.weightMT.toFixed(1)} MT`,
+            sealId: c.sealId,
+            carrierKind: 'warehouse',
+            carrierId: wh.id,
+            locationText: `Racked inside ${wh.id} · Slot #${String((c.location.rackSlot ?? 0) + 1).padStart(2, '0')}`,
+            worldPos: [wh.xCenter + hit.pos[0], PAD_TOP_Y + hit.pos[1], wh.zCenter + hit.pos[2]],
+            rotY: 0,
+          });
+        }}
+      >
+        <boxGeometry args={[0.64, 0.44, 1.36]} />
+        <meshStandardMaterial
+          map={boxPbr.map}
+          bumpMap={boxPbr.bumpMap}
+          bumpScale={0.14}
+          roughnessMap={boxPbr.roughnessMap}
+          roughness={0.58}
+          metalness={0.24}
+        />
       </instancedMesh>
-
-      {/* Interior Manager & PBR-Textured High-Vis Cargo Workers checking racks inside X-ray */}
-      <group ref={workerGroupRef}>
-        {[-1.0, 1.0].map((ax, idx) => (
-          <group key={ax} position={[ax, 0.08, idx === 0 ? -3.0 : 2.8]}>
-            <mesh position={[-0.04, 0.14, 0]}>
-              <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
-              <meshStandardMaterial map={trousersTex} roughness={0.85} />
-            </mesh>
-            <mesh position={[0.04, 0.14, 0]}>
-              <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
-              <meshStandardMaterial map={trousersTex} roughness={0.85} />
-            </mesh>
-            <mesh position={[0, 0.36, 0]}>
-              <boxGeometry args={[0.18, 0.24, 0.11]} />
-              <meshStandardMaterial map={vestPbr.map} bumpMap={vestPbr.bumpMap} bumpScale={0.03} roughnessMap={vestPbr.roughnessMap} roughness={0.58} />
-            </mesh>
-            <mesh position={[-0.11, 0.35, 0.01]} rotation={[0.14, 0, 0.14]}>
-              <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-              <meshStandardMaterial map={vestPbr.map} roughness={0.6} />
-            </mesh>
-            <mesh position={[0.11, 0.35, 0.01]} rotation={[0.14, 0, -0.14]}>
-              <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-              <meshStandardMaterial map={vestPbr.map} roughness={0.6} />
-            </mesh>
-            <mesh position={[0, 0.53, 0]}>
-              <sphereGeometry args={[0.065, 8, 6]} />
-              <meshStandardMaterial color="#FFFFFF" roughness={0.4} />
-            </mesh>
-            <mesh position={[0, 0.54, 0.055]}>
-              <boxGeometry args={[0.11, 0.015, 0.055]} />
-              <meshStandardMaterial color="#FFFFFF" />
-            </mesh>
-          </group>
-        ))}
-        {/* Interior Warehouse Manager with Uniform Shirt & Tablet */}
-        <group position={[-1.0, 0.08, 0.4]}>
-          <mesh position={[-0.04, 0.14, 0]}>
-            <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
-            <meshStandardMaterial map={trousersTex} roughness={0.85} />
-          </mesh>
-          <mesh position={[0.04, 0.14, 0]}>
-            <cylinderGeometry args={[0.032, 0.03, 0.28, 6]} />
-            <meshStandardMaterial map={trousersTex} roughness={0.85} />
-          </mesh>
-          <mesh position={[0, 0.36, 0]}>
-            <boxGeometry args={[0.18, 0.24, 0.11]} />
-            <meshStandardMaterial map={shirtTex} roughness={0.55} />
-          </mesh>
-          <mesh position={[-0.11, 0.35, 0.01]} rotation={[0.14, 0, 0.14]}>
-            <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-            <meshStandardMaterial map={shirtTex} roughness={0.55} />
-          </mesh>
-          <mesh position={[0.11, 0.35, 0.01]} rotation={[0.14, 0, -0.14]}>
-            <cylinderGeometry args={[0.026, 0.024, 0.20, 6]} />
-            <meshStandardMaterial map={shirtTex} roughness={0.55} />
-          </mesh>
-          <mesh position={[0, 0.53, 0]}>
-            <sphereGeometry args={[0.065, 8, 6]} />
-            <meshStandardMaterial color="#FFFFFF" />
-          </mesh>
-          <mesh position={[0, 0.54, 0.055]}>
-            <boxGeometry args={[0.11, 0.015, 0.055]} />
-            <meshStandardMaterial color="#FFFFFF" />
-          </mesh>
-          <mesh position={[0, 0.35, 0.16]} rotation={[-0.25, 0, 0]}>
-            <boxGeometry args={[0.12, 0.02, 0.16]} />
-            <meshStandardMaterial color="#38BDF8" emissive="#0284C7" emissiveIntensity={0.65} />
-          </mesh>
-        </group>
-      </group>
 
       {/* Suspended Interior Aisle Markers (A1 / A2 / A3) visible in X-Ray mode */}
       {[-2.0, 0, 2.0].map((ax, aIdx) => (
@@ -617,6 +515,7 @@ const XrayWarehouseOverlay = React.memo(function XrayWarehouseOverlay({
   isXray,
   warehousePbr,
   roofPbr,
+  solarTex,
   onSelect,
   onFadeDone,
 }: {
@@ -624,6 +523,7 @@ const XrayWarehouseOverlay = React.memo(function XrayWarehouseOverlay({
   isXray: boolean;
   warehousePbr: ReturnType<typeof getWarehouseFacadeTextures>;
   roofPbr: ReturnType<typeof getWarehouseRoofTextures>;
+  solarTex: THREE.CanvasTexture;
   onSelect: () => void;
   onFadeDone: (id: string) => void;
 }) {
@@ -631,15 +531,25 @@ const XrayWarehouseOverlay = React.memo(function XrayWarehouseOverlay({
   const wallMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const roofMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const cupolaMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const solarMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const fasciaMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const orangeMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    const targetOpacity = isXray ? 0.16 : 1.0;
+    const targetOpacity = isXray ? 0.09 : 1.0;
 
     let currentOpacity = 1.0;
-    [wallMatRef.current, roofMatRef.current, cupolaMatRef.current].forEach((mat, idx) => {
+    [
+      wallMatRef.current,
+      roofMatRef.current,
+      cupolaMatRef.current,
+      solarMatRef.current,
+      fasciaMatRef.current,
+      orangeMatRef.current,
+    ].forEach((mat, idx) => {
       if (!mat) return;
-      mat.opacity = THREE.MathUtils.damp(mat.opacity, targetOpacity, 6.0, dt);
+      mat.opacity = THREE.MathUtils.damp(mat.opacity, targetOpacity, 6.5, dt);
       mat.transparent = mat.opacity < 0.99;
       mat.depthWrite = mat.opacity >= 0.99;
       if (idx === 0) currentOpacity = mat.opacity;
@@ -649,6 +559,8 @@ const XrayWarehouseOverlay = React.memo(function XrayWarehouseOverlay({
       onFadeDone(wh.id);
     }
   });
+
+  const roofSlopeAngle = Math.atan2(0.62, 3.8);
 
   return (
     <group
@@ -685,6 +597,30 @@ const XrayWarehouseOverlay = React.memo(function XrayWarehouseOverlay({
 
       <mesh geometry={geos.cupolaAndVents} castShadow>
         <meshStandardMaterial ref={cupolaMatRef} color="#D8D2C5" roughness={0.55} metalness={0.28} />
+      </mesh>
+
+      {/* Solar PV Panels included in X-Ray Cutaway so zero opaque panels block the interior view */}
+      <mesh position={[1.9, 2.79, 0]} rotation={[0, 0, -roofSlopeAngle]}>
+        <boxGeometry args={[2.6, 0.06, 12.2]} />
+        <meshStandardMaterial ref={solarMatRef} map={solarTex} roughness={0.28} metalness={0.55} />
+      </mesh>
+      <mesh position={[-1.9, 2.79, 0]} rotation={[0, 0, roofSlopeAngle]}>
+        <boxGeometry args={[2.6, 0.06, 12.2]} />
+        <meshStandardMaterial
+          map={solarTex}
+          roughness={0.28}
+          metalness={0.55}
+          transparent={isXray}
+          opacity={isXray ? 0.09 : 1}
+          depthWrite={!isXray}
+        />
+      </mesh>
+
+      <mesh geometry={geos.blueFascia}>
+        <meshStandardMaterial ref={fasciaMatRef} color="#325A7F" roughness={0.48} metalness={0.28} />
+      </mesh>
+      <mesh geometry={geos.orangeTrim}>
+        <meshStandardMaterial ref={orangeMatRef} color="#D96B27" roughness={0.45} metalness={0.22} />
       </mesh>
     </group>
   );
@@ -728,16 +664,19 @@ export function Step2Warehouses({
   const geos = useMemo(() => getSharedWh2Geos(), []);
   const warehousePbr = useMemo(() => getWarehouseFacadeTextures(), []);
   const roofPbr = useMemo(() => getWarehouseRoofTextures(), []);
-  const rustBoxPbr = useMemo(() => getContainerTextureSet('tex'), []);
-  const navyBoxPbr = useMemo(() => getContainerTextureSet('cmacgm'), []);
-  const whiteBoxPbr = useMemo(() => getContainerTextureSet('reefer'), []);
   const zebraTex = useMemo(() => getZebraCrosswalkTexture(), []);
   const solarTex = useMemo(() => getSolarPanelTexture(), []);
 
   const solarArrayRef = useRef<THREE.InstancedMesh>(null);
   const turbineRef = useRef<THREE.InstancedMesh>(null);
   const extPalletRef = useRef<THREE.InstancedMesh>(null);
+  const dockForkRef = useRef<THREE.InstancedMesh>(null);
+  const dockForkCargoRef = useRef<THREE.InstancedMesh>(null);
+  const bayLedRef = useRef<THREE.InstancedMesh>(null);
+  const scannerBeamRef = useRef<THREE.Mesh>(null);
+  const scannerBeaconRef = useRef<THREE.Mesh>(null);
   const _tSpin = useMemo(() => new THREE.Object3D(), []);
+  const _ledCol = useMemo(() => new THREE.Color(), []);
 
   const scannerPostsGeo = useMemo(() => {
     const post = new THREE.BoxGeometry(0.45, 2.3, 0.45);
@@ -765,11 +704,6 @@ export function Step2Warehouses({
   const apronRef = useRef<THREE.InstancedMesh>(null);
   const baysRef = useRef<THREE.InstancedMesh>(null);
   const bumpersRef = useRef<THREE.InstancedMesh>(null);
-  const rustBoxRef = useRef<THREE.InstancedMesh>(null);
-  const navyBoxRef = useRef<THREE.InstancedMesh>(null);
-  const whiteBoxRef = useRef<THREE.InstancedMesh>(null);
-  const cabWhiteRef = useRef<THREE.InstancedMesh>(null);
-  const cabRedRef = useRef<THREE.InstancedMesh>(null);
   const barBgRef = useRef<THREE.InstancedMesh>(null);
   const barFillRef = useRef<THREE.InstancedMesh>(null);
   const zebraRef = useRef<THREE.InstancedMesh>(null);
@@ -781,7 +715,7 @@ export function Step2Warehouses({
     liveWarehouses.forEach((wh, idx) => {
       const hasOverlay = overlayIds.includes(wh.id);
 
-      // Hide instanced walls & roof cleanly when interactive X-Ray overlay owns that shed
+      // Hide instanced walls, roof, solar panels & fascia overlays cleanly when X-Ray overlay owns that shed
       dummy.position.set(wh.xCenter, PAD_TOP_Y, wh.zCenter);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.setScalar(hasOverlay ? 0 : 1);
@@ -789,20 +723,15 @@ export function Step2Warehouses({
       wallsRef.current?.setMatrixAt(idx, dummy.matrix);
       roofRef.current?.setMatrixAt(idx, dummy.matrix);
       cupolaRef.current?.setMatrixAt(idx, dummy.matrix);
-
-      // Exterior fascia, apron, bays, bumpers & multi-colored docked semi-trucks stay crisp
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
       blueFasciaRef.current?.setMatrixAt(idx, dummy.matrix);
       orangeTrimRef.current?.setMatrixAt(idx, dummy.matrix);
+
+      // Exterior apron, bays & bumpers stay solid
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
       apronRef.current?.setMatrixAt(idx, dummy.matrix);
       baysRef.current?.setMatrixAt(idx, dummy.matrix);
       bumpersRef.current?.setMatrixAt(idx, dummy.matrix);
-      rustBoxRef.current?.setMatrixAt(idx, dummy.matrix);
-      navyBoxRef.current?.setMatrixAt(idx, dummy.matrix);
-      whiteBoxRef.current?.setMatrixAt(idx, dummy.matrix);
-      cabWhiteRef.current?.setMatrixAt(idx, dummy.matrix);
-      cabRedRef.current?.setMatrixAt(idx, dummy.matrix);
 
       // Sleek 3D live free-space indicator bar along west fascia eaves
       dummy.position.set(wh.xCenter - 3.96, PAD_TOP_Y + 2.24, wh.zCenter);
@@ -826,15 +755,16 @@ export function Step2Warehouses({
       dummy.updateMatrix();
       zebraRef.current?.setMatrixAt(idx, dummy.matrix);
 
-      // Rooftop Solar PV Panel Array (mounted cleanly on east & west pitched roof slopes)
+      // Rooftop Solar PV Panel Array (hidden on base instanced mesh during X-Ray cutaway so overlay fades them!)
       dummy.position.set(wh.xCenter + 1.9, PAD_TOP_Y + 2.79, wh.zCenter);
       dummy.rotation.set(0, 0, -Math.atan2(0.62, 3.8));
-      dummy.scale.setScalar(1);
+      dummy.scale.setScalar(hasOverlay ? 0 : 1);
       dummy.updateMatrix();
       solarArrayRef.current?.setMatrixAt(idx * 2, dummy.matrix);
 
       dummy.position.set(wh.xCenter - 1.9, PAD_TOP_Y + 2.79, wh.zCenter);
       dummy.rotation.set(0, 0, Math.atan2(0.62, 3.8));
+      dummy.scale.setScalar(hasOverlay ? 0 : 1);
       dummy.updateMatrix();
       solarArrayRef.current?.setMatrixAt(idx * 2 + 1, dummy.matrix);
 
@@ -868,11 +798,6 @@ export function Step2Warehouses({
       apronRef,
       baysRef,
       bumpersRef,
-      rustBoxRef,
-      navyBoxRef,
-      whiteBoxRef,
-      cabWhiteRef,
-      cabRedRef,
       barBgRef,
       barFillRef,
       zebraRef,
@@ -895,21 +820,89 @@ export function Step2Warehouses({
   };
 
   useFrame((state) => {
-    if (!turbineRef.current) return;
     const t = state.clock.elapsedTime;
     const offsets = [-5.8, -2.0, 2.0, 5.8];
     let idx = 0;
-    for (let w = 0; w < STEP2_WAREHOUSES.length; w++) {
-      const wh = STEP2_WAREHOUSES[w];
-      for (let k = 0; k < offsets.length; k++) {
-        _tSpin.position.set(wh.xCenter + 0.1, PAD_TOP_Y + 3.44, wh.zCenter + offsets[k]);
-        _tSpin.rotation.set(0, t * 2.2 + w + k, 0);
+    if (turbineRef.current) {
+      for (let w = 0; w < STEP2_WAREHOUSES.length; w++) {
+        const wh = STEP2_WAREHOUSES[w];
+        const hideForXray = overlayIds.includes(wh.id);
+        for (let k = 0; k < offsets.length; k++) {
+          _tSpin.position.set(wh.xCenter + 0.1, PAD_TOP_Y + 3.44, wh.zCenter + offsets[k]);
+          _tSpin.rotation.set(0, t * 2.2 + w + k, 0);
+          _tSpin.scale.setScalar(hideForXray ? 0 : 1);
+          _tSpin.updateMatrix();
+          turbineRef.current.setMatrixAt(idx++, _tSpin.matrix);
+        }
+      }
+      turbineRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // Active Bay Dock Forklifts & 25 Bay Status LEDs (driven live by trucks loading/unloading)
+    if (dockForkRef.current && dockForkCargoRef.current && bayLedRef.current) {
+      let ledIdx = 0;
+      for (let w = 0; w < STEP2_WAREHOUSES.length; w++) {
+        const wh = STEP2_WAREHOUSES[w];
+        const act = liveWarehouseActivity.get(wh.id);
+        const activeBay = act?.active ? act.bayIndex : -1;
+
+        for (let b = 0; b < WH_ACTIVE_BAY_Z_OFFSETS.length; b++) {
+          const bz = wh.zCenter + WH_ACTIVE_BAY_Z_OFFSETS[b];
+          _tSpin.position.set(wh.xCenter - 4.02, PAD_TOP_Y + 1.66, bz);
+          _tSpin.rotation.set(0, 0, 0);
+          _tSpin.scale.setScalar(1);
+          _tSpin.updateMatrix();
+          bayLedRef.current.setMatrixAt(ledIdx, _tSpin.matrix);
+          const blink = Math.sin(t * 9.0 + b) > 0;
+          _ledCol.set(
+            activeBay === b
+              ? blink
+                ? '#f59e0b'
+                : '#22c55e'
+              : '#1e293b'
+          );
+          bayLedRef.current.setColorAt(ledIdx, _ledCol);
+          ledIdx++;
+        }
+
+        const bayOffsetZ = activeBay >= 0 ? WH_ACTIVE_BAY_Z_OFFSETS[activeBay] ?? 0 : -1.2;
+        const shuttle = act?.active ? Math.sin(act.progress * Math.PI) : 0;
+        const fx = wh.xCenter - 4.35 + shuttle * 0.72;
+        const fz = wh.zCenter + bayOffsetZ;
+        _tSpin.position.set(fx, PAD_TOP_Y + 0.42, fz);
+        _tSpin.rotation.set(0, act?.mode === 'DROP' ? Math.PI / 2 : -Math.PI / 2, 0);
         _tSpin.scale.setScalar(1);
         _tSpin.updateMatrix();
-        turbineRef.current.setMatrixAt(idx++, _tSpin.matrix);
+        dockForkRef.current.setMatrixAt(w, _tSpin.matrix);
+
+        if (act?.active && shuttle > 0.15) {
+          _tSpin.position.set(fx + (act.mode === 'DROP' ? 0.34 : -0.34), PAD_TOP_Y + 0.54, fz);
+          _tSpin.scale.setScalar(1);
+        } else {
+          _tSpin.position.set(fx, -20, fz);
+          _tSpin.scale.setScalar(0);
+        }
+        _tSpin.updateMatrix();
+        dockForkCargoRef.current.setMatrixAt(w, _tSpin.matrix);
       }
+      dockForkRef.current.instanceMatrix.needsUpdate = true;
+      dockForkCargoRef.current.instanceMatrix.needsUpdate = true;
+      bayLedRef.current.instanceMatrix.needsUpdate = true;
+      if (bayLedRef.current.instanceColor) bayLedRef.current.instanceColor.needsUpdate = true;
     }
-    turbineRef.current.instanceMatrix.needsUpdate = true;
+
+    // WH-05 Customs Drive-Through Scanner Pulse
+    if (scannerBeamRef.current && scannerBeaconRef.current) {
+      const scanActive = liveWarehouseScannerPulse.active;
+      scannerBeamRef.current.visible = scanActive;
+      if (scanActive) {
+        const mat = scannerBeamRef.current.material as THREE.MeshBasicMaterial;
+        mat.opacity = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 14));
+      }
+      const bMat = scannerBeaconRef.current.material as THREE.MeshStandardMaterial;
+      bMat.emissive.set(scanActive ? '#22d3ee' : '#16a34a');
+      bMat.emissiveIntensity = scanActive ? 3.0 : 1.0;
+    }
   });
 
   return (
@@ -953,7 +946,6 @@ export function Step2Warehouses({
         ref={cupolaRef}
         geometry={geos.cupolaAndVents}
         args={[undefined, undefined, STEP2_WAREHOUSES.length]}
-        castShadow
         onClick={handleInstancedClick}
       >
         <meshStandardMaterial color="#D8D2C5" roughness={0.55} metalness={0.28} />
@@ -963,7 +955,6 @@ export function Step2Warehouses({
         ref={blueFasciaRef}
         geometry={geos.blueFascia}
         args={[undefined, undefined, STEP2_WAREHOUSES.length]}
-        castShadow
         onClick={handleInstancedClick}
       >
         <meshStandardMaterial color="#325A7F" roughness={0.48} metalness={0.28} />
@@ -1001,63 +992,29 @@ export function Step2Warehouses({
         ref={bumpersRef}
         geometry={geos.bumpers}
         args={[undefined, undefined, STEP2_WAREHOUSES.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial color="#F59E0B" roughness={0.55} />
       </instancedMesh>
 
-      {/* Multi-Colored Docked 40ft Semi-Trucks & Staging Boxes */}
-      <instancedMesh
-        ref={rustBoxRef}
-        geometry={geos.rustContainers}
-        args={[undefined, undefined, STEP2_WAREHOUSES.length]}
-        castShadow
-        receiveShadow
-        onClick={handleInstancedClick}
-      >
-        <meshStandardMaterial map={rustBoxPbr.map} bumpMap={rustBoxPbr.bumpMap} bumpScale={0.12} roughness={0.62} />
+      {/* Live Animated Dock Platform Forklifts & Bay Status LED Beacons across WH-01..05 */}
+      <instancedMesh ref={dockForkRef} args={[undefined, undefined, STEP2_WAREHOUSES.length]} raycast={NO_OP_RAYCAST}>
+        <boxGeometry args={[0.42, 0.34, 0.62]} />
+        <meshStandardMaterial color="#f97316" roughness={0.45} />
       </instancedMesh>
-      <instancedMesh
-        ref={navyBoxRef}
-        geometry={geos.navyContainers}
-        args={[undefined, undefined, STEP2_WAREHOUSES.length]}
-        castShadow
-        receiveShadow
-        onClick={handleInstancedClick}
-      >
-        <meshStandardMaterial map={navyBoxPbr.map} bumpMap={navyBoxPbr.bumpMap} bumpScale={0.12} roughness={0.62} />
+      <instancedMesh ref={dockForkCargoRef} args={[undefined, undefined, STEP2_WAREHOUSES.length]} raycast={NO_OP_RAYCAST}>
+        <boxGeometry args={[0.36, 0.28, 0.38]} />
+        <meshStandardMaterial color="#d4a373" roughness={0.78} />
       </instancedMesh>
-      <instancedMesh
-        ref={whiteBoxRef}
-        geometry={geos.whiteContainers}
-        args={[undefined, undefined, STEP2_WAREHOUSES.length]}
-        castShadow
-        receiveShadow
-        onClick={handleInstancedClick}
-      >
-        <meshStandardMaterial map={whiteBoxPbr.map} bumpMap={whiteBoxPbr.bumpMap} bumpScale={0.1} roughness={0.55} />
-      </instancedMesh>
-      <instancedMesh
-        ref={cabWhiteRef}
-        geometry={geos.truckCabsWhite}
-        args={[undefined, undefined, STEP2_WAREHOUSES.length]}
-        castShadow
-        onClick={handleInstancedClick}
-      >
-        <meshStandardMaterial color="#F1F5F9" roughness={0.45} metalness={0.15} />
-      </instancedMesh>
-      <instancedMesh
-        ref={cabRedRef}
-        geometry={geos.truckCabsRed}
-        args={[undefined, undefined, STEP2_WAREHOUSES.length]}
-        castShadow
-        onClick={handleInstancedClick}
-      >
-        <meshStandardMaterial color="#B91C1C" roughness={0.45} metalness={0.2} />
+      <instancedMesh ref={bayLedRef} args={[undefined, undefined, STEP2_WAREHOUSES.length * WH_ACTIVE_BAY_Z_OFFSETS.length]} raycast={NO_OP_RAYCAST}>
+        <boxGeometry args={[0.10, 0.14, 0.28]} />
+        <meshBasicMaterial />
       </instancedMesh>
 
       <instancedMesh
         ref={barBgRef}
         args={[undefined, undefined, STEP2_WAREHOUSES.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <boxGeometry args={[0.08, 0.22, 6.8]} />
         <meshBasicMaterial color="#0F172A" />
@@ -1066,6 +1023,7 @@ export function Step2Warehouses({
       <instancedMesh
         ref={barFillRef}
         args={[undefined, undefined, STEP2_WAREHOUSES.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <boxGeometry args={[0.1, 0.16, 6.8]} />
         <meshBasicMaterial />
@@ -1074,6 +1032,7 @@ export function Step2Warehouses({
       <instancedMesh
         ref={zebraRef}
         args={[undefined, undefined, STEP2_WAREHOUSES.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <planeGeometry args={[2.0, 1.3]} />
         <meshStandardMaterial map={zebraTex} roughness={0.82} />
@@ -1094,40 +1053,50 @@ export function Step2Warehouses({
         <boxGeometry args={[2.6, 0.06, 12.2]} />
         <meshStandardMaterial map={solarTex} roughness={0.28} metalness={0.55} />
       </instancedMesh>
-      <instancedMesh ref={turbineRef} args={[undefined, undefined, STEP2_WAREHOUSES.length * 4]}>
+      <instancedMesh ref={turbineRef} args={[undefined, undefined, STEP2_WAREHOUSES.length * 4]} raycast={NO_OP_RAYCAST}>
         <cylinderGeometry args={[0.24, 0.28, 0.22, 8]} />
         <meshStandardMaterial color="#CBD5E1" metalness={0.72} roughness={0.32} />
       </instancedMesh>
-      <instancedMesh ref={extPalletRef} args={[undefined, undefined, STEP2_WAREHOUSES.length * 2]} castShadow>
+      <instancedMesh ref={extPalletRef} args={[undefined, undefined, STEP2_WAREHOUSES.length * 2]} raycast={NO_OP_RAYCAST}>
         <boxGeometry args={[0.42, 0.28, 0.48]} />
         <meshStandardMaterial color="#D4A373" roughness={0.84} />
       </instancedMesh>
 
-      {/* Painted zebra crosswalks + illuminated fascia signs */}
+      {/* Painted zebra crosswalks + illuminated fascia signs (fade cleanly during X-Ray) */}
       {STEP2_WAREHOUSES.map((wh, idx) => (
         <group key={wh.id}>
-          <mesh
-            position={[wh.xCenter - 4.02, PAD_TOP_Y + 2.74, wh.zCenter]}
-            rotation={[0, -Math.PI / 2, 0]}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectWarehouse(wh.id);
-            }}
-          >
-            <planeGeometry args={[6.8, 0.92]} />
-            <meshStandardMaterial map={fasciaTextures[idx]} roughness={0.4} />
-          </mesh>
+          {!overlayIds.includes(wh.id) && (
+            <mesh
+              position={[wh.xCenter - 4.02, PAD_TOP_Y + 2.74, wh.zCenter]}
+              rotation={[0, -Math.PI / 2, 0]}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectWarehouse(wh.id);
+              }}
+            >
+              <planeGeometry args={[6.8, 0.92]} />
+              <meshStandardMaterial map={fasciaTextures[idx]} roughness={0.4} />
+            </mesh>
+          )}
         </group>
       ))}
 
       {/* WH-05 Customs Drive-Through Container X-Ray Scanner Arch on south pad apron */}
       <group position={[44.8, PAD_TOP_Y, 60.2]}>
-        <mesh geometry={scannerPostsGeo}>
+        <mesh geometry={scannerPostsGeo} raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial color="#15549A" roughness={0.45} />
         </mesh>
-        <mesh position={[0, 2.38, 0]}>
+        <mesh position={[0, 2.38, 0]} raycast={NO_OP_RAYCAST}>
           <boxGeometry args={[0.6, 0.42, 3.2]} />
           <meshStandardMaterial color="#E2E8F0" roughness={0.45} />
+        </mesh>
+        <mesh ref={scannerBeaconRef} position={[0, 2.72, 0]} raycast={NO_OP_RAYCAST}>
+          <boxGeometry args={[0.32, 0.22, 0.55]} />
+          <meshStandardMaterial color="#22d3ee" emissive="#16a34a" emissiveIntensity={1.2} />
+        </mesh>
+        <mesh ref={scannerBeamRef} position={[0, 1.15, 0]} visible={false} raycast={NO_OP_RAYCAST}>
+          <planeGeometry args={[2.4, 2.2]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.45} side={THREE.DoubleSide} depthWrite={false} blending={THREE.AdditiveBlending} />
         </mesh>
       </group>
 
@@ -1142,6 +1111,7 @@ export function Step2Warehouses({
             isXray={selectedWarehouseId === wh.id}
             warehousePbr={warehousePbr}
             roofPbr={roofPbr}
+            solarTex={solarTex}
             onSelect={() => onSelectWarehouse(wh.id)}
             onFadeDone={handleFadeDone}
           />

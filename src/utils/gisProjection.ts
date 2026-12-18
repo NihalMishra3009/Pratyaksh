@@ -380,7 +380,7 @@ export function loadJnpaGisDataset(): Promise<GisDataset> {
         }
 
         if (p.railway === 'rail') {
-          railways.push({ id: f.id || '', name: p.name || 'JNPT ICD Rail', kind: 'rail', widthUnits: 1.1, points: pts });
+          railways.push({ id: f.id || '', name: p.name || 'JNPA ICD Rail', kind: 'rail', widthUnits: 1.1, points: pts });
           continue;
         }
 

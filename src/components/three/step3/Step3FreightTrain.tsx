@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useShallow } from 'zustand/react/shallow';
 import { usePortStore } from '../../../store/usePortStore';
 import { buildMergedGeometry } from '../../../utils/geoHelpers';
 import {
   getContainerTextureSet,
   getLocoNumberplateTexture,
-  type ContainerBrand,
 } from '../../../utils/pbrTextures';
+type PbrBrand = ReturnType<typeof shippingLineToPbrBrand>;
 import { SmartGLBModel, usePublicAssetAvailable } from '../SmartGLBModel';
 import { SHARED_RAIL_WAYPOINTS } from '../base/JnpaBaseMap';
 import {
@@ -18,35 +17,37 @@ import {
   TRAIN_RESTING_U,
   TRAIN_WAGON_STEP_U,
 } from './step3Sync';
+import {
+  clearTrainContainersOnDeparture,
+  containerMap,
+  ensureLedgerInitialized,
+  getTrainContainers,
+  getTrainLoadedCount,
+  isLedgerInitialized,
+  ledgerCategoryToStoreCategory,
+  resetTrainManifestForArrival,
+  shippingLineToPbrBrand,
+  SHIPPING_LINE_LABEL,
+  type ContainerEntity,
+  type TrainId,
+} from '../../../simulation/containerLedger';
+import { activeRmgHoistOnTrain, liveTrainHandshake } from '../../../simulation/handshakeState';
+import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
+import { attachCorridorXRayShader } from '../../../utils/xrayShader';
 
 const RAIL_WAYPOINTS: THREE.Vector3[] = SHARED_RAIL_WAYPOINTS.map(
   ([x, z]) => new THREE.Vector3(x, 0.70, z)
 );
-
-const WAGON_BRAND_COLORS: Record<ContainerBrand, string> = {
-  maersk: '#dbeafe',
-  cmacgm: '#1d4ed8',
-  msc: '#1e293b',
-  tex: '#b91c1c',
-  hapag: '#ea580c',
-  one: '#be185d',
-  evergreen: '#15803d',
-  reefer: '#f8fafc',
-  orange: '#f59e0b',
-  olive: '#4d7c0f',
-  slate: '#475569',
-  cream: '#fef3c7',
-};
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _pos = new THREE.Vector3();
 const _tan = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
-const _boxCol = new THREE.Color();
 
 function sampleCurveAtOffset(
   curve: THREE.CatmullRomCurve3,
+  curveLength: number,
   uRaw: number,
   trackOffset: number,
   outPos: THREE.Vector3,
@@ -58,12 +59,12 @@ function sampleCurveAtOffset(
   } else if (uRaw > 0.998) {
     curve.getPointAt(0.998, outPos);
     curve.getTangentAt(0.998, outTan).normalize();
-    const extraDist = (uRaw - 0.998) * 1400;
+    const extraDist = (uRaw - 0.998) * curveLength;
     outPos.addScaledVector(outTan, extraDist);
   } else {
     curve.getPointAt(0.002, outPos);
     curve.getTangentAt(0.002, outTan).normalize();
-    const extraDist = (uRaw - 0.002) * 1400;
+    const extraDist = (uRaw - 0.002) * curveLength;
     outPos.addScaledVector(outTan, extraDist);
   }
   _right.crossVectors(UP, outTan).normalize();
@@ -96,22 +97,38 @@ function getSharedLocoGeos() {
   const stripe = new THREE.BoxGeometry(0.93, 0.16, 3.25);
   const windshield = new THREE.BoxGeometry(0.74, 0.28, 0.08);
   const cabMask = new THREE.BoxGeometry(0.82, 0.46, 0.08);
-  const bogie = new THREE.BoxGeometry(0.80, 0.26, 3.35);
+  const bogie = new THREE.BoxGeometry(0.80, 0.22, 1.25);
+  const wheelCylinder = new THREE.CylinderGeometry(0.11, 0.11, 0.86, 10);
   const cowcatcher = new THREE.BoxGeometry(0.78, 0.18, 0.16);
   const resistorGrid = new THREE.BoxGeometry(0.62, 0.14, 1.25);
+  const coolingFan = new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12);
+  const grabRail = new THREE.CylinderGeometry(0.018, 0.018, 0.56, 6);
   const pantoBase = new THREE.BoxGeometry(0.46, 0.10, 0.42);
   const pantoArmA = new THREE.BoxGeometry(0.05, 0.55, 0.38);
   const pantoShoe = new THREE.BoxGeometry(0.66, 0.05, 0.14);
 
   const trimGeo = buildMergedGeometry([
-    { geo: bogie, pos: [0, 0.15, 0] },
+    { geo: bogie, pos: [0, 0.16, 0.96] },
+    { geo: bogie, pos: [0, 0.16, -0.96] },
+    { geo: wheelCylinder, pos: [0, 0.11, 1.38], rot: [0, 0, Math.PI / 2] },
+    { geo: wheelCylinder, pos: [0, 0.11, 0.96], rot: [0, 0, Math.PI / 2] },
+    { geo: wheelCylinder, pos: [0, 0.11, 0.54], rot: [0, 0, Math.PI / 2] },
+    { geo: wheelCylinder, pos: [0, 0.11, -0.54], rot: [0, 0, Math.PI / 2] },
+    { geo: wheelCylinder, pos: [0, 0.11, -0.96], rot: [0, 0, Math.PI / 2] },
+    { geo: wheelCylinder, pos: [0, 0.11, -1.38], rot: [0, 0, Math.PI / 2] },
     { geo: cowcatcher, pos: [0, 0.12, 1.84] },
     { geo: cowcatcher, pos: [0, 0.12, -1.84] },
     { geo: cabMask, pos: [0, 0.64, 1.72], rot: [-0.26, 0, 0] },
     { geo: cabMask, pos: [0, 0.64, -1.72], rot: [0.26, 0, 0] },
     { geo: windshield, pos: [0, 0.74, 1.76], rot: [-0.26, 0, 0] },
     { geo: windshield, pos: [0, 0.74, -1.76], rot: [0.26, 0, 0] },
+    { geo: grabRail, pos: [-0.46, 0.54, 1.36] },
+    { geo: grabRail, pos: [0.46, 0.54, 1.36] },
+    { geo: grabRail, pos: [-0.46, 0.54, -1.36] },
+    { geo: grabRail, pos: [0.46, 0.54, -1.36] },
     { geo: resistorGrid, pos: [0, 1.20, 0] },
+    { geo: coolingFan, pos: [0, 1.26, 0.36] },
+    { geo: coolingFan, pos: [0, 1.26, -0.36] },
     { geo: pantoBase, pos: [0, 1.19, 0.90] },
     { geo: pantoArmA, pos: [-0.16, 1.44, 0.90], rot: [0.35, 0, 0] },
     { geo: pantoArmA, pos: [0.16, 1.44, 0.90], rot: [0.35, 0, 0] },
@@ -126,24 +143,37 @@ function getSharedLocoGeos() {
   windshield.dispose();
   cabMask.dispose();
   bogie.dispose();
+  wheelCylinder.dispose();
   cowcatcher.dispose();
   resistorGrid.dispose();
+  coolingFan.dispose();
+  grabRail.dispose();
   pantoBase.dispose();
   pantoArmA.dispose();
   pantoShoe.dispose();
 
-  // Articulated 40ft Container Flatcar with bogies & couplers
-  const deck = new THREE.BoxGeometry(0.74, 0.14, 1.78);
-  const carBogie = new THREE.BoxGeometry(0.66, 0.14, 0.42);
+  // Articulated 40ft Container Flatcar with steel bolsters, bogies, wheels & couplers
+  const deck = new THREE.BoxGeometry(0.74, 0.12, 1.78);
+  const bolster = new THREE.BoxGeometry(0.76, 0.08, 0.12);
+  const carBogie = new THREE.BoxGeometry(0.68, 0.14, 0.42);
+  const wagonWheel = new THREE.CylinderGeometry(0.085, 0.085, 0.76, 8);
   const coupler = new THREE.BoxGeometry(0.18, 0.10, 2.02);
   const flatcarGeo = buildMergedGeometry([
     { geo: deck, pos: [0, 0.16, 0] },
-    { geo: carBogie, pos: [0, 0.06, 0.62] },
-    { geo: carBogie, pos: [0, 0.06, -0.62] },
+    { geo: bolster, pos: [0, 0.22, 0.80] },
+    { geo: bolster, pos: [0, 0.22, -0.80] },
+    { geo: carBogie, pos: [0, 0.08, 0.62] },
+    { geo: carBogie, pos: [0, 0.08, -0.62] },
+    { geo: wagonWheel, pos: [0, 0.07, 0.74], rot: [0, 0, Math.PI / 2] },
+    { geo: wagonWheel, pos: [0, 0.07, 0.50], rot: [0, 0, Math.PI / 2] },
+    { geo: wagonWheel, pos: [0, 0.07, -0.50], rot: [0, 0, Math.PI / 2] },
+    { geo: wagonWheel, pos: [0, 0.07, -0.74], rot: [0, 0, Math.PI / 2] },
     { geo: coupler, pos: [0, 0.14, 0] },
   ]);
   deck.dispose();
+  bolster.dispose();
   carBogie.dispose();
+  wagonWheel.dispose();
   coupler.dispose();
 
   return { bodyGeo, trimGeo, skyStripeGeo, flatcarGeo };
@@ -157,6 +187,27 @@ interface TrainMotionState {
   lastNonce: number;
 }
 
+const WAGON_BRANDS: PbrBrand[] = [
+  'maersk',
+  'msc',
+  'cmacgm',
+  'one',
+  'hapag',
+  'evergreen',
+  'tex',
+  'reefer',
+];
+const BRAND_TO_IDX: Partial<Record<PbrBrand, number>> = {
+  maersk: 0,
+  msc: 1,
+  cmacgm: 2,
+  one: 3,
+  hapag: 4,
+  evergreen: 5,
+  tex: 6,
+  reefer: 7,
+};
+
 export function Step3FreightTrain({
   onSelectRail,
 }: {
@@ -166,13 +217,11 @@ export function Step3FreightTrain({
     () => new THREE.CatmullRomCurve3(RAIL_WAYPOINTS, false, 'centripetal', 0.35),
     []
   );
+  const railCurveLength = useMemo(() => railCurve.getLength(), [railCurve]);
   const locoGeos = useMemo(() => getSharedLocoGeos(), []);
-  const pbrWagonBase = useMemo(() => getContainerTextureSet('reefer'), []);
+  const wagonBrandPbrs = useMemo(() => WAGON_BRANDS.map((b) => getContainerTextureSet(b)), []);
   const hasLocoGlb = usePublicAssetAvailable('/assets/models/locomotive.glb');
 
-  const dispatchNonces = usePortStore(
-    useShallow((s) => s.trains.map((t) => t.dispatchNonce))
-  );
   const trainsMeta = useMemo(
     () =>
       usePortStore.getState().trains.map((t) => ({
@@ -182,11 +231,12 @@ export function Step3FreightTrain({
         locoNumber: t.locoNumber,
         locoColor: t.locoColor,
         locoStripeColor: t.locoStripeColor,
-        dispatchNonce: t.dispatchNonce,
       })),
-    [dispatchNonces]
+    []
   );
   const nightMode = usePortStore((s) => s.nightMode);
+  const weatherMode = usePortStore((s) => s.weatherMode);
+  const lowVisLights = nightMode || WEATHER_PRESETS[weatherMode].lowVisibilityLights;
   const selectedEntity = usePortStore((s) => s.selectedEntity);
 
   const cabPlateTextures = useMemo(
@@ -201,102 +251,225 @@ export function Step3FreightTrain({
   const headlightRefs = useRef<(THREE.Mesh | null)[]>([]);
   const beamRefs = useRef<(THREE.Mesh | null)[]>([]);
   const flatcarRef = useRef<THREE.InstancedMesh>(null);
-  const wagonCargoRef = useRef<THREE.InstancedMesh>(null);
+  const eotLampRef = useRef<THREE.InstancedMesh>(null);
+  const wagonBrandRefs = useRef<(THREE.InstancedMesh | null)[]>(new Array(8).fill(null));
+  const wagonBrandMapRef = useRef<number[][]>(Array.from({ length: 8 }, () => new Array(80).fill(-1)));
+  const wagonBrandCountsRef = useRef<number[]>(new Array(8).fill(0));
 
   const motionRef = useRef<TrainMotionState[]>(
-    trainsMeta.map((tr) => ({
+    trainsMeta.map(() => ({
       phase: 'IDLE',
       u: TRAIN_RESTING_U,
       speedU: 0,
       waitTimer: 0,
-      lastNonce: tr.dispatchNonce,
+      lastNonce: 0,
     }))
   );
+  const bootSeededRef = useRef(false);
+  const simTimeRef = useRef(0);
 
-  const wagonPoseCacheRef = useRef<{ x: number; y: number; z: number; rotY: number; trainIdx: number; wagonIdx: number }[]>(
-    Array.from({ length: 64 }, (_, idx) => ({
+  const wagonPoseCacheRef = useRef<
+    { x: number; y: number; z: number; rotY: number; trainIdx: number; wagonIdx: number; entity: ContainerEntity | null }[]
+  >(
+    Array.from({ length: 80 }, (_, idx) => ({
       x: 66,
       y: 1.14,
       z: 18,
       rotY: 0,
       trainIdx: Math.floor(idx / 16),
       wagonIdx: idx % 16,
+      entity: null,
     }))
   );
 
-  useEffect(() => {
-    const motions = motionRef.current;
-    for (let i = 0; i < trainsMeta.length; i++) {
-      const tr = trainsMeta[i];
-      if (tr.dispatchNonce !== motions[i].lastNonce) {
-        motions[i].lastNonce = tr.dispatchNonce;
-        motions[i].phase = 'DEPARTING';
-        motions[i].u = TRAIN_RESTING_U;
-        motions[i].speedU = 0.004;
-        motions[i].waitTimer = 0;
-        liveTrackSignals[i] = true;
-      }
-    }
-  }, [trainsMeta]);
+  // Reusable 5x16 fixed slot table across Tracks 01-05 (zero heap allocations inside useFrame)
+  const trainWagonSlotsRef = useRef<(ContainerEntity | null)[][]>([
+    new Array(16).fill(null),
+    new Array(16).fill(null),
+    new Array(16).fill(null),
+    new Array(16).fill(null),
+    new Array(16).fill(null),
+  ]);
 
   useFrame((_, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.05);
+    ensureLedgerInitialized();
+    if (!bootSeededRef.current && isLedgerInitialized()) {
+      bootSeededRef.current = true;
+      for (const hs of liveTrainHandshake.values()) {
+        hs.isSeeded = true;
+      }
+    }
+
     const store = usePortStore.getState();
+    const dt = store.simPaused ? 0 : Math.min(rawDelta, 0.05) * store.simSpeed;
+    simTimeRef.current += dt;
+    const tClock = simTimeRef.current;
     const trains = store.trains;
     const motions = motionRef.current;
+    const slotsMatrix = trainWagonSlotsRef.current;
+    const bCounts = wagonBrandCountsRef.current;
+    const bMaps = wagonBrandMapRef.current;
+    for (let b = 0; b < 8; b++) bCounts[b] = 0;
+
+    for (let tIdx = 0; tIdx < 5; tIdx++) {
+      for (let w = 0; w < 16; w++) slotsMatrix[tIdx][w] = null;
+    }
+    for (const c of containerMap.values()) {
+      if (c.state === 'ON_TRAIN' && c.location.trainId && c.location.wagonIndex !== undefined) {
+        const tIdx =
+          c.location.trainId === 'TRAIN-01'
+            ? 0
+            : c.location.trainId === 'TRAIN-02'
+              ? 1
+              : c.location.trainId === 'TRAIN-03'
+                ? 2
+                : c.location.trainId === 'TRAIN-04'
+                  ? 3
+                  : 4;
+        const w = c.location.wagonIndex;
+        if (w >= 0 && w < 16) slotsMatrix[tIdx][w] = c;
+      }
+    }
 
     for (let tIdx = 0; tIdx < trains.length; tIdx++) {
       const tr = trains[tIdx];
+      const trainId = tr.id as TrainId;
       const st = motions[tIdx];
+      const hs = liveTrainHandshake.get(trainId);
 
-      if (st.phase === 'DEPARTING') {
-        // Accelerate loaded rake smoothly down curved DFC mainline past distant horizon
-        st.speedU = THREE.MathUtils.damp(st.speedU, 0.036, 0.9, dt);
+      if (st.phase === 'IDLE') {
+        // Strictly pinned at stop marker with zero velocity while loading
+        st.u = TRAIN_RESTING_U;
+        st.speedU = 0;
+        liveTrackSignals[tIdx] = false;
+        if (hs) {
+          hs.status = 'PARKED_READY';
+          hs.u = TRAIN_RESTING_U;
+          hs.speedU = 0;
+          hs.signalGreen = false;
+        }
+
+        const ledgerLoaded = getTrainLoadedCount(trainId);
+        const rmgHoistActive = activeRmgHoistOnTrain.has(trainId);
+        const manualRequested = Boolean(hs?.manualDispatchRequested);
+        const fullAutoReady = Boolean(hs?.isSeeded) && ledgerLoaded === 16 && !rmgHoistActive;
+
+        if (manualRequested) {
+          if (hs) {
+            hs.manualDispatchRequested = false;
+            hs.status = 'DEPARTING';
+            hs.signalGreen = true;
+          }
+          st.phase = 'DEPARTING';
+          st.speedU = 0.012;
+          st.waitTimer = 0;
+          liveTrackSignals[tIdx] = true;
+        } else if (fullAutoReady) {
+          st.phase = 'DEPARTING';
+          st.speedU = 0.014;
+          st.waitTimer = 0;
+          liveTrackSignals[tIdx] = true;
+          if (hs) {
+            hs.status = 'DEPARTING';
+            hs.signalGreen = true;
+          }
+          if (tr.status !== 'DEPARTING') {
+            store.dispatchTrain(tr.id, false);
+          }
+        }
+      } else if (st.phase === 'DEPARTING') {
+        // Accelerate loaded rake smoothly along curved DFC mainline past u >= 1.06 horizon
+        st.speedU = THREE.MathUtils.damp(st.speedU, 0.058, 1.35, dt);
         st.u += dt * st.speedU;
         liveTrackSignals[tIdx] = true;
-        if (st.u >= 1.03) {
+        if (hs) {
+          hs.status = 'DEPARTING';
+          hs.u = st.u;
+          hs.speedU = st.speedU;
+          hs.signalGreen = true;
+          hs.manualDispatchRequested = false;
+        }
+        if (st.u >= 1.06) {
+          clearTrainContainersOnDeparture(trainId);
+          resetTrainManifestForArrival(trainId);
+          getTrainContainers(trainId);
           st.phase = 'WAIT_GAP';
           st.waitTimer = 0;
+          st.speedU = 0;
+          liveTrackSignals[tIdx] = false;
+          if (hs) {
+            hs.rakeNumber += 1;
+            hs.isSeeded = false;
+            hs.status = 'ABSENT';
+            hs.u = 0.04;
+            hs.speedU = 0;
+            hs.signalGreen = false;
+          }
+          store.markTrainTrackClear(tr.id);
         }
       } else if (st.phase === 'WAIT_GAP') {
-        // 2.5s clear siding interval before fresh empty rake enters from opposite horizon
+        // 3.0s empty siding clearance before fresh empty 0/16 rake arrives from horizon
         st.waitTimer += dt;
+        st.speedU = 0;
         liveTrackSignals[tIdx] = false;
-        if (st.waitTimer >= 2.5) {
-          store.startIncomingEmptyTrain(tr.id);
+        if (hs) {
+          hs.status = 'ABSENT';
+          hs.waitTimer = st.waitTimer;
+          hs.signalGreen = false;
+        }
+        if (st.waitTimer >= 3.0) {
+          resetTrainManifestForArrival(trainId);
           st.phase = 'ARRIVING';
           st.u = 0.04;
-          st.speedU = 0.036;
+          st.speedU = 0.048;
+          if (hs) {
+            hs.status = 'ARRIVING';
+            hs.u = 0.04;
+            hs.speedU = 0.048;
+            hs.isSeeded = true;
+            hs.signalGreen = false;
+          }
+          store.startIncomingEmptyTrain(tr.id);
         }
       } else if (st.phase === 'ARRIVING') {
-        // Decelerate smoothly into ICD siding and halt at yellow stop board
+        // Strictly monotonic clamped approach toward stopMarkerU (zero overshoot at 2x/4x speed)
         const dist = TRAIN_RESTING_U - st.u;
-        const desiredSpeed = Math.max(0.007, Math.min(0.042, dist * 0.42));
-        st.speedU = THREE.MathUtils.damp(st.speedU, desiredSpeed, 2.0, dt);
-        st.u += dt * st.speedU;
+        const desiredSpeed = Math.max(0.014, Math.min(0.056, dist * 0.55));
+        st.speedU = THREE.MathUtils.damp(st.speedU, desiredSpeed, 2.2, dt);
+        const nextU = st.u + dt * st.speedU;
         liveTrackSignals[tIdx] = false;
-        if (st.u >= TRAIN_RESTING_U) {
+        if (nextU >= TRAIN_RESTING_U) {
           st.u = TRAIN_RESTING_U;
           st.speedU = 0;
           st.phase = 'IDLE';
+          if (hs) {
+            hs.status = 'PARKED_READY';
+            hs.u = TRAIN_RESTING_U;
+            hs.speedU = 0;
+            hs.signalGreen = false;
+            hs.isSeeded = true;
+          }
           store.completeTrainArrival(tr.id);
+        } else {
+          st.u = nextU;
+          if (hs) {
+            hs.status = 'ARRIVING';
+            hs.u = st.u;
+            hs.speedU = st.speedU;
+            hs.signalGreen = false;
+          }
         }
-      } else {
-        st.u = TRAIN_RESTING_U;
-        liveTrackSignals[tIdx] = false;
       }
 
-      const showHeadlights =
-        nightMode || st.phase === 'DEPARTING' || st.phase === 'ARRIVING';
       const hl = headlightRefs.current[tIdx];
-      if (hl) hl.visible = showHeadlights;
+      if (hl) hl.visible = lowVisLights && ! (st.phase === 'WAIT_GAP');
       const bm = beamRefs.current[tIdx];
-      if (bm) bm.visible = nightMode || st.phase === 'DEPARTING';
+      if (bm) bm.visible = lowVisLights && !(st.phase === 'WAIT_GAP');
 
       const hiddenOffscreen = st.phase === 'WAIT_GAP';
 
       // Position Locomotive + record live pose for Train Callouts & Focus Camera
-      sampleCurveAtOffset(railCurve, st.u, tr.trackOffset, _pos, _tan);
+      sampleCurveAtOffset(railCurve, railCurveLength, st.u, tr.trackOffset, _pos, _tan);
       const locoRotY = Math.atan2(_tan.x, _tan.z);
       const locoGrp = locoGroupRefs.current[tIdx];
       if (locoGrp) {
@@ -312,9 +485,15 @@ export function Step3FreightTrain({
           z: _pos.z,
           rotY: locoRotY,
         });
+        if (hs) {
+          hs.locoX = _pos.x;
+          hs.locoY = _pos.y + 1.85;
+          hs.locoZ = _pos.z;
+          hs.locoRotY = locoRotY;
+        }
       }
 
-      // Position all 16 flatcars + individually deployed containers
+      // Position all 16 flatcars + individually deployed containers from containerLedger
       for (let w = 0; w < 16; w++) {
         const instanceIdx = tIdx * 16 + w;
         if (hiddenOffscreen) {
@@ -322,12 +501,12 @@ export function Step3FreightTrain({
           _dummy.scale.setScalar(0);
           _dummy.updateMatrix();
           flatcarRef.current?.setMatrixAt(instanceIdx, _dummy.matrix);
-          wagonCargoRef.current?.setMatrixAt(instanceIdx, _dummy.matrix);
+          wagonPoseCacheRef.current[instanceIdx].entity = null;
           continue;
         }
 
         const wu = st.u - TRAIN_LOCO_GAP_U - (w + 1) * TRAIN_WAGON_STEP_U;
-        sampleCurveAtOffset(railCurve, wu, tr.trackOffset, _pos, _tan);
+        sampleCurveAtOffset(railCurve, railCurveLength, wu, tr.trackOffset, _pos, _tan);
         const wRotY = Math.atan2(_tan.x, _tan.z);
 
         _dummy.position.set(_pos.x, _pos.y, _pos.z);
@@ -336,7 +515,7 @@ export function Step3FreightTrain({
         _dummy.updateMatrix();
         flatcarRef.current?.setMatrixAt(instanceIdx, _dummy.matrix);
 
-        const slotContainer = tr.wagons[w]?.container ?? null;
+        const ledgerBox = slotsMatrix[tIdx]?.[w] ?? null;
         wagonPoseCacheRef.current[instanceIdx] = {
           x: _pos.x,
           y: _pos.y + 0.44,
@@ -344,20 +523,36 @@ export function Step3FreightTrain({
           rotY: wRotY,
           trainIdx: tIdx,
           wagonIdx: w,
+          entity: ledgerBox,
         };
 
-        if (slotContainer) {
-          _dummy.position.set(_pos.x, _pos.y + 0.44, _pos.z);
+        // End-of-train blinking red telemetry marker on Wagon #16
+        if (w === 15) {
+          const blink = Math.sin(tClock * 5.2 + tIdx * 1.1) > 0;
+          _dummy.position.set(_pos.x - Math.sin(wRotY) * 0.90, _pos.y + 0.30, _pos.z - Math.cos(wRotY) * 0.90);
+          _dummy.rotation.set(0, wRotY, 0);
+          _dummy.scale.setScalar(blink ? 1.0 : 0.45);
+          _dummy.updateMatrix();
+          eotLampRef.current?.setMatrixAt(tIdx, _dummy.matrix);
+        }
+
+        if (ledgerBox && ledgerBox.state === 'ON_TRAIN') {
+          const brand = shippingLineToPbrBrand(ledgerBox.shippingLine);
+          const bIdx = BRAND_TO_IDX[brand] ?? 0;
+          const bSlot = bCounts[bIdx]++;
+          bMaps[bIdx][bSlot] = instanceIdx;
+          _dummy.position.set(_pos.x, _pos.y + 0.45, _pos.z);
           _dummy.rotation.set(0, wRotY, 0);
           _dummy.scale.setScalar(1);
-          _boxCol.set(WAGON_BRAND_COLORS[slotContainer.brand] || '#f8fafc');
-          wagonCargoRef.current?.setColorAt(instanceIdx, _boxCol);
-        } else {
-          _dummy.position.set(_pos.x, -40, _pos.z);
-          _dummy.scale.setScalar(0);
+          _dummy.updateMatrix();
+          wagonBrandRefs.current[bIdx]?.setMatrixAt(bSlot, _dummy.matrix);
         }
+      }
+      if (hiddenOffscreen && eotLampRef.current) {
+        _dummy.position.set(0, -60, 0);
+        _dummy.scale.setScalar(0);
         _dummy.updateMatrix();
-        wagonCargoRef.current?.setMatrixAt(instanceIdx, _dummy.matrix);
+        eotLampRef.current.setMatrixAt(tIdx, _dummy.matrix);
       }
     }
 
@@ -367,11 +562,16 @@ export function Step3FreightTrain({
         flatcarRef.current.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
       }
     }
-    if (wagonCargoRef.current) {
-      wagonCargoRef.current.instanceMatrix.needsUpdate = true;
-      if (wagonCargoRef.current.instanceColor) wagonCargoRef.current.instanceColor.needsUpdate = true;
-      if (!wagonCargoRef.current.boundingSphere || wagonCargoRef.current.boundingSphere.radius < 1500) {
-        wagonCargoRef.current.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
+    if (eotLampRef.current) {
+      eotLampRef.current.instanceMatrix.needsUpdate = true;
+    }
+    for (let b = 0; b < 8; b++) {
+      const m = wagonBrandRefs.current[b];
+      if (!m) continue;
+      m.count = bCounts[b];
+      m.instanceMatrix.needsUpdate = true;
+      if (!m.boundingSphere || m.boundingSphere.radius < 1500) {
+        m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2500);
       }
     }
   });
@@ -468,11 +668,14 @@ export function Step3FreightTrain({
         );
       })}
 
-      {/* 64 Articulated Container Flatcars across 4 Parallel Tracks */}
+      {/* 80 Articulated Container Flatcars across all 5 Parallel Tracks */}
       <instancedMesh
-        ref={flatcarRef}
+        ref={(el) => {
+          flatcarRef.current = el;
+          if (el && el.material) attachCorridorXRayShader(el.material as THREE.Material, 'rail');
+        }}
         geometry={locoGeos.flatcarGeo}
-        args={[undefined, undefined, 64]}
+        args={[undefined, undefined, 80]}
         castShadow
         frustumCulled={false}
         onClick={(e) => {
@@ -485,39 +688,66 @@ export function Step3FreightTrain({
         <meshStandardMaterial color="#334155" roughness={0.62} metalness={0.45} />
       </instancedMesh>
 
-      {/* 64 Clickable Individual Wagon Container Slots */}
-      <instancedMesh
-        ref={wagonCargoRef}
-        args={[undefined, undefined, 64]}
-        castShadow
-        receiveShadow
-        frustumCulled={false}
-        onClick={(e) => {
-          if (e.instanceId === undefined) return;
-          e.stopPropagation();
-          const info = wagonPoseCacheRef.current[e.instanceId];
-          if (!info) return;
-          const store = usePortStore.getState();
-          const tr = store.trains[info.trainIdx];
-          const manifest = tr?.wagons[info.wagonIdx]?.container;
-          if (!manifest) return;
-          store.selectContainer({
-            ...manifest,
-            worldPos: [info.x, info.y, info.z],
-            rotY: info.rotY,
-          });
-        }}
-      >
-        <boxGeometry args={[0.58, 0.42, 1.54]} />
-        <meshStandardMaterial
-          map={pbrWagonBase.map}
-          bumpMap={pbrWagonBase.bumpMap}
-          bumpScale={0.14}
-          roughnessMap={pbrWagonBase.roughnessMap}
-          roughness={0.62}
-          metalness={0.26}
-        />
+      {/* End-Of-Train Blinking Red Marker Lamps (Wagon #16) */}
+      <instancedMesh ref={eotLampRef} args={[undefined, undefined, 5]} frustumCulled={false}>
+        <boxGeometry args={[0.14, 0.14, 0.08]} />
+        <meshStandardMaterial color="#ef4444" emissive="#ef4444" emissiveIntensity={3.2} toneMapped={false} />
       </instancedMesh>
+
+      {/* 8 Brand-Textured Corrugated Wagon Container Batches (map + bumpMap + roughnessMap, full 40ft bolster fit) */}
+      {WAGON_BRANDS.map((brand, bIdx) => {
+        const pbr = wagonBrandPbrs[bIdx];
+        return (
+          <instancedMesh
+            key={`wagon-brand-${brand}`}
+            ref={(el) => {
+              wagonBrandRefs.current[bIdx] = el;
+              if (el && el.material) attachCorridorXRayShader(el.material as THREE.Material, 'rail');
+            }}
+            args={[undefined, undefined, 80]}
+            castShadow
+            receiveShadow
+            frustumCulled={false}
+            onClick={(e) => {
+              if (e.instanceId === undefined) return;
+              e.stopPropagation();
+              const globalSlot = wagonBrandMapRef.current[bIdx][e.instanceId];
+              const info = globalSlot >= 0 ? wagonPoseCacheRef.current[globalSlot] : null;
+              if (!info || !info.entity) return;
+              const c = info.entity;
+              const store = usePortStore.getState();
+              const tr = store.trains[info.trainIdx];
+              store.selectContainer({
+                id: c.id,
+                isoNumber: c.id,
+                brand: shippingLineToPbrBrand(c.shippingLine),
+                brandLabel: SHIPPING_LINE_LABEL[c.shippingLine],
+                colorHex: c.colorHex,
+                sizeType: "40' High-Cube",
+                category: ledgerCategoryToStoreCategory(c.category),
+                contents: c.cargoDescription,
+                grossWeightMt: `${c.weightMT.toFixed(1)} MT`,
+                sealId: c.sealId,
+                carrierKind: 'train',
+                carrierId: tr?.id ?? `TRAIN-0${info.trainIdx + 1}`,
+                locationText: `Loaded on ${tr ? `${tr.id} (${tr.corridorCode})` : c.location.trainId} · Wagon #${String(info.wagonIdx + 1).padStart(2, '0')}`,
+                worldPos: [info.x, info.y, info.z],
+                rotY: info.rotY,
+              });
+            }}
+          >
+            <boxGeometry args={[0.58, 0.42, 1.56]} />
+            <meshStandardMaterial
+              map={pbr.map}
+              bumpMap={pbr.bumpMap}
+              bumpScale={0.14}
+              roughnessMap={pbr.roughnessMap}
+              roughness={0.58}
+              metalness={0.24}
+            />
+          </instancedMesh>
+        );
+      })}
     </group>
   );
 }

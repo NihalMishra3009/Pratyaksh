@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Anchor, Box, EyeOff, Navigation, Package, Ship, Train, Truck, X } from 'lucide-react';
-import { localToWorldXZ, usePortStore } from '../../store/usePortStore';
+import { Anchor, Box, EyeOff, Flame, Gauge, Navigation, Package, ShieldAlert, Ship, Train, Truck, X } from 'lucide-react';
+import { localToWorldXZ, usePortStore, type PipeProductFilter } from '../../store/usePortStore';
+import { SUBSURFACE_PIPE_PRODUCTS } from '../three/UndergroundPipeXRay';
+import {
+  tankFarmSim,
+  type TankerTaskPreset,
+} from '../../simulation/tankFarmSim';
+import { getBlockCapacitySnapshot } from '../../simulation/containerLedger';
+import { truckAgents } from '../../simulation/truckController';
+import { WEATHER_PRESETS } from '../../simulation/weatherConfig';
 import {
   buildDeterministicContainerManifest,
   buildVesselContainerManifestList,
@@ -20,9 +28,21 @@ export function EntityInspectorCard() {
 function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof usePortStore.getState>['selectedEntity']> }) {
   const state = usePortStore();
   const [, setLivePulse] = useState(0);
+  const cardLeftClass = state.fullView ? 'left-3' : 'left-3 lg:left-[292px]';
+  const cardBoxClass = 'box-border max-w-[min(320px,calc(100vw-24px))] overflow-hidden';
 
   useEffect(() => {
-    if (sel.kind !== 'vehicle' && sel.kind !== 'vessel') return;
+    if (
+      sel.kind !== 'vehicle' &&
+      sel.kind !== 'vessel' &&
+      sel.kind !== 'tankFarm' &&
+      sel.kind !== 'tank' &&
+      sel.kind !== 'tanker' &&
+      sel.kind !== 'pipeXRay' &&
+      sel.kind !== 'zone'
+    ) {
+      return;
+    }
     const id = setInterval(() => setLivePulse((n) => (n + 1) % 1000), 400);
     return () => clearInterval(id);
   }, [sel.kind]);
@@ -36,10 +56,16 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     const focusZ = liveTruck ? liveTruck.z : c.worldPos?.[2] ?? 0;
 
     return (
-      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
+              {c.colorHex && (
+                <span
+                  className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm border border-white/30"
+                  style={{ backgroundColor: c.colorHex }}
+                />
+              )}
               <Package className="h-3.5 w-3.5 text-cyan-300" />
               <span className="font-mono-tech text-xs font-extrabold tracking-wide text-white">{c.isoNumber}</span>
             </div>
@@ -145,7 +171,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
         : null;
 
     return (
-      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -285,7 +311,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
             : 'border-slate-500/40 bg-slate-700/40 text-slate-300';
 
     return (
-      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-slate-700/50 bg-slate-950/85 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-slate-700/50 bg-slate-950/85 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -320,9 +346,12 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
             <div className="truncate text-[9.5px] font-semibold text-white">{live?.vesselName ?? 'Port Fleet'}</div>
           </div>
           <div className="col-span-2 rounded-md border border-white/10 bg-slate-800/70 px-2 py-1">
-            <div className="text-[8px] uppercase text-slate-400">Live Route (Origin → Destination)</div>
+            <div className="text-[8px] uppercase text-slate-400">Duty Assignment & Road Edge</div>
             <div className="text-[10px] font-semibold text-cyan-200">
-              {live?.originLabel ?? v?.assignedCrane} → {live?.destination ?? v?.destination}
+              {live?.dutyLabel ?? `${live?.originLabel ?? v?.assignedCrane} → ${live?.destination ?? v?.destination}`}
+            </div>
+            <div className="mt-0.5 font-mono-tech text-[8.5px] text-slate-300">
+              Edge: {live?.currentEdgeId ?? 'E_ART_1'} · Phase: {live?.phaseLabel ?? statusBadge}
             </div>
           </div>
         </div>
@@ -337,22 +366,32 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
             <button
               type="button"
               onClick={() =>
-                state.selectContainer(
-                  buildDeterministicContainerManifest({
+                state.selectContainer({
+                  ...buildDeterministicContainerManifest({
                     id: live.containerId,
                     brand: live.brand,
                     category: live.category,
                     carrierKind: 'truck',
                     carrierId: truckId,
-                    locationText: `Carried by ${truckId} → ${live.destination}`,
+                    locationText: `Carried by ${truckId} (${live.dutyLabel ?? ''}) → ${live.destination}`,
                     worldPos: [live.x, live.y + 0.51, live.z],
                     rotY: live.rotY,
-                  })
-                )
+                  }),
+                  isoNumber: live.containerIso,
+                  colorHex: live.colorHex,
+                })
               }
               className="mt-1 flex w-full cursor-pointer items-center justify-between rounded bg-slate-900/70 px-2 py-1 text-left transition hover:bg-cyan-500/20"
             >
-              <span className="font-mono-tech text-[10.5px] font-bold text-white">{live.containerIso}</span>
+              <span className="flex items-center gap-1.5 font-mono-tech text-[10.5px] font-bold text-white">
+                {live.colorHex && (
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-sm border border-white/30"
+                    style={{ backgroundColor: live.colorHex }}
+                  />
+                )}
+                {live.containerIso}
+              </span>
               <span className="text-[9px] font-semibold text-cyan-300">Inspect →</span>
             </button>
           ) : (
@@ -404,7 +443,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
       : { position: [102, 24, 68] as [number, number, number], target: [70, 2, 14] as [number, number, number] };
 
     return (
-      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-emerald-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-emerald-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -513,10 +552,10 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
           </button>
           <button
             type="button"
-            disabled={tr.status === 'DEPARTING' || tr.status === 'ARRIVING'}
-            onClick={() => state.dispatchTrain(tr.id)}
+            disabled={tr.status === 'DEPARTING' || tr.status === 'ARRIVING' || tr.status === 'TRACK CLEAR'}
+            onClick={() => state.dispatchTrain(tr.id, true)}
             className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition ${
-              tr.status === 'DEPARTING' || tr.status === 'ARRIVING'
+              tr.status === 'DEPARTING' || tr.status === 'ARRIVING' || tr.status === 'TRACK CLEAR'
                 ? 'cursor-not-allowed bg-slate-800 text-slate-500'
                 : 'cursor-pointer bg-emerald-400 text-slate-950 hover:bg-emerald-300'
             }`}
@@ -542,7 +581,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     const filledCells = Math.round((w.occupied / w.totalCapacity) * totalCells);
 
     return (
-      <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-80 rounded-xl border border-cyan-400/50 bg-slate-950/88 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/88 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -640,6 +679,529 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     );
   }
 
+  if (sel.kind === 'tankFarm') {
+    const snap = tankFarmSim.getSnapshot();
+    return (
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-[340px] max-w-[min(340px,calc(100vw-24px))] box-border max-h-[calc(100vh-200px)] overflow-y-auto rounded-xl border border-amber-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+              <Gauge className="h-3.5 w-3.5 text-amber-400" />
+              JNPA Zone 3 · Liquid Bulk & Utility Terminal
+            </div>
+            <div className="mt-0.5 text-[10px] font-medium text-amber-300">
+              {snap.esdActive ? 'ESD-1 SHUTDOWN ACTIVE' : snap.delugeActive ? 'FIRE-WATER DELUGE ACTIVE' : snap.stormHold ? 'CYCLONE STORM HOLD' : 'NORMAL SCADA LIVE OPS'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setSelectedEntity(null)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Inventory</div>
+            <div className="font-mono-tech text-[10.5px] font-bold text-cyan-300">
+              {snap.totalLevelKL.toLocaleString()} / {snap.totalCapacityKL.toLocaleString()} kL ({snap.overallFillPct}%)
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">BPCL Custody Meter</div>
+            <div className="font-mono-tech text-[10.5px] font-bold text-emerald-300">
+              {snap.bpclConnected ? `${snap.meterFlowKLHr} kL/hr LIVE` : 'Standby'} · {snap.meteredTotalKL.toLocaleString()} kL
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Fire Ring & OWS Sump</div>
+            <div className="font-mono-tech text-[10.5px] font-bold text-rose-300">
+              {snap.ringMainBar} bar · OWS {snap.dykeWaterPct}% {snap.owsActive ? '(ON)' : ''}
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Weighbridge WB-01/02</div>
+            <div className="truncate font-mono-tech text-[9.5px] font-semibold text-amber-200">{snap.weighbridgeActiveText}</div>
+          </div>
+        </div>
+
+        <div className="mt-2.5 text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+          3-Bay Loading Gantry (One-Way Loop)
+        </div>
+        <div className="mt-1 grid grid-cols-3 gap-1">
+          {snap.gantryBays.map((b) => (
+            <div key={b.bayId} className="rounded border border-white/10 bg-slate-900/70 px-1.5 py-1 text-[9.5px]">
+              <div className="font-bold text-white">BAY-0{b.bayId}</div>
+              <div className="text-cyan-300">{b.occupiedByTankerId ?? 'Open'}</div>
+              <div className={b.grounded ? 'text-emerald-400' : 'text-slate-400'}>
+                {b.grounded ? 'GROUNDED · FLOW' : 'Unplugged'}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-2.5 text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+          Pump House Skids (Click to Toggle)
+        </div>
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          {snap.pumps.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => state.toggleTankPump(p.id)}
+              className={`cursor-pointer rounded border px-1.5 py-1 text-left text-[9.5px] transition ${
+                p.running
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-white/10'
+              }`}
+            >
+              <div className="flex items-center justify-between font-bold">
+                <span>{p.code}</span>
+                <span>{p.running ? 'ON' : 'OFF'}</span>
+              </div>
+              <div className="font-mono-tech text-[8.5px]">
+                {p.pressureBar.toFixed(1)} bar · {p.flowM3Hr} m3/h
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-2.5 text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+          Storage Tanks (Inspect Individual Tank)
+        </div>
+        <div className="mt-1 flex flex-wrap gap-1">
+          {snap.tanks.map((tk) => (
+            <button
+              key={tk.id}
+              type="button"
+              onClick={() => state.setSelectedEntity({ kind: 'tank', id: tk.id })}
+              className="cursor-pointer rounded border border-white/15 bg-slate-800/80 px-1.5 py-0.5 font-mono-tech text-[9.5px] text-white hover:border-amber-400/60"
+            >
+              {tk.code} · {tk.levelPct.toFixed(0)}%
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => state.triggerTankFarmDeluge()}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/20 px-2 py-1.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/35"
+          >
+            <Flame className="h-3 w-3" />
+            Test Fire Deluge
+          </button>
+          <button
+            type="button"
+            onClick={() => state.toggleTankFarmEsd()}
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-bold ${
+              snap.esdActive
+                ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                : 'border-rose-400/60 bg-rose-500/25 text-rose-100 hover:bg-rose-500/40'
+            }`}
+          >
+            <ShieldAlert className="h-3 w-3" />
+            {snap.esdActive ? 'Reset ESD-1' : 'Trigger ESD-1'}
+          </button>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => state.setPipeXRayActive(!state.pipeXRayActive)}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-sky-400/60 bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-200 transition hover:bg-sky-500/35"
+          >
+            {state.pipeXRayActive ? 'Exit Blue X-Ray' : 'Blue X-Ray Scan'}
+          </button>
+          <button
+            type="button"
+            onClick={() => state.flyToPose({ position: [122, 34, -2], target: [116, 1.5, -46] })}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+          >
+            <Navigation className="h-3 w-3" />
+            Focus Zone 3
+          </button>
+        </div>
+
+        <div className="mt-2.5 text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+          Tanker Fleet Dispatch (4 Active)
+        </div>
+        <div className="mt-1 space-y-1">
+          {snap.tankers.map((tl) => (
+            <button
+              key={tl.id}
+              type="button"
+              onClick={() => state.setSelectedEntity({ kind: 'tanker', id: tl.id })}
+              className="flex w-full cursor-pointer items-center justify-between rounded border border-white/10 bg-slate-900/75 px-2 py-1 text-left text-[9.5px] transition hover:border-orange-400/50"
+            >
+              <div>
+                <div className="font-bold text-white">
+                  {tl.id} · {tl.tankerKind} ({tl.assignedTankId})
+                </div>
+                <div className="text-[8.5px] text-slate-400">{tl.destinationLabel}</div>
+              </div>
+              <div className="text-right font-mono-tech">
+                <div className={tl.heldByOperator ? 'text-rose-400' : 'text-cyan-300'}>
+                  {tl.heldByOperator ? 'HELD' : tl.phase.replace(/_/g, ' ')}
+                </div>
+                <div className="text-[8.5px] text-amber-300">{tl.loadedKL.toFixed(0)} / {tl.targetKL} kL</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (sel.kind === 'pipeXRay') {
+    const snap = tankFarmSim.getSnapshot();
+    const p1 = snap.pumps.find((p) => p.id === 'P-01');
+    const t1 = snap.tanks.find((t) => t.id === 'T-01');
+    const filterTabs: PipeProductFilter[] = ['ALL', ...SUBSURFACE_PIPE_PRODUCTS.map((p) => p.id)];
+    const anyPolOpen = snap.tanks.some((t) => (t.id === 'T-01' || t.id === 'T-02' || t.id === 'T-03') && t.movOpen);
+
+    return (
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-sky-400/60 bg-slate-950/94 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]" />
+              <span className="text-xs font-bold leading-snug text-white">JNPA – BPCL Subsurface Corridor</span>
+            </div>
+            <div className="mt-1 flex items-center gap-1.5">
+              <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-sky-300">
+                ACTIVE BLUE SCAN
+              </span>
+              <button
+                type="button"
+                onClick={() => state.setPipeXRayActive(false)}
+                className="cursor-pointer rounded border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 hover:bg-amber-500/35"
+              >
+                Exit X-Ray
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setPipeXRayActive(false)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap gap-1">
+          {filterTabs.map((tab) => {
+            const active = state.pipeXRayFilter === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => state.setPipeXRayFilter(tab)}
+                className={`cursor-pointer rounded px-1.5 py-0.5 font-mono-tech text-[9px] font-bold transition ${
+                  active
+                    ? 'border border-sky-400/80 bg-sky-500/30 text-sky-100'
+                    : 'border border-white/10 bg-slate-800/75 text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Burial Depth</div>
+            <div className="font-mono-tech text-[10px] font-bold text-sky-300">-2.8m below rail level</div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Sleeve Type</div>
+            <div className="font-mono-tech text-[9.5px] font-bold text-white">HDD Steel Cased / RCC</div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Crossing</div>
+            <div className="font-mono-tech text-[9.5px] font-bold text-cyan-200">5 ICD Tracks + Outer Road</div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Flow Rate</div>
+            <div className="font-mono-tech text-[10px] font-bold text-emerald-300">
+              {snap.bpclConnected && !snap.esdActive ? `${snap.meterFlowKLHr} kL/hr` : '0 kL/hr (Idle)'}
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Pressure / Temp</div>
+            <div className="font-mono-tech text-[10px] font-bold text-white">
+              {(p1?.pressureBar ?? 0.4).toFixed(1)} bar · {(t1?.tempC ?? 28.0).toFixed(1)} °C
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/80 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Leak Sensor</div>
+            <div className={`font-mono-tech text-[10px] font-bold ${snap.esdActive ? 'text-rose-300' : 'text-emerald-300'}`}>
+              {snap.esdActive ? 'ISOLATED ESD' : 'INTEGRITY OK'}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              state.toggleTankMov('T-01');
+              state.toggleTankMov('T-02');
+              state.toggleTankMov('T-03');
+            }}
+            className="cursor-pointer rounded-lg border border-amber-400/50 bg-amber-500/20 px-2 py-1.5 text-[9.5px] font-bold text-amber-200 hover:bg-amber-500/35"
+          >
+            {anyPolOpen ? 'Close Crossing MOV' : 'Open Crossing MOV'}
+          </button>
+          <button
+            type="button"
+            onClick={() => state.flyToPose({ position: [108, 22, -44], target: [86, -1.5, -69] })}
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/25 px-2 py-1.5 text-[9.5px] font-bold text-sky-100 hover:bg-sky-500/40"
+          >
+            <Navigation className="h-3 w-3" />
+            Focus Culvert
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (sel.kind === 'tank') {
+    const tk = tankFarmSim.getTankById(sel.id);
+    if (!tk) return null;
+    const barColor =
+      tk.alarmLevel === 'HHH_CUTOFF_95'
+        ? 'bg-rose-500'
+        : tk.alarmLevel === 'HH_90' || tk.alarmLevel === 'H_85'
+          ? 'bg-amber-400'
+          : 'bg-emerald-400';
+
+    return (
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-amber-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="text-xs font-bold text-white">
+              Tank {tk.code} · {tk.productName}
+            </div>
+            <div className="mt-0.5 text-[10px] font-medium text-amber-300">
+              {tk.operatorCompany} · {tk.dykeId} · {tk.shape.replace('_', ' ')}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setSelectedEntity(null)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2.5">
+          <div className="flex justify-between text-[10px] font-semibold">
+            <span>Fill Level ({tk.alarmLevel})</span>
+            <span className="font-mono-tech text-cyan-300">
+              {Math.round(tk.levelKL).toLocaleString()} / {tk.capacityKL.toLocaleString()} kL ({tk.levelPct.toFixed(1)}%)
+            </span>
+          </div>
+          <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className={`h-full transition-all ${barColor}`} style={{ width: `${Math.min(100, tk.levelPct)}%` }} />
+          </div>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">MOV Manifold Valve</div>
+            <div className={`font-mono-tech text-[10px] font-bold ${tk.movOpen ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {tk.movOpen ? 'OPEN' : 'CLOSED'}
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Customs Regime</div>
+            <div className="font-mono-tech text-[10px] font-bold text-cyan-200">{tk.customsStatus}</div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Temp / Pressure</div>
+            <div className="font-mono-tech text-[10px] font-bold text-white">
+              {tk.tempC.toFixed(1)} C · {tk.pressureBar.toFixed(2)} bar
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Live Flow</div>
+            <div className="font-mono-tech text-[10px] font-bold text-amber-200">
+              {tk.flowRateKLHr === 0 ? tk.transferState : `${tk.flowRateKLHr > 0 ? '+' : ''}${tk.flowRateKLHr} kL/hr`}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => state.toggleTankMov(tk.id)}
+            className="cursor-pointer rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2 py-1.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/35"
+          >
+            {tk.movOpen ? 'Close MOV Valve' : 'Open MOV Valve'}
+          </button>
+          {tk.customsStatus !== 'UTILITY_RESERVE' ? (
+            <button
+              type="button"
+              onClick={() => state.toggleTankCustoms(tk.id)}
+              className="cursor-pointer rounded-lg border border-amber-400/50 bg-amber-500/20 px-2 py-1.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35"
+            >
+              Toggle Customs
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => state.setSelectedEntity({ kind: 'tankFarm', id: 'ZONE-3' })}
+              className="cursor-pointer rounded-lg border border-slate-400/40 bg-slate-700/40 px-2 py-1.5 text-[10px] font-bold text-slate-200"
+            >
+              Zone 3 SCADA
+            </button>
+          )}
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => state.setPipeXRayActive(!state.pipeXRayActive)}
+            className="cursor-pointer rounded-lg border border-sky-400/60 bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-200 transition hover:bg-sky-500/35"
+          >
+            {state.pipeXRayActive ? 'Exit X-Ray' : 'Blue X-Ray Scan'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              state.flyToPose({
+                position: [tk.pos[0] + 12, 11, tk.pos[2] + 14],
+                target: [tk.pos[0], tk.pos[1] + tk.height * 0.5, tk.pos[2]],
+              })
+            }
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+          >
+            <Navigation className="h-3 w-3" />
+            Focus Tank
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (sel.kind === 'tanker') {
+    const tl = tankFarmSim.getTankerById(sel.id);
+    if (!tl) return null;
+    return (
+      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-orange-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+              <Truck className="h-3.5 w-3.5 text-orange-400" />
+              {tl.id} · {tl.regNumber}
+            </div>
+            <div className="mt-0.5 text-[10px] font-medium text-orange-300">
+              {tl.operator} · {tl.productLabel} ({tl.assignedTankId})
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => state.setSelectedEntity(null)}
+            className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Duty Phase</div>
+            <div className="font-mono-tech text-[9.5px] font-bold text-cyan-300">{tl.phase}</div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Gantry Bay & Earth</div>
+            <div className={`font-mono-tech text-[10px] font-bold ${tl.grounded ? 'text-emerald-300' : 'text-amber-200'}`}>
+              BAY-0{tl.assignedBay} · {tl.grounded ? 'GROUNDED' : 'CLEAR'}
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Volume Loaded</div>
+            <div className="font-mono-tech text-[10px] font-bold text-white">
+              {tl.loadedKL.toFixed(1)} / {tl.targetKL} kL
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Weighbridge (MT)</div>
+            <div className="font-mono-tech text-[10px] font-bold text-white">
+              Tare {tl.tareMT} · Gross {tl.grossMT.toFixed(1)}
+            </div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Destination</div>
+            <div className="truncate font-mono-tech text-[9.5px] font-bold text-emerald-300">{tl.destinationLabel}</div>
+          </div>
+          <div className="rounded border border-white/10 bg-slate-900/75 px-2 py-1">
+            <div className="text-[8.5px] uppercase text-slate-400">Dispatch Status</div>
+            <div className={`font-mono-tech text-[9.5px] font-bold ${tl.heldByOperator ? 'text-rose-400' : 'text-sky-300'}`}>
+              {tl.heldByOperator ? 'OPERATOR HOLD' : `${tl.speed.toFixed(1)} m/s LIVE`}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2.5 text-[9.5px] font-semibold uppercase tracking-wide text-slate-400">
+          Allocate Task / Reassign Route
+        </div>
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          {(
+            [
+              { id: 'WATER_BUNKER', label: 'Water Bunker (W-02)' },
+              { id: 'POL_NH4B', label: 'POL → NH-4B (T-01)' },
+              { id: 'OIL_ZONE5', label: 'Oil → Zone 5 (T-05)' },
+              { id: 'LPG_NH4B', label: 'LPG → NH-4B (S-01)' },
+            ] as { id: TankerTaskPreset; label: string }[]
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => tankFarmSim.allocateTankerTask(tl.id, opt.id)}
+              className="cursor-pointer rounded border border-white/15 bg-slate-900/80 px-1.5 py-1 text-left text-[9.5px] font-medium text-slate-200 transition hover:border-amber-400/60 hover:bg-slate-800"
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => tankFarmSim.toggleTankerHold(tl.id)}
+            className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
+              tl.heldByOperator
+                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
+                : 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
+            }`}
+          >
+            {tl.heldByOperator ? 'Resume Tanker' : 'Hold Tanker'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              state.flyToPose({
+                position: [tl.x + 8, 6.5, tl.z + 8],
+                target: [tl.x, tl.y + 0.7, tl.z],
+              })
+            }
+            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2.5 py-1 text-[10.5px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35"
+          >
+            <Navigation className="h-3 w-3" />
+            Track Lorry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   let title = '';
   let subtitle = '';
   let details: { label: string; value: string }[] = [];
@@ -695,39 +1257,117 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
   } else if (sel.kind === 'block') {
     const b = state.blocks.find((item) => item.id === sel.id);
     if (!b) return null;
-    const free = b.totalCapacity - b.occupied;
-    title = `Open Yard · ${b.name}`;
-    subtitle = `${b.role} · ${b.rtgCount} RTG Cranes`;
+    const res = b.reservedInbound ?? 0;
+    const free = Math.max(0, b.totalCapacity - b.occupied - res);
+    const pctFull = Math.min(100, Math.round(((b.occupied + res) / Math.max(1, b.totalCapacity)) * 100));
+    title = `Yard · ${b.name}`;
+    subtitle = `${b.role} · ${b.rtgCount} RTG Cranes (${pctFull}% Full)`;
     details = [
-      { label: 'Free Space', value: `${free} TEU` },
-      { label: 'Occupied', value: `${b.occupied}/${b.totalCapacity} TEU` },
-      { label: 'RTG Units', value: `${b.rtgCount} Active` },
-      { label: 'Congestion', value: `+${state.whatIf.yardCongestion}%` },
+      { label: 'Occ / Max TEU', value: `${b.occupied} / ${b.totalCapacity} TEU` },
+      { label: 'Reserved / Free', value: `${res} Res · ${free} Free` },
+      { label: 'Stack Balance', value: b.balanceLabel ?? 'Balanced' },
+      { label: 'Tier Spread', value: b.tierSpread ?? 'T2–T4' },
+      { label: 'Overflow Routing', value: b.overflowTo ? `Active → ${b.overflowTo}` : pctFull >= 85 ? 'At Threshold (>=85%)' : 'Nominal (<85%)' },
+      { label: 'RTG / Load %', value: `${b.rtgCount} RTGs · ${pctFull}%` },
     ];
-    flyPose = { position: [b.xCenter + 12, 14, b.zCenter + 22], target: [b.xCenter, 2, b.zCenter] };
+    flyPose = { position: [b.xCenter + 14, 16, b.zCenter + 22], target: [b.xCenter, 2, b.zCenter] };
   } else if (sel.kind === 'zone') {
     const z = JNPT_MASTER_ZONES.find((item) => item.code === sel.id);
     if (!z) return null;
     title = `${z.code} — ${z.title}`;
     subtitle = 'JNPA Comprehensive Master Plan (3,402.95 ha)';
-    details = [
-      { label: 'Official Area', value: z.area },
-      { label: 'Zone Color Code', value: z.color.toUpperCase() },
-      { label: 'Coordinates', value: `${z.center[0]}E, ${z.center[1]}S` },
-      { label: 'Footprint', value: `${z.size[0] * 10}m × ${z.size[1] * 10}m` },
-    ];
-    flyPose = {
-      position: [z.center[0] + 48, 42, z.center[1] + 56],
-      target: [z.center[0], 2, z.center[1]],
-    };
+
+    if (z.code === 'ZONE 2') {
+      const wx = WEATHER_PRESETS[state.weatherMode];
+      const vegState =
+        state.weatherMode === 'SUMMER_HAZE'
+          ? 'Summer Scrub / Dry Ridge'
+          : wx.rainIntensity > 0.2
+            ? 'Lush Monsoon Emerald'
+            : 'Dry Konkan Winter Olive';
+      const pondLevel =
+        wx.rainIntensity > 0.4 ? '86% (Active Runoff)' : state.weatherMode === 'SUMMER_HAZE' ? '34%' : '52%';
+      const vtsState = state.weatherAffectsOps && state.weatherMode === 'CYCLONE_ALERT' ? 'WIND STANDBY' : 'ACTIVE';
+      const vtsSolarFactor = state.nightMode
+        ? 0
+        : state.weatherMode === 'CLEAR_WINTER' || state.weatherMode === 'SUMMER_HAZE'
+          ? 0.94
+          : Math.max(0.18, 0.85 - wx.rainIntensity * 0.65 - (state.weatherMode === 'COASTAL_FOG' ? 0.35 : 0));
+      const vtsSolarKw = Math.round(64 * vtsSolarFactor);
+      details = [
+        { label: 'Official Area', value: z.area },
+        { label: 'Canopy Cover %', value: '78% · Multi-Tier Konkan' },
+        { label: 'Vegetation State', value: vegState },
+        { label: 'VTS Radar & Wind', value: `${vtsState} · ${wx.windDirDeg}° / ${wx.windKnots} kt` },
+        { label: 'VTS Solar PV', value: `${vtsSolarKw} kW · Roof + MET Cage` },
+        { label: 'Retention Pond', value: `${pondLevel} · ZONE 8 Buffer` },
+      ];
+      flyPose = { position: [120, 26, 98], target: [142, 4, 52] };
+    } else if (z.code === 'ZONE 5') {
+      const sezIds = ['SEZ-E1', 'SEZ-E2', 'SEZ-E3', 'SEZ-E4'] as const;
+      let occ = 0;
+      let res = 0;
+      let maxCap = 0;
+      sezIds.forEach((sid) => {
+        const snap = getBlockCapacitySnapshot(sid);
+        occ += snap.occupiedTEU;
+        res += snap.reservedInboundTEU;
+        maxCap += snap.maxCapacityTEU;
+      });
+      const free = Math.max(0, maxCap - occ - res);
+      const pct = Math.min(100, Math.round(((occ + res) / Math.max(1, maxCap)) * 100));
+      let sezTrucks = 0;
+      for (let i = 0; i < truckAgents.length; i++) {
+        const tk = truckAgents[i];
+        if (tk.sourceBayId.startsWith('SEZ-') || tk.destBayId.startsWith('SEZ-') || tk.currNodeId.startsWith('SEZ_')) {
+          sezTrucks++;
+        }
+      }
+      const wx = WEATHER_PRESETS[state.weatherMode];
+      const solarFactor = state.nightMode
+        ? 0
+        : state.weatherMode === 'CLEAR_WINTER' || state.weatherMode === 'SUMMER_HAZE'
+          ? 0.94
+          : Math.max(0.18, 0.85 - wx.rainIntensity * 0.65 - (state.weatherMode === 'COASTAL_FOG' ? 0.35 : 0));
+      const solarKw = Math.round(480 * solarFactor);
+      details = [
+        { label: 'Official Area', value: z.area },
+        { label: 'Export Stock (E1–E4)', value: `${occ} Occ · ${res} Res · ${free} Free/${maxCap} (${pct}%)` },
+        { label: 'CFS-01 & CFS-02', value: '10 Active Bays · 3 Forklifts' },
+        { label: 'Serving ITV Fleet', value: `${sezTrucks} Active Trucks (44/44 Pool)` },
+        { label: 'EV Charging & Yard', value: '4 Solar Slots (150 kW) · RS-SEZ-01' },
+        { label: 'Gate 05 / Solar', value: `ACTIVE · ${solarKw} kW Rooftop PV` },
+      ];
+      flyPose = { position: [152, 26, -6], target: [188, 2, -40] };
+    } else if (z.code === 'ZONE 8') {
+      const stormHide = state.weatherAffectsOps && (state.weatherMode === 'SW_MONSOON' || state.weatherMode === 'CYCLONE_ALERT');
+      details = [
+        { label: 'Official Area', value: `${z.area} · CRZ-IA` },
+        { label: 'Habitat Reserve', value: 'Rhizophora Prop-Root & Mudflats' },
+        { label: 'Tidal Creek State', value: stormHide ? 'Monsoon High Surge' : 'Intertidal Estuarine' },
+        { label: 'Coastal Wildlife', value: stormHide ? '8 Egrets (Storm Shelter)' : '8 Coastal Egrets Gliding' },
+      ];
+      flyPose = { position: [42, 22, -62], target: [26, 1.5, -96] };
+    } else {
+      details = [
+        { label: 'Official Area', value: z.area },
+        { label: 'Zone Color Code', value: z.color.toUpperCase() },
+        { label: 'Coordinates', value: `${z.center[0]}E, ${z.center[1]}S` },
+        { label: 'Footprint', value: `${z.size[0] * 10}m × ${z.size[1] * 10}m` },
+      ];
+      flyPose = {
+        position: [z.center[0] + 48, 42, z.center[1] + 56],
+        target: [z.center[0], 2, z.center[1]],
+      };
+    }
   }
 
   return (
-    <div className="pointer-events-auto fixed top-[122px] left-[292px] z-30 w-68 rounded-xl border border-cyan-400/40 bg-slate-950/88 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+    <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/40 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
       <div className="flex items-start justify-between gap-2">
-        <div>
-          <div className="text-xs font-bold text-white">{title}</div>
-          <div className="text-[10px] font-medium text-cyan-300">{subtitle}</div>
+        <div className="min-w-0 flex-1">
+          <div className="break-words text-xs font-bold leading-snug text-white">{title}</div>
+          <div className="mt-0.5 break-words text-[10px] font-medium text-cyan-300">{subtitle}</div>
         </div>
         <button
           type="button"
@@ -742,7 +1382,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
         {details.map((d) => (
           <div key={d.label} className="rounded-md border border-white/10 bg-slate-800/60 px-2 py-1">
             <div className="text-[8.5px] uppercase text-slate-400">{d.label}</div>
-            <div className="truncate font-mono-tech text-[10px] font-semibold text-white">{d.value}</div>
+            <div className="break-words font-mono-tech text-[10px] font-semibold leading-snug text-white">{d.value}</div>
           </div>
         ))}
       </div>

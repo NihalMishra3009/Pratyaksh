@@ -1,33 +1,58 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { usePortStore } from '../../../store/usePortStore';
+import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import { buildPolygonExtrudeGeometry, buildPolylineRibbonGeometry } from '../../../utils/gisProjection';
 import {
   getAsphaltRoadTextures,
   getCoastalTerrainTextures,
-  getLeafyCanopyTexture,
+  getGreenHillEarthTextures,
+  getLeafyCanopyBrightTexture,
   getLongitudinalCurbTexture,
   getQuayConcreteTextures,
   getRailBallastTextures,
   getSafetyCurbTextures,
+  getWetMudflatTextures,
 } from '../../../utils/pbrTextures';
 import { BASE_LAND_SECTIONS, BASE_TERMINAL_SECTIONS } from './jnpaBaseSections';
+import { NO_OP_RAYCAST } from '../sharedAssets';
+import {
+  BMCT_CENTER_X,
+  BMCT_CENTER_Z,
+  BMCT_ROAD_AXES,
+  BMCT_ROT_Y,
+  BMCT_SLAB_LOCAL,
+  BMCT_TOP_Y,
+  bmctToWorld,
+  BPCL_JETTY_RECT,
+} from '../../../simulation/bmctLayout';
+import {
+  getZone3ContouredPerimeter,
+  SHARED_RAIL_WAYPOINTS,
+} from '../../../simulation/railClearance';
+import { attachCorridorXRayShader } from '../../../utils/xrayShader';
+
+export { SHARED_RAIL_WAYPOINTS };
+
+/** Single source of truth for unified road network elevations, corridor geometry, and ROB clearance */
+export const ROAD_SURFACE_Y = 0.555;
+export const ROAD_MARKING_Y = 0.562;
+export const CONCRETE_APRON_Y = 0.548;
+export const ARTERIAL_CENTER_X = 32.6;
+export const ARTERIAL_WIDTH = 9.0;
+export const ARTERIAL_MEDIAN_WIDTH = 0.8;
+export const ARTERIAL_CURB_WIDTH = 0.3;
+export const SERVICE_LANE_X0 = 37.4;
+export const SERVICE_LANE_X1 = 43.0;
+export const SERVICE_LANE_CENTER_X = 39.8;
+export const ROB_Z = 66.5;
+export const ROB_DECK_Y = 5.6;
+export const INTERSECTION_ZS = [-72.0, -49.5, -21.0, 17.5, 43.5, 71.0, 96.0] as const;
 
 /** Single source of truth for the 5-track ICD railway strictly along mainland south of Nhava Creek -> Panvel DFC */
-export const SHARED_RAIL_WAYPOINTS: [number, number][] = [
-  [620, -76],
-  [320, -79],
-  [165, -81],
-  [104, -79],
-  [78, -56],
-  [68, -22],
-  [66, 18],
-  [70, 62],
-  [86, 102],
-  [135, 146],
-  [260, 198],
-  [620, 320],
-];
+// (SHARED_RAIL_WAYPOINTS is sourced centrally from ../../../simulation/railClearance)
 
 let cachedRailTransfer: {
   pts: [number, number][];
@@ -36,7 +61,7 @@ let cachedRailTransfer: {
   end: [number, number];
 } | null = null;
 
-/** Exact world coordinates of the parallel Rail Transfer Lane (offset -6.7m from rail centerline) */
+/** Exact world coordinates of the parallel Rail Transfer Lane (offset -7.1m from rail centerline, spanning N5..N1) */
 export function getRailTransferCorridor() {
   if (cachedRailTransfer) return cachedRailTransfer;
   const curve = new THREE.CatmullRomCurve3(
@@ -50,14 +75,14 @@ export function getRailTransferCorridor() {
   const t = new THREE.Vector3();
   const r = new THREE.Vector3();
   const pts: [number, number][] = [];
-  const steps = 42;
+  const steps = 54;
   for (let i = 0; i <= steps; i++) {
-    const u = 0.388 + (0.532 - 0.388) * (i / steps);
+    const u = 0.4356 + (0.522 - 0.4356) * (i / steps);
     curve.getPointAt(u, p);
     curve.getTangentAt(u, t).normalize();
     r.crossVectors(up, t).normalize();
     if (r.x < 0) r.negate();
-    pts.push([p.x - r.x * 6.7, p.z - r.z * 6.7]);
+    pts.push([p.x - r.x * 7.1, p.z - r.z * 7.1]);
   }
   cachedRailTransfer = {
     pts,
@@ -68,13 +93,17 @@ export function getRailTransferCorridor() {
   return cachedRailTransfer;
 }
 
-/** Single-source-of-truth elevated 2-lane 90-degree industrial causeways (used by BOTH 3D meshes & ITV routes) */
-export const PORT_BRIDGE_RUNS: { id: string; pts: [[number, number], [number, number]]; w: number }[] = [
-  { id: 'NSIGT-CAUSEWAY', pts: [[-27.5, -55], [-2.5, -55]], w: 3.8 },
-  { id: 'NSICT-CAUSEWAY', pts: [[-27.5, -21], [-2.5, -21]], w: 3.8 },
-  { id: 'NSFT-CAUSEWAY', pts: [[-27.5, 18], [-2.5, 18]], w: 3.8 },
-  { id: 'SOUTH-CAUSEWAY', pts: [[-40.0, 71], [-2.5, 71]], w: 4.0 },
-  { id: 'BMCT-CAUSEWAY', pts: [[-74.0, 120], [-19.5, 120]], w: 5.0 },
+const BMCT_ENTRY_WORLD = bmctToWorld(BMCT_ROAD_AXES.entryPlazaLx, BMCT_ROAD_AXES.entryPlazaLz);
+
+/** Single-source-of-truth elevated 2-lane causeways & smoothly curved feeder bridges */
+export const PORT_BRIDGE_RUNS: { id: string; pts: [number, number][]; w: number }[] = [
+  { id: 'NSIGT-CAUSEWAY', pts: [[-27.5, -55], [-5.5, -55]], w: 3.8 },
+  { id: 'NSICT-CAUSEWAY', pts: [[-27.5, -21], [-5.5, -21]], w: 3.8 },
+  { id: 'NSFT-CAUSEWAY', pts: [[-27.5, 17.5], [-5.5, 17.5]], w: 3.8 },
+  { id: 'SOUTH-CAUSEWAY', pts: [[-39.0, 69.2], [-27.0, 70.6], [-5.5, 71]], w: 4.2 },
+  { id: 'BMCT-MAINLAND-LINK', pts: [BMCT_ROAD_AXES.causewayMainlandSplit, [-31.0, 121.0], [-20.5, 120]], w: 6.2 },
+  { id: 'BMCT-CAUSEWAY', pts: [BMCT_ENTRY_WORLD, [-56.0, 130.5], BMCT_ROAD_AXES.causewayMainlandSplit], w: 6.4 },
+  { id: 'FEEDER-SPUR-BRIDGE', pts: [[-46.5, 111.5], [-46.2, 115.6], [-44.6, 118.6], BMCT_ROAD_AXES.causewayMainlandSplit], w: 4.8 },
 ];
 
 /** Compute lane-offset endpoints along an exact bridge centerline: offset = ±(asphaltWidth * 0.22) */
@@ -99,26 +128,74 @@ export function getBridgeLaneWaypoints(
   return direction === 'WEST_TO_EAST' ? [pStart, pEnd] : [pEnd, pStart];
 }
 
-/** Exact deck Y elevation for vehicles across piers, elevated bridges, and mainland roads */
+/** Exact deck Y elevation for vehicles across piers, elevated bridges, bridge throats, ROB, and mainland roads */
 export function getRoadOrBridgeDeckY(wx: number, wz: number): number {
   for (let i = 0; i < PORT_BRIDGE_RUNS.length; i++) {
     const b = PORT_BRIDGE_RUNS[i];
-    const d = distToSegmentXZ(wx, wz, b.pts[0][0], b.pts[0][1], b.pts[1][0], b.pts[1][1]);
-    if (d <= b.w * 0.55) {
-      return 0.665;
+    for (let s = 0; s < b.pts.length - 1; s++) {
+      const d = distToSegmentXZ(wx, wz, b.pts[s][0], b.pts[s][1], b.pts[s + 1][0], b.pts[s + 1][1]);
+      if (d <= b.w * 0.58) {
+        return 0.665;
+      }
+    }
+    const endPt = b.pts[b.pts.length - 1];
+    const bx = endPt[0];
+    const bz = endPt[1];
+    if (wx >= bx && wx <= bx + 2.4 && Math.abs(wz - bz) <= b.w * 0.72) {
+      const f = (wx - bx) / 2.4;
+      return THREE.MathUtils.lerp(0.665, ROAD_SURFACE_Y, f);
     }
   }
-  if (wx < -58) return 0.68;
+  if (
+    wx >= BPCL_JETTY_RECT.x0 - 1 &&
+    wx <= BPCL_JETTY_RECT.x0 + BPCL_JETTY_RECT.w + 1 &&
+    wz >= BPCL_JETTY_RECT.z0 - 1 &&
+    wz <= BPCL_JETTY_RECT.z0 + BPCL_JETTY_RECT.l + 1
+  ) {
+    return BPCL_JETTY_RECT.yTop + 0.015;
+  }
+  // Check BMCT rotated slab bounds
+  const dx = wx - BMCT_CENTER_X;
+  const dz = wz - BMCT_CENTER_Z;
+  const bc = Math.cos(BMCT_ROT_Y);
+  const bs = Math.sin(BMCT_ROT_Y);
+  const lx = dx * bc - dz * bs;
+  const lz = dx * bs + dz * bc;
+  if (
+    lx >= BMCT_SLAB_LOCAL.minLx - 1 &&
+    lx <= BMCT_SLAB_LOCAL.maxLx + 1 &&
+    lz >= BMCT_SLAB_LOCAL.minLz - 1 &&
+    lz <= BMCT_SLAB_LOCAL.maxLz + 1
+  ) {
+    return BMCT_TOP_Y + 0.016;
+  }
+  if (Math.abs(wz - ROB_Z) <= 2.6 && wx >= 43.0 && wx <= 99.0) {
+    return getRobDeckYAtX(wx) + 0.02;
+  }
   if (wx < -21) return 0.62;
-  return 0.52;
+  return ROAD_SURFACE_Y;
+}
+
+/** Evaluates Road Over Bridge (ROB) deck elevation along X at Z ≈ ROB_Z with smooth sag blending */
+export function getRobDeckYAtX(wx: number): number {
+  if (wx <= 43.0 || wx >= 91.5) return ROAD_SURFACE_Y;
+  if (wx < 59.0) {
+    const t = (wx - 43.0) / 16.0;
+    return THREE.MathUtils.lerp(ROAD_SURFACE_Y, ROB_DECK_Y, t * t * (3 - 2 * t));
+  }
+  if (wx <= 77.5) return ROB_DECK_Y;
+  const t = (wx - 77.5) / 14.0;
+  return THREE.MathUtils.lerp(ROB_DECK_Y, ROAD_SURFACE_Y, t * t * (3 - 2 * t));
 }
 
 export const MAIN_ROAD_CORRIDORS: [number, number][][] = [
-  [[33, -72], [33, 98], [45, 114], [32, 260]],
+  [[ARTERIAL_CENTER_X, -72], [ARTERIAL_CENTER_X, 96], [45, 114], [32, 260]],
+  [[-19.5, 120], [-4.2, 99.5], [10.6, 96], [ARTERIAL_CENTER_X, 96]],
   [[45, 114], [72, 136], [125, 178], [280, 265], [620, 440]],
   [[38, 178], [124, 178]],
   [[35, 206], [124, 206]],
-  [[86, -15], [212, -15], [212, -62], [164, -62], [164, -15]],
+  [[43, ROB_Z], [99, ROB_Z], [95.5, 34], [93.5, -13.5], [164, -13.5], [212, -15], [212, -62], [164, -62], [164, -15]],
+  [[82, -74], [152, -74], [152, -17], [82, -17]],
 ];
 
 function distToSegmentXZ(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
@@ -268,17 +345,112 @@ function sampleMultiSpurHillHeight(
   let h = Math.max(-seaSkirt, ridge * maxHeight * envelope - (polyDist > 0.78 ? (polyDist - 0.78) * seaSkirt : 0));
   if (worldOffset) {
     const corrDist = getMinCorridorDistXZ(px + worldOffset[0], pz + worldOffset[1]);
-    // Carve strict 18m-half-width terrain channel so zero hill geometry ever pokes through rails or roads
-    h *= SMOOTHSTEP(14, 24, corrDist);
+    // Smooth wide terrain taper so no serrated hill edge ever intrudes on Zone 3 or rail/road corridors
+    h *= SMOOTHSTEP(16, 30, corrDist);
   }
+  return h;
+}
+
+/** Evaluates Green Zone Hill multi-octave Konkan saddle-ridge & terraced heightfield at world (wx, wz) */
+export function sampleGreenZoneHillWorldHeight(wx: number, wz: number): number {
+  const px = wx - 142;
+  const pz = wz - 54;
+  const width = 134;
+  const depth = 152;
+  const seed = 5.7;
+  const warpX = (noise2(px * 0.02 + seed, pz * 0.02) - 0.5) * 0.45;
+  const warpZ = (noise2(px * 0.02 + seed + 11, pz * 0.02 + 7) - 0.5) * 0.45;
+  const ux = px / (width * 0.46) + warpX;
+  const uz = pz / (depth * 0.46) + warpZ;
+  const rx = ux * 0.82 + uz * 0.57;
+  const rz = -ux * 0.57 + uz * 0.82;
+  const polyDist = Math.max(
+    Math.abs(rx) * 0.88 + Math.abs(rz) * 0.36,
+    Math.abs(rz) * 0.88 + Math.abs(rx) * 0.36
+  );
+  const envelope = Math.pow(Math.max(0, 1 - polyDist), 1.25);
+
+  // Broad asymmetrical Konkan saddle ridge + multi-octave gullies + mild terrace steps
+  const oct1 = 1.0 - Math.abs(noise2(px * 0.028 + seed, pz * 0.028) * 2 - 1);
+  const oct2 = noise2(px * 0.068 + seed * 1.9, pz * 0.068);
+  const oct3 = noise2(px * 0.145 + seed * 3.1, pz * 0.145);
+  const gully = Math.abs(noise2(px * 0.048 + 3.2, pz * 0.048 - 1.7) * 2 - 1);
+  let ridge = oct1 * 0.54 + oct2 * 0.28 + oct3 * 0.18 - (1.0 - gully) * 0.14;
+  // Gentle laterite contour terracing
+  const rawH = Math.max(0, ridge * 10.2 * envelope);
+  const terraced = Math.floor(rawH * 0.45) / 0.45;
+  let h = rawH * 0.72 + terraced * 0.28;
+
+  // Carve flat hilltop VTS terrace around (142, 54) smoothly
+  const dTop = Math.hypot(wx - 142, wz - 54);
+  if (dTop < 12.0) {
+    const flatH = 7.4;
+    h = THREE.MathUtils.lerp(flatH, h, SMOOTHSTEP(5.2, 12.0, dTop));
+  }
+
+  // Smooth taper to -0.05 at corridor borders so edges tuck cleanly beneath roads & retaining walls
+  const corrDist = getMinCorridorDistXZ(wx, wz);
+  h *= SMOOTHSTEP(15.5, 29.0, corrDist);
+  if (corrDist < 15.5) return -0.06;
   return h;
 }
 
 /** Evaluates Green Zone Hill + East Foothill elevation at any world (wx, wz) for safe placement */
 export function sampleMainlandHillHeight(wx: number, wz: number): number {
-  const hGreen = sampleMultiSpurHillHeight(wx - 142, wz - 54, 132, 152, 9.4, 5.7, 0, [142, 54]);
+  const hGreen = sampleGreenZoneHillWorldHeight(wx, wz);
   const hEast = sampleMultiSpurHillHeight(wx - 285, wz - 110, 180, 320, 14.5, 8.2, 0, [285, 110]);
   return Math.max(hGreen, hEast);
+}
+
+function createGreenKonkanHillGeometry(): THREE.BufferGeometry {
+  const width = 134;
+  const depth = 152;
+  const segs = 84;
+  const geo = new THREE.PlaneGeometry(width, depth, segs, segs);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const pz = pos.getZ(i);
+    const h = sampleGreenZoneHillWorldHeight(px + 142, pz + 54);
+    pos.setY(i, h);
+  }
+  geo.computeVertexNormals();
+
+  // Slope + elevation vertex-color splatting (Grass hollows, Basalt scarps, Lateritic ridge crests)
+  const norm = geo.attributes.normal as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const cGrassA = new THREE.Color('#4f733b');
+  const cGrassB = new THREE.Color('#658545');
+  const cBasalt = new THREE.Color('#625c53');
+  const cLaterite = new THREE.Color('#8a6248');
+  const tmp = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const h = pos.getY(i);
+    const pz = pos.getZ(i);
+    const ny = norm.getY(i);
+    const nVar = noise2(px * 0.09 + 2.1, pz * 0.09);
+
+    tmp.copy(cGrassA).lerp(cGrassB, nVar);
+    // Ridge crests & drainage cuts -> warm lateritic reddish-brown soil
+    if (h > 4.6) {
+      const latFactor = Math.min(0.68, (h - 4.6) * 0.16);
+      tmp.lerp(cLaterite, latFactor);
+    }
+    // Steep scarps -> exposed weathered Deccan basalt
+    if (ny < 0.84) {
+      const rockFactor = SMOOTHSTEP(0.84, 0.56, ny);
+      tmp.lerp(cBasalt, rockFactor);
+    }
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
 }
 
 function createIrregularRidgeGeometry(
@@ -291,7 +463,7 @@ function createIrregularRidgeGeometry(
   worldOffset?: [number, number],
   ridged = false
 ): THREE.BufferGeometry {
-  const segs = ridged ? 52 : 42;
+  const segs = ridged ? 64 : 64;
   const geo = new THREE.PlaneGeometry(width, depth, segs, segs);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -320,7 +492,7 @@ function createIrregularRidgeGeometry(
 }
 
 /** Smooth organic Nhava Creek north shore edge evaluator so trees sit naturally on the peninsula */
-function sampleNorthBankShoreZ(x: number): number {
+export function sampleNorthBankShoreZ(x: number): number {
   const base = -107 - Math.max(0, x - 60) * 0.022;
   const wave1 = Math.sin(x * 0.028) * 6.5 + Math.cos(x * 0.068) * 3.2;
   const coves = (noise2(x * 0.04, 3.1) - 0.5) * 9.0;
@@ -328,14 +500,14 @@ function sampleNorthBankShoreZ(x: number): number {
 }
 
 /** Smooth organic Nhava Creek south shore edge (cleanly north of rail embankment & yard) */
-function sampleSouthCreekShoreZ(x: number): number {
+export function sampleSouthCreekShoreZ(x: number): number {
   const base = -90.5 - Math.max(0, x - 110) * 0.015;
   const wave = Math.sin(x * 0.024 + 0.9) * 2.4 + Math.cos(x * 0.058) * 1.2;
   return Math.min(-89.8, base + wave);
 }
 
 /** Smooth outer northern headland contour for Nhava/Ulwe Mangrove Peninsula */
-function sampleNorthBankOuterZ(x: number): number {
+export function sampleNorthBankOuterZ(x: number): number {
   const t = Math.max(0, Math.min(1, (x + 62) / 560));
   const arc = -132 - Math.pow(t, 0.72) * 172;
   const undul = Math.sin(x * 0.019 + 0.4) * 5.5 + Math.cos(x * 0.042) * 2.8;
@@ -386,6 +558,188 @@ function buildOutlineRibbon(pts: [number, number][], width = 0.55, y = 0.65): TH
   return buildPolylineRibbonGeometry(closed, width, y - 0.04, y + 0.04);
 }
 
+/** Builds a sloped, flared bridge-throat transition connecting bridge abutment seamlessly to mainland road Y */
+export function buildSlopedThroatGeometry(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  wStart: number,
+  wEnd: number,
+  yStart: number,
+  yEnd: number,
+  yBottom = 0.46
+): THREE.BufferGeometry {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz) || 1;
+  const px = -dz / len;
+  const pz = dx / len;
+  const hw0 = wStart * 0.5;
+  const hw1 = wEnd * 0.5;
+
+  const l0x = ax - px * hw0;
+  const l0z = az - pz * hw0;
+  const r0x = ax + px * hw0;
+  const r0z = az + pz * hw0;
+  const l1x = bx - px * hw1;
+  const l1z = bz - pz * hw1;
+  const r1x = bx + px * hw1;
+  const r1z = bz + pz * hw1;
+
+  const positions = [
+    // Top face (0,1,2,3)
+    l0x, yStart, l0z,
+    r0x, yStart, r0z,
+    l1x, yEnd, l1z,
+    r1x, yEnd, r1z,
+    // Bottom skirt vertices (4,5,6,7)
+    l0x, yBottom, l0z,
+    r0x, yBottom, r0z,
+    l1x, yBottom, l1z,
+    r1x, yBottom, r1z,
+  ];
+  const uvs = [
+    0, 0, 1, 0, 0, 1, 1, 1,
+    0, 0, 1, 0, 0, 1, 1, 1,
+  ];
+  const indices = [
+    0, 1, 2, 1, 3, 2,
+    0, 2, 4, 2, 6, 4,
+    1, 5, 3, 3, 5, 7,
+  ];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Builds a concave quarter-circle corner fillet patch at vertex (cx, cz) with arm directions (dx1,dz1) and (dx2,dz2) */
+export function buildFilletedCornerGeo(
+  cx: number,
+  cz: number,
+  dx1: number,
+  dz1: number,
+  dx2: number,
+  dz2: number,
+  radius: number,
+  yTop: number,
+  steps = 8
+): THREE.BufferGeometry {
+  const ox = cx + (dx1 + dx2) * radius;
+  const oz = cz + (dz1 + dz2) * radius;
+  const arcPts: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * (Math.PI * 0.5);
+    const ca = Math.cos(theta);
+    const sa = Math.sin(theta);
+    // Sweep from P1 = O - dir2*r to P2 = O - dir1*r
+    const ax = ox - (dx2 * ca + dx1 * sa) * radius;
+    const az = oz - (dz2 * ca + dz1 * sa) * radius;
+    arcPts.push([ax, az]);
+  }
+  // Ensure +Y upward normal via cross((P1 - C) x (P2 - C)).y > 0
+  const crossY =
+    (arcPts[0][0] - cx) * (arcPts[steps][1] - cz) -
+    (arcPts[0][1] - cz) * (arcPts[steps][0] - cx);
+  // In Three.js XZ plane, (v1 x v2).y = v1.z * v2.x - v1.x * v2.z
+  const normalY =
+    (arcPts[0][1] - cz) * (arcPts[steps][0] - cx) -
+    (arcPts[0][0] - cx) * (arcPts[steps][1] - cz);
+  void crossY;
+  if (normalY < 0) arcPts.reverse();
+
+  const positions: number[] = [cx, yTop, cz];
+  const uvs: number[] = [0.5, 0.5];
+  const indices: number[] = [];
+  for (let i = 0; i < arcPts.length; i++) {
+    positions.push(arcPts[i][0], yTop, arcPts[i][1]);
+    uvs.push(i / steps, 1);
+    if (i < arcPts.length - 1) {
+      indices.push(0, i + 1, i + 2);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Flat rectangular quad in XZ at elevation yTop */
+export function buildFlatRectGeo(x0: number, z0: number, x1: number, z1: number, yTop: number): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(Math.abs(x1 - x0), Math.abs(z1 - z0));
+  g.rotateX(-Math.PI / 2);
+  g.translate((x0 + x1) * 0.5, yTop, (z0 + z1) * 0.5);
+  return g;
+}
+
+/** Builds crisp UV-independent dashed white stripe quads along any 2D polyline */
+export function buildDashedStripeGeo(
+  pts: [number, number][],
+  width: number,
+  y: number,
+  dashLen = 1.0,
+  gapLen = 0.85
+): THREE.BufferGeometry | null {
+  if (pts.length < 2) return null;
+  const hw = width * 0.5;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const period = dashLen + gapLen;
+  let distAcc = 0;
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i];
+    const [bx, bz] = pts[i + 1];
+    const segLen = Math.hypot(bx - ax, bz - az);
+    if (segLen < 1e-4) continue;
+    const ux = (bx - ax) / segLen;
+    const uz = (bz - az) / segLen;
+    const px = -uz * hw;
+    const pz = ux * hw;
+
+    let localPos = 0;
+    let guard = 0;
+    while (localPos < segLen - 1e-4 && guard++ < 4096) {
+      const phase = ((distAcc + localPos) % period + period) % period;
+      if (phase < dashLen - 1e-4) {
+        const remDash = Math.max(1e-3, dashLen - phase);
+        const stepEnd = Math.min(segLen, localPos + remDash);
+        if (stepEnd - localPos > 0.08) {
+          const sx = ax + ux * localPos;
+          const sz = az + uz * localPos;
+          const ex = ax + ux * stepEnd;
+          const ez = az + uz * stepEnd;
+          const base = positions.length / 3;
+          positions.push(
+            sx - px, y, sz - pz,
+            sx + px, y, sz + pz,
+            ex - px, y, ez - pz,
+            ex + px, y, ez + pz
+          );
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+        localPos = Math.max(localPos + 1e-3, stepEnd);
+      } else {
+        const remGap = Math.max(1e-3, period - phase);
+        localPos = Math.min(segLen, localPos + remGap);
+      }
+    }
+    distAcc += segLen;
+  }
+
+  if (indices.length === 0) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
 function createCrossedTreeGeometry(): { canopyGeo: THREE.BufferGeometry; trunkGeo: THREE.BufferGeometry } {
   const p1 = new THREE.PlaneGeometry(1.95, 2.15);
   const p2 = new THREE.PlaneGeometry(1.95, 2.15);
@@ -416,21 +770,36 @@ export function JnpaBaseMap({
   showLabels: boolean;
   onSelectSection: (id: string) => void;
 }) {
+  const showNature = usePortStore((s) => s.layers.nature);
   const concretePbr = useMemo(() => getQuayConcreteTextures(false), []);
   const yardPbr = useMemo(() => getQuayConcreteTextures(true), []);
   const asphaltPbr = useMemo(() => getAsphaltRoadTextures(1, 1), []);
   const ballastPbr = useMemo(() => getRailBallastTextures(), []);
   const curbPbr = useMemo(() => getSafetyCurbTextures(18), []);
   const longCurbTex = useMemo(() => getLongitudinalCurbTexture(), []);
-  const canopyTex = useMemo(() => getLeafyCanopyTexture(), []);
+  const canopyTex = useMemo(() => getLeafyCanopyBrightTexture(), []);
   const mainlandPbr = useMemo(() => getCoastalTerrainTextures('mainland'), []);
   const mangrovePbr = useMemo(() => getCoastalTerrainTextures('mangrove'), []);
+  const hillEarthPbr = useMemo(() => getGreenHillEarthTextures(), []);
+  const wetMudPbr = useMemo(() => getWetMudflatTextures(), []);
+  const greenHillMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const mainlandMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const embankmentMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const ballastMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const secFMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
-  // 1. Coastal Geography: Organic Nhava Mangroves, Seamless Mainland & 360° Sahyadris
+  useLayoutEffect(() => {
+    [mainlandMatRef.current, embankmentMatRef.current, ballastMatRef.current, secFMatRef.current].forEach((m) => {
+      if (m) attachCorridorXRayShader(m, 'surface');
+    });
+  }, []);
+
+  // 1. Coastal Geography: Organic Nhava Mangroves, Seamless Mainland, Konkan Green Hill & Sahyadris
   const {
     mainlandGeo,
     northMangroveGeo,
     northMudflatGeo,
+    greenHillGeo,
     hillsGeo,
   } = useMemo(() => {
     // Smooth curved southern creek shoreline + rounded western cape (zero sharp corners)
@@ -466,7 +835,8 @@ export function JnpaBaseMap({
       ...southCreekSmooth,
       [2400, -104],
       [2400, 2400],
-      [-70, 2400],
+      [480, 2400],
+      [120, 950],
       ...westCoastSmooth.slice().reverse(),
     ];
     const main = buildPolygonExtrudeGeometry(mainlandRing, 0.8, false);
@@ -508,23 +878,21 @@ export function JnpaBaseMap({
     ];
     const northMud = buildPolygonExtrudeGeometry(mudRing, 0.34, false);
 
-    // Corridor-carved mainland hills, northern coastal peninsula ridge & Sahyadri mountain range
-    const greenHill = createIrregularRidgeGeometry(132, 152, 9.4, 5.7, ['#4a563d', '#586449', '#676e56'], 0, [142, 54]);
-    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#4e5940', '#5a6449', '#687058'], 0, [285, 110]);
-    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 7.5, 11.3, ['#3d4a34', '#4d5940', '#5f6750'], 0);
-    const sahyadriNorth = createIrregularRidgeGeometry(1950, 280, 58, 9.1, ['#3d4e3f', '#576366', '#8398ab'], 2.2, undefined, true);
-    const sahyadriEast = createIrregularRidgeGeometry(320, 1850, 54, 13.7, ['#3e4e41', '#586467', '#8398ab'], 2.2, undefined, true);
-    const sahyadriSouth = createIrregularRidgeGeometry(1850, 260, 48, 17.4, ['#425343', '#5a6668', '#8398ab'], 2.2, undefined, true);
+    // Corridor-carved Konkan Green Zone Hill + East foothills + distant Sahyadri range
+    const greenHillGeoBuilt = createGreenKonkanHillGeometry();
+    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#4e6940', '#5c7849', '#6e7e58'], 0, [285, 110]);
+    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 7.5, 11.3, ['#3f6139', '#4d6f44', '#637a54'], 0);
+    const sahyadriNorth = createIrregularRidgeGeometry(1400, 280, 58, 9.1, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
+    const sahyadriEast = createIrregularRidgeGeometry(340, 1850, 54, 13.7, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
+    const sahyadriSouth = createIrregularRidgeGeometry(1350, 260, 48, 17.4, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
 
     const hills = buildMergedGeometry([
-      { geo: greenHill, pos: [142, 0.42, 54] },
       { geo: eastFoothill, pos: [285, 0.32, 110] },
       { geo: mangroveRidge, pos: [155, 0.16, -185] },
-      { geo: sahyadriNorth, pos: [420, -0.38, -460] },
-      { geo: sahyadriEast, pos: [500, -0.38, 80] },
-      { geo: sahyadriSouth, pos: [360, -0.38, 465] },
+      { geo: sahyadriNorth, pos: [840, -0.38, -460] },
+      { geo: sahyadriEast, pos: [620, -0.38, 80] },
+      { geo: sahyadriSouth, pos: [780, -0.38, 520] },
     ]);
-    greenHill.dispose();
     eastFoothill.dispose();
     mangroveRidge.dispose();
     sahyadriNorth.dispose();
@@ -535,6 +903,7 @@ export function JnpaBaseMap({
       mainlandGeo: main,
       northMangroveGeo: northMang,
       northMudflatGeo: northMud,
+      greenHillGeo: greenHillGeoBuilt,
       hillsGeo: hills,
     };
   }, []);
@@ -542,6 +911,7 @@ export function JnpaBaseMap({
   // 2. Exact 6 Offshore Terminals + Realistic Asphalt-Paved Concrete Approach Bridges & Parapet Curbs
   const {
     terminals,
+    bmctCopingGeo,
     bridgesGeo,
     bridgeAsphaltGeo,
     bridgeParapetsGeo,
@@ -571,18 +941,43 @@ export function JnpaBaseMap({
     const nsictRing = makeRect(-32, -46, 8, 44);
     const nsftRing = makeRect(-32, 0, 8, 48);
     const gtiRing = rotateRing(makeRect(-44, 46, 8, 46), -40, 69, -0.35);
-    // Clean rectangular coastal feeder berth joined flush into BMCT-CAUSEWAY (z=120)
-    const bpclRing = makeRect(-62, 102, 14, 20);
-    const bmctRing = rotateRing(makeRect(-94, 106, 32, 86), -78, 149, -0.35);
+    // Chamfered offshore BPCL Liquid / Coastal Feeder jetty head + rotated BMCT 42u x 84u slab
+    const bx0 = BPCL_JETTY_RECT.x0;
+    const bz0 = BPCL_JETTY_RECT.z0;
+    const bx1 = bx0 + BPCL_JETTY_RECT.w;
+    const bz1 = bz0 + BPCL_JETTY_RECT.l;
+    const bpclRing: [number, number][] = [
+      [bx0, bz0 + 2.2],
+      [bx0 + 2.2, bz0],
+      [bx1 - 1.5, bz0],
+      [bx1, bz0 + 1.5],
+      [bx1, bz1 - 1.5],
+      [bx1 - 1.5, bz1],
+      [bx0 + 2.2, bz1],
+      [bx0, bz1 - 2.2],
+    ];
+    const bmctRing = rotateRing(
+      makeRect(
+        BMCT_CENTER_X + BMCT_SLAB_LOCAL.minLx,
+        BMCT_CENTER_Z + BMCT_SLAB_LOCAL.minLz,
+        BMCT_SLAB_LOCAL.maxLx - BMCT_SLAB_LOCAL.minLx,
+        BMCT_SLAB_LOCAL.maxLz - BMCT_SLAB_LOCAL.minLz
+      ),
+      BMCT_CENTER_X,
+      BMCT_CENTER_Z,
+      BMCT_ROT_Y
+    );
 
     const defs: { id: string; color: string; ring: [number, number][]; yTop: number; fill: string }[] = [
       { id: 'NSIGT', color: '#14b8a6', ring: nsigtRing, yTop: 0.62, fill: '#b8b1a6' },
       { id: 'NSICT', color: '#ef4444', ring: nsictRing, yTop: 0.62, fill: '#b0a99e' },
       { id: 'NSFT', color: '#eab308', ring: nsftRing, yTop: 0.62, fill: '#bab2a7' },
       { id: 'GTI', color: '#a855f7', ring: gtiRing, yTop: 0.62, fill: '#b2aba0' },
-      { id: 'BPCL', color: '#06b6d4', ring: bpclRing, yTop: 0.58, fill: '#cbd5e1' },
-      { id: 'BMCT', color: '#22c55e', ring: bmctRing, yTop: 0.68, fill: '#cfc6b6' },
+      { id: 'BPCL', color: '#06b6d4', ring: bpclRing, yTop: BPCL_JETTY_RECT.yTop, fill: '#cbd5e1' },
+      { id: 'BMCT', color: '#22c55e', ring: bmctRing, yTop: BMCT_TOP_Y, fill: '#96948e' },
     ];
+
+    const bmctCopingGeo = buildPolylineRibbonGeometry([...bmctRing, bmctRing[0]], 0.42, BMCT_TOP_Y - 0.02, BMCT_TOP_Y + 0.02);
 
     const terminalItems = defs.map((d) => ({
       ...d,
@@ -601,37 +996,52 @@ export function JnpaBaseMap({
     const crossCapGeo = new THREE.BoxGeometry(0.45, 0.22, 1.0);
 
     bridgeRuns.forEach((b) => {
-      const g = buildPolylineRibbonGeometry(b.pts, b.w, 0.25, 0.64);
+      const smoothBridgePts =
+        b.pts.length >= 3 ? sampleSmoothCurve2D(b.pts, 36, 0.35) : b.pts;
+      const g = buildPolylineRibbonGeometry(smoothBridgePts, b.w, 0.25, 0.64);
       if (g) bParts.push({ geo: g, pos: [0, 0, 0] });
 
-      // Real dark asphalt carriageway down bridge center (leaves concrete shoulders for barriers)
-      const asp = buildPolylineRibbonGeometry(b.pts, Math.max(1.25, b.w - 0.48), 0.62, 0.665);
+      // Real dark-grey asphalt carriageway down bridge center (leaves concrete shoulders for barriers)
+      const aspW = Math.max(1.25, b.w - 0.48);
+      const asp = buildPolylineRibbonGeometry(smoothBridgePts, aspW, 0.62, 0.665);
       if (asp) bAsphaltParts.push({ geo: asp, pos: [0, 0, 0] });
 
-      // Raised yellow-and-black side parapet barriers on both edges of every bridge
+      // Flared, sloped bridge-throat transition from bridge abutment (y=0.665) down to mainland ROAD_SURFACE_Y
+      const [ax, az] = smoothBridgePts[smoothBridgePts.length - 2];
+      const [bx, bz] = smoothBridgePts[smoothBridgePts.length - 1];
+      const bLen = Math.hypot(bx - ax, bz - az) || 1;
+      const ux = (bx - ax) / bLen;
+      const uz = (bz - az) / bLen;
+      const throatEndX = bx + ux * 2.4;
+      const throatEndZ = bz + uz * 2.4;
+      bParts.push({
+        geo: buildSlopedThroatGeometry(bx, bz, throatEndX, throatEndZ, b.w, b.w + 1.8, 0.64, ROAD_SURFACE_Y - 0.01, 0.45),
+        pos: [0, 0, 0],
+      });
+      bAsphaltParts.push({
+        geo: buildSlopedThroatGeometry(bx, bz, throatEndX, throatEndZ, aspW, aspW + 1.5, 0.665, ROAD_SURFACE_Y, 0.48),
+        pos: [0, 0, 0],
+      });
+
+      // Raised yellow-and-black side parapet barriers following curved bridge deck edges
       const edgeOff = b.w * 0.5 - 0.14;
       [-edgeOff, edgeOff].forEach((off) => {
-        const pPts = offsetPolyline2D(b.pts, off);
+        const pPts = offsetPolyline2D(smoothBridgePts, off);
         const pg = buildPolylineRibbonGeometry(pPts, 0.20, 0.63, 0.86);
         if (pg) bParapetParts.push({ geo: pg, pos: [0, 0, 0] });
       });
 
-      const [ax, az] = b.pts[0];
-      const [bx, bz] = b.pts[1];
-      const len = Math.hypot(bx - ax, bz - az);
-      const ang = Math.atan2(bz - az, bx - ax);
-      const count = Math.max(3, Math.floor(len / 4.2));
-      for (let i = 1; i < count; i++) {
-        const t = i / count;
-        const px = ax + (bx - ax) * t;
-        const pz = az + (bz - az) * t;
-        const nx = -Math.sin(ang);
-        const nz = Math.cos(ang);
+      for (let s = 0; s < smoothBridgePts.length - 1; s += 4) {
+        const p0 = smoothBridgePts[s];
+        const p1 = smoothBridgePts[Math.min(smoothBridgePts.length - 1, s + 1)];
+        const segAng = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
+        const nx = -Math.sin(segAng);
+        const nz = Math.cos(segAng);
         const bentSpan = Math.max(0.55, b.w * 0.34);
         pilingParts.push(
-          { geo: pileGeo, pos: [px + nx * bentSpan, -0.28, pz + nz * bentSpan] },
-          { geo: pileGeo, pos: [px - nx * bentSpan, -0.28, pz - nz * bentSpan] },
-          { geo: crossCapGeo, pos: [px, 0.22, pz], rot: [0, -ang, 0], scale: [1, 1, b.w * 0.92] }
+          { geo: pileGeo, pos: [p0[0] + nx * bentSpan, -0.28, p0[1] + nz * bentSpan] },
+          { geo: pileGeo, pos: [p0[0] - nx * bentSpan, -0.28, p0[1] - nz * bentSpan] },
+          { geo: crossCapGeo, pos: [p0[0], 0.22, p0[1]], rot: [0, -segAng, 0], scale: [1, 1, b.w * 0.92] }
         );
       }
     });
@@ -657,7 +1067,7 @@ export function JnpaBaseMap({
       { cx: -28, cz: -24, len: 43, rotY: 0, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
       { cx: -28, cz: 24, len: 47, rotY: 0, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
       { cx: -40, cz: 69, len: 45, rotY: -0.35, yTop: 0.62, railSeaX: -3.2, railLandX: 1.3 },
-      { cx: -78, cz: 149, len: 84, rotY: -0.35, yTop: 0.68, railSeaX: -15.2, railLandX: -9.8 },
+      { cx: -86, cz: 152, len: 82, rotY: -0.35, yTop: 0.68, railSeaX: -25.1, railLandX: -22.2 },
     ];
 
     straightPiers.forEach((p) => {
@@ -699,6 +1109,7 @@ export function JnpaBaseMap({
 
     return {
       terminals: terminalItems,
+      bmctCopingGeo,
       bridgesGeo: mergedBridges,
       bridgeAsphaltGeo: mergedBridgeAsphalt,
       bridgeParapetsGeo: mergedBridgeParapets,
@@ -708,6 +1119,62 @@ export function JnpaBaseMap({
       bollardTransforms: bollards,
       fenderTransforms: fenders,
     };
+  }, []);
+
+  // Batched BPCL Offshore Liquid Jetty geometries (13 separate boxes -> 4 draw calls)
+  const bpclDetailsGeos = useMemo(() => {
+    const curbParts: GeometryPart[] = [];
+    const curbBoxA = new THREE.BoxGeometry(10.5, 0.16, 0.24);
+    const curbBoxB = new THREE.BoxGeometry(0.24, 0.16, 15.0);
+    const shedWall = new THREE.BoxGeometry(3.4, 1.3, 2.6);
+    curbParts.push(
+      { geo: curbBoxA, pos: [-45.0, BPCL_JETTY_RECT.yTop + 0.08, 96.3] },
+      { geo: curbBoxA, pos: [-45.0, BPCL_JETTY_RECT.yTop + 0.08, 113.7] },
+      { geo: curbBoxB, pos: [-38.3, BPCL_JETTY_RECT.yTop + 0.08, 105.0] },
+      { geo: shedWall, pos: [-41.5, BPCL_JETTY_RECT.yTop + 0.65, 100.2] }
+    );
+    const metalParts: GeometryPart[] = [];
+    const p1 = new THREE.BoxGeometry(0.32, 0.26, 11.8);
+    const p2 = new THREE.BoxGeometry(0.24, 0.22, 11.8);
+    const armBeam = new THREE.BoxGeometry(1.05, 0.14, 0.14);
+    metalParts.push(
+      { geo: p1, pos: [-49.8, BPCL_JETTY_RECT.yTop + 0.34, 105.0] },
+      { geo: p2, pos: [-49.2, BPCL_JETTY_RECT.yTop + 0.28, 105.0] }
+    );
+    const redParts: GeometryPart[] = [];
+    const armBase = new THREE.CylinderGeometry(0.14, 0.18, 1.3, 8);
+    const armDrop = new THREE.BoxGeometry(0.14, 0.72, 0.14);
+    [-2.2, 2.2].forEach((dz) => {
+      redParts.push(
+        { geo: armBase, pos: [-51.2, BPCL_JETTY_RECT.yTop + 0.65, 105.0 + dz] },
+        { geo: armDrop, pos: [-52.15, BPCL_JETTY_RECT.yTop + 0.85, 105.0 + dz] }
+      );
+      metalParts.push({
+        geo: armBeam,
+        pos: [-51.68, BPCL_JETTY_RECT.yTop + 1.18, 105.0 + dz],
+        rot: [0, 0, -0.35],
+      });
+    });
+    const roofBox = new THREE.BoxGeometry(3.6, 0.14, 2.8);
+    const railBox = new THREE.BoxGeometry(0.06, 0.08, 14.5);
+
+    const curbsMerged = buildMergedGeometry(curbParts);
+    const metalMerged = buildMergedGeometry(metalParts);
+    const redMerged = buildMergedGeometry(redParts);
+    const blueRoofGeo = buildMergedGeometry([{ geo: roofBox, pos: [-41.5, BPCL_JETTY_RECT.yTop + 1.34, 100.2] }]);
+    const yellowRailGeo = buildMergedGeometry([{ geo: railBox, pos: [-38.2, BPCL_JETTY_RECT.yTop + 0.55, 105.0] }]);
+
+    curbBoxA.dispose();
+    curbBoxB.dispose();
+    shedWall.dispose();
+    p1.dispose();
+    p2.dispose();
+    armBeam.dispose();
+    armBase.dispose();
+    armDrop.dispose();
+    roofBox.dispose();
+    railBox.dispose();
+    return { curbsMerged, metalMerged, redMerged, blueRoofGeo, yellowRailGeo };
   }, []);
 
   // 3. Mainland Base Sections (A, B, F, SEZ, Township) raised cleanly above mainlandGeo with polygonOffset (zero Z-fighting)
@@ -721,15 +1188,11 @@ export function JnpaBaseMap({
     const secB: [number, number][] = [
       [-7, 42],
       [28, 42],
-      [26, 86],
-      [-7, 86],
+      [28, 95.5],
+      [-4.2, 95.5],
+      [-7, 92.8],
     ];
-    const secF: [number, number][] = [
-      [100, -72],
-      [148, -72],
-      [152, -20],
-      [82, -20],
-    ];
+    const secF = getZone3ContouredPerimeter(0);
     // Populated SEZ / Export Logistics Pad east of Tank Farm (strictly south of mainland rail corridor Z = -79)
     const secSez: [number, number][] = [
       [158, -68],
@@ -738,9 +1201,10 @@ export function JnpaBaseMap({
       [158, -12],
     ];
     const secTownship: [number, number][] = [
-      [58, 168],
-      [118, 168],
-      [118, 214],
+      [58, 170],
+      [96, 170],
+      [109, 182],
+      [109, 214],
       [58, 214],
     ];
 
@@ -784,273 +1248,52 @@ export function JnpaBaseMap({
     return { padMerged, outMerged };
   }, []);
 
-  // Section C: Continuous Elevated 22m Crushed-Granite Railway Embankment + Symmetrical Curved Arterial Roads & Clean Curbs
-  const { railEmbankmentGeo, railBallastGeo, arterialRoadGeo, roadCurbsGeo } = useMemo(() => {
+  // Section C: Continuous Elevated 22m Crushed-Granite Railway Embankment (roads rendered by RoadGraphMesh)
+  const {
+    railEmbankmentGeo,
+    railBallastGeo,
+  } = useMemo(() => {
     const smoothRailPts = sampleSmoothCurve2D(SHARED_RAIL_WAYPOINTS, 280, 0.35);
     const railShoulderGeo = buildPolylineRibbonGeometry(smoothRailPts, 15.5, 0.34, 0.56);
     const railGeo = buildPolylineRibbonGeometry(smoothRailPts, 9.8, 0.50, 0.62);
 
-    const westCoastalPts = sampleSmoothCurve2D(
-      [
-        [-4.2, -72],
-        [-4.2, 71],
-        [-6.5, 90],
-        [-12.5, 108],
-        [-19.5, 120],
-      ],
-      160,
-      0.32
-    );
-    const northCornerPts = sampleSmoothCurve2D(
-      [
-        [-4.2, -55],
-        [-4.2, -70],
-        [-2.0, -72],
-        [33.0, -72],
-        [39.5, -72],
-      ],
-      110,
-      0.26
-    );
-    const whSpursParts: GeometryPart[] = [-60, -32, -4, 24, 52]
-      .map((zc) =>
-        buildPolylineRibbonGeometry(
-          [
-            [39.5, zc],
-            [45.5, zc],
-          ],
-          4.2,
-          0.44,
-          0.514
-        )
-      )
-      .filter((g): g is THREE.BufferGeometry => Boolean(g))
-      .map((geo) => ({ geo, pos: [0, 0, 0] as [number, number, number] }));
-    const whSpursMerged = whSpursParts.length ? buildMergedGeometry(whSpursParts) : null;
-    whSpursParts.forEach((p) => p.geo.dispose());
-    const blvdCausewayPts = sampleSmoothCurve2D(
-      [
-        [33.0, -72],
-        [33.0, 72],
-        [33.0, 98],
-        [15.0, 110],
-        [-6.0, 117],
-        [-19.5, 120],
-      ],
-      180,
-      0.32
-    );
-    const sh54Pts = sampleSmoothCurve2D(
-      [
-        [33, 98],
-        [45, 114],
-        [40, 168],
-        [32, 260],
-      ],
-      120,
-      0.34
-    );
-    const nh4bPts = sampleSmoothCurve2D(
-      [
-        [45, 114],
-        [72, 136],
-        [125, 178],
-        [280, 265],
-      ],
-      160,
-      0.35
-    );
-    const townshipEastPts = sampleSmoothCurve2D(
-      [
-        [122, 178],
-        [122, 192],
-        [122, 206],
-      ],
-      24,
-      0.3
-    );
-
-    const rWest = buildPolylineRibbonGeometry(westCoastalPts, 3.2, 0.46, 0.52);
-    const rNorth = buildPolylineRibbonGeometry(northCornerPts, 3.4, 0.46, 0.52);
-    const r1 = buildPolylineRibbonGeometry(blvdCausewayPts, 5.6, 0.46, 0.52);
-    const r2 = buildPolylineRibbonGeometry(sh54Pts, 4.4, 0.46, 0.52);
-    const r3 = buildPolylineRibbonGeometry(
-      [
-        [-4.2, 18],
-        [39.5, 18],
-      ],
-      3.5,
-      0.46,
-      0.52
-    );
-    const rSouthYard = buildPolylineRibbonGeometry(
-      [
-        [-5.2, 71],
-        [39.5, 71],
-      ],
-      3.4,
-      0.46,
-      0.52
-    );
-    const r4 = buildPolylineRibbonGeometry(nh4bPts, 5.2, 0.46, 0.52);
-    const r5 = buildPolylineRibbonGeometry(
-      [
-        [38, 178],
-        [124, 178],
-      ],
-      3.0,
-      0.46,
-      0.52
-    );
-    const r6 = buildPolylineRibbonGeometry(
-      [
-        [35, 206],
-        [124, 206],
-      ],
-      2.6,
-      0.46,
-      0.52
-    );
-    const rTownEast = buildPolylineRibbonGeometry(townshipEastPts, 2.8, 0.46, 0.52);
-
-    const rParts: GeometryPart[] = [];
-    [rWest, rNorth, r1, r2, r3, rSouthYard, r4, r5, r6, rTownEast, whSpursMerged].forEach((g) => {
-      if (g) rParts.push({ geo: g, pos: [0, 0, 0] });
-    });
-    const roadMerged = buildMergedGeometry(rParts);
-    rParts.forEach((p) => p.geo.dispose());
-
-    // Raised yellow-and-black roadside curbs strictly between intersections (NEVER crossing open junctions!)
-    const curbParts: GeometryPart[] = [];
-    const addCurbSpan = (pts: [number, number][]) => {
-      const g = buildPolylineRibbonGeometry(pts, 0.22, 0.48, 0.575);
-      if (g) curbParts.push({ geo: g, pos: [0, 0, 0] });
-    };
-    // West coastal curb (unbroken sea-side & broken yard-side between cross-roads)
-    [
-      [-68, -58],
-      [-51, -37],
-      [-31, -15],
-      [-9, 9],
-      [21, 31],
-      [37, 42],
-    ].forEach(([z0, z1]) => {
-      addCurbSpan([
-        [-5.85, z0],
-        [-5.85, z1],
-      ]);
-      addCurbSpan([
-        [-2.55, z0],
-        [-2.55, z1],
-      ]);
-    });
-    // 4-Lane Divided Arterial Blvd curb spans cleanly outside intersections
-    [
-      [-68, 14],
-      [22, 61],
-      [75, 93],
-    ].forEach(([z0, z1]) => {
-      addCurbSpan([
-        [30.0, z0],
-        [30.0, z1],
-      ]);
-      addCurbSpan([
-        [36.0, z0],
-        [36.0, z1],
-      ]);
-    });
-    // Outer NH-4B & causeway curves (safe outside intersection pads)
-    const causewayOuterPts = sampleSmoothCurve2D(
-      [
-        [28, 102],
-        [14, 108],
-        [-5, 114.5],
-        [-15, 118],
-      ],
-      48,
-      0.32
-    );
-    addCurbSpan(offsetPolyline2D(causewayOuterPts, 2.52));
-    addCurbSpan(offsetPolyline2D(causewayOuterPts, -2.52));
-    const nh4bSpanPts = sampleSmoothCurve2D(
-      [
-        [52, 120],
-        [72, 136],
-        [125, 178],
-        [240, 242],
-      ],
-      80,
-      0.34
-    );
-    addCurbSpan(offsetPolyline2D(nh4bSpanPts, 2.32));
-    addCurbSpan(offsetPolyline2D(nh4bSpanPts, -2.32));
-
-    const curbsMerged = buildMergedGeometry(curbParts);
-    curbParts.forEach((p) => p.geo.dispose());
-
     return {
       railEmbankmentGeo: railShoulderGeo,
       railBallastGeo: railGeo,
-      arterialRoadGeo: roadMerged,
-      roadCurbsGeo: curbsMerged,
     };
   }, []);
 
-  // Instanced crossed-alpha foliage canopies across Green Hill, Elephanta, Nhava Mangroves & Highway Greenbelts
+  // Instanced distant foothill & township greenbelt foliage (ZONE 2 & ZONE 8 upgraded in Step2GreenZoneAndMangroves)
   const treeGeos = useMemo(() => createCrossedTreeGeometry(), []);
   const treeInstances = useMemo(() => {
     const list: { pos: [number, number, number]; scaleXZ: number; scaleY: number; rotY: number; color: string }[] = [];
-    const palette = ['#2b3822', '#35442a', '#3f4d30', '#24301c'];
-    const forestPalette = ['#2b3822', '#35442a', '#3f4d30', '#24301c'];
+    const palette = ['#569848', '#48883e', '#68ab54', '#3f7b3b'];
+    const distantMangrove = ['#377d4b', '#448e56', '#2e6f40', '#4f9a5d'];
 
-    // 1. Dense Green Zone Hill Forest (organic clustering, strictly cleared of rail & highways)
+    // Outer northern peninsula headland forest strictly beyond Step2GreenZoneAndMangroves high-detail foreground belt
     let seedIdx = 0;
-    for (let gx = 80; gx <= 206; gx += 5.8) {
-      for (let gz = -18; gz <= 126; gz += 5.8) {
+    for (let gx = 40; gx <= 440; gx += 7.5) {
+      for (let gz = -290; gz <= -165; gz += 7.5) {
         seedIdx++;
-        if (noise2(gx * 0.08, gz * 0.08) < 0.32) continue;
-        const wx = gx + (hash2(seedIdx * 1.37, 4.1) - 0.5) * 5.4;
-        const wz = gz + (hash2(seedIdx * 2.19, 7.9) - 0.5) * 5.4;
-        if (getMinCorridorDistXZ(wx, wz) < 13.5) continue;
-        const h = sampleMultiSpurHillHeight(wx - 142, wz - 54, 132, 152, 9.4, 5.7, 0, [142, 54]);
-        if (h > 0.34) {
-          list.push({
-            pos: [wx, 0.4 + h, wz],
-            scaleXZ: 0.6 + hash2(seedIdx, 9.1) * 0.9,
-            scaleY: 0.65 + hash2(seedIdx, 14.3) * 0.85,
-            rotY: hash2(seedIdx, 3.3) * Math.PI * 2,
-            color: forestPalette[seedIdx % forestPalette.length],
-          });
-        }
-      }
-    }
-
-    // 2. Dense Northern Mangrove & Coastal Forest covering the entire smooth Nhava / Ulwe Peninsula across Nhava Creek
-    for (let gx = -56; gx <= 460; gx += 5.8) {
-      for (let gz = -295; gz <= -100; gz += 5.8) {
-        seedIdx++;
-        if (noise2(gx * 0.07, gz * 0.07) < 0.28) continue;
+        if (noise2(gx * 0.07, gz * 0.07) < 0.34) continue;
         const tx = gx + (hash2(seedIdx * 3.11, 2.3) - 0.5) * 5.4;
         const tz = gz + (hash2(seedIdx * 1.93, 6.7) - 0.5) * 5.4;
-        if (tx < -56 || tx > 465) continue;
-        // Rounded western cape taper so trees hug the curved headland naturally
-        if (tx < -42 && (tz > -114 || tz < -150)) continue;
         const southShore = sampleNorthBankShoreZ(tx) - 2.6;
         const northEdge = sampleNorthBankOuterZ(tx) + 3.4;
         if (tz <= southShore && tz >= northEdge) {
           list.push({
             pos: [tx, 0.21, tz],
-            scaleXZ: 1.35 + hash2(seedIdx, 12.1) * 1.45,
-            scaleY: 1.4 + hash2(seedIdx, 16.7) * 1.5,
+            scaleXZ: 1.4 + hash2(seedIdx, 12.1) * 1.45,
+            scaleY: 1.45 + hash2(seedIdx, 16.7) * 1.5,
             rotY: hash2(seedIdx, 7.7) * Math.PI * 2,
-            color: forestPalette[(seedIdx * 3) % forestPalette.length],
+            color: distantMangrove[(seedIdx * 3) % distantMangrove.length],
           });
         }
       }
     }
 
-    // 3. Mainland Coastal Woodlands, East Foothills, Highway Greenbelts & Parks (strictly cleared of roads, rails, SEZ & Township)
-    for (let i = 0; i < 420; i++) {
+    // Mainland Coastal Woodlands, East Foothills, Highway Greenbelts & Township Parks (strictly cleared of Zone 2 & Zone 5)
+    for (let i = 0; i < 360; i++) {
       const cluster = i % 4;
       let tx = 0;
       let tz = 0;
@@ -1058,14 +1301,14 @@ export function JnpaBaseMap({
         tx = 4 + hash2(i * 2.1, 1.3) * 24;
         tz = 128 + hash2(i * 3.1, 7.1) * 135;
       } else if (cluster === 1) {
-        tx = 224 + hash2(i * 4.2, 2.7) * 95;
+        tx = 226 + hash2(i * 4.2, 2.7) * 95;
         tz = -68 + hash2(i * 1.8, 5.2) * 280;
       } else if (cluster === 2) {
         tx = 44 + hash2(i * 3.3, 6.1) * 115;
         tz = 144 + hash2(i * 2.7, 3.9) * 105;
         if (tx > 56 && tx < 126 && tz > 164 && tz < 216) continue;
       } else {
-        tx = 160 + hash2(i * 2.9, 8.1) * 145;
+        tx = 228 + hash2(i * 2.9, 8.1) * 95;
         tz = -92 + hash2(i * 3.7, 4.4) * 32;
       }
       if (getMinCorridorDistXZ(tx, tz) < 11.5) continue;
@@ -1134,6 +1377,31 @@ export function JnpaBaseMap({
     }
   }, [bollardTransforms, fenderTransforms, treeInstances]);
 
+  const hillSeasonColors = useMemo(
+    () => ({
+      winter: new THREE.Color('#d4cfaf'),
+      summer: new THREE.Color('#e3c998'),
+      monsoon: new THREE.Color('#a7d19e'),
+    }),
+    []
+  );
+
+  useFrame((_, rawDelta) => {
+    const mat = greenHillMatRef.current;
+    if (!mat) return;
+    const dt = Math.min(rawDelta, 0.05);
+    const { weatherMode } = usePortStore.getState();
+    const targetTint =
+      weatherMode === 'SUMMER_HAZE'
+        ? hillSeasonColors.summer
+        : weatherMode === 'SW_MONSOON' || weatherMode === 'POST_MONSOON_SQUALL' || weatherMode === 'CYCLONE_ALERT'
+          ? hillSeasonColors.monsoon
+          : hillSeasonColors.winter;
+    const targetRough = WEATHER_PRESETS[weatherMode].wetRoadFactor > 0.4 ? 0.72 : 0.92;
+    mat.color.lerp(targetTint, Math.min(1, dt * 2.2));
+    mat.roughness = THREE.MathUtils.damp(mat.roughness, targetRough, 2.2, dt);
+  });
+
   const allLabels = useMemo(
     () =>
       [...BASE_TERMINAL_SECTIONS, ...BASE_LAND_SECTIONS].map((sec) => ({
@@ -1151,25 +1419,33 @@ export function JnpaBaseMap({
     <group name="Step2-JNPABaseMap">
       {/* Continuous Mainland Coastal Base */}
       {mainlandGeo && (
-        <mesh geometry={mainlandGeo} position={[0, -0.35, 0]} receiveShadow>
+        <mesh geometry={mainlandGeo} position={[0, -0.35, 0]} receiveShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial
+            ref={mainlandMatRef}
             map={mainlandPbr.map}
             bumpMap={mainlandPbr.bumpMap}
             bumpScale={0.18}
             roughnessMap={mainlandPbr.roughnessMap}
+            color="#889378"
             roughness={0.94}
           />
         </mesh>
       )}
 
-      {/* Organic Northern Mangrove Peninsula & Tidal Mudflat Skirt (Nhava Creek) */}
+      {/* Organic Northern Mangrove Peninsula & Wet Intertidal Mudflat Skirt (Nhava Creek) */}
       {northMudflatGeo && (
-        <mesh geometry={northMudflatGeo} position={[0, -0.35, 0]}>
-          <meshStandardMaterial color="#585d4d" roughness={0.96} />
+        <mesh geometry={northMudflatGeo} position={[0, -0.35, 0]} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial
+            map={wetMudPbr.map}
+            bumpMap={wetMudPbr.bumpMap}
+            bumpScale={0.08}
+            roughnessMap={wetMudPbr.roughnessMap}
+            roughness={0.34}
+          />
         </mesh>
       )}
       {northMangroveGeo && (
-        <mesh geometry={northMangroveGeo} position={[0, -0.35, 0]} receiveShadow>
+        <mesh geometry={northMangroveGeo} position={[0, -0.35, 0]} receiveShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial
             map={mangrovePbr.map}
             bumpMap={mangrovePbr.bumpMap}
@@ -1180,14 +1456,25 @@ export function JnpaBaseMap({
         </mesh>
       )}
 
-      {/* Organic Multi-Spur Hills */}
+      {/* ZONE 2 Konkan Multi-Octave Green Hill (slope/elevation vertex splat + weather-reactive PBR) */}
+      <mesh geometry={greenHillGeo} position={[142, 0.42, 54]} receiveShadow raycast={NO_OP_RAYCAST}>
+        <meshStandardMaterial
+          ref={greenHillMatRef}
+          map={hillEarthPbr.map}
+          bumpMap={hillEarthPbr.bumpMap}
+          bumpScale={0.12}
+          roughnessMap={hillEarthPbr.roughnessMap}
+          vertexColors
+          roughness={0.9}
+          metalness={0}
+        />
+      </mesh>
+
+      {/* East Foothills & Aerial-Perspective Inland Sahyadris */}
       <mesh
         geometry={hillsGeo}
         receiveShadow
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelectSection('SEC-E');
-        }}
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial vertexColors roughness={0.92} flatShading={false} />
       </mesh>
@@ -1195,27 +1482,32 @@ export function JnpaBaseMap({
       {/* Instanced Crossed-Alpha Foliage Canopies & Trunks */}
       <instancedMesh
         ref={canopyRef}
+        visible={showNature}
         geometry={treeGeos.canopyGeo}
         args={[undefined, undefined, treeInstances.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial
           map={canopyTex}
           alphaTest={0.48}
           side={THREE.DoubleSide}
-          roughness={0.86}
+          roughness={0.88}
+          metalness={0}
         />
       </instancedMesh>
       <instancedMesh
         ref={trunkRef}
+        visible={showNature}
         geometry={treeGeos.trunkGeo}
         args={[undefined, undefined, treeInstances.length]}
+        raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial color="#5c4a38" roughness={0.92} />
       </instancedMesh>
 
       {/* Sealed Concrete Approach Bridges + Asphalt Carriageways + Parapet Barriers & Seabed Pilings */}
       {bridgesGeo && (
-        <mesh geometry={bridgesGeo} receiveShadow>
+        <mesh geometry={bridgesGeo} receiveShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial
             map={concretePbr.map}
             bumpMap={concretePbr.bumpMap}
@@ -1226,7 +1518,7 @@ export function JnpaBaseMap({
         </mesh>
       )}
       {bridgeAsphaltGeo && (
-        <mesh geometry={bridgeAsphaltGeo} receiveShadow>
+        <mesh geometry={bridgeAsphaltGeo} receiveShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial
             map={asphaltPbr.map}
             bumpMap={asphaltPbr.bumpMap}
@@ -1239,12 +1531,12 @@ export function JnpaBaseMap({
         </mesh>
       )}
       {bridgeParapetsGeo && (
-        <mesh geometry={bridgeParapetsGeo}>
+        <mesh geometry={bridgeParapetsGeo} raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial map={longCurbTex} roughness={0.6} />
         </mesh>
       )}
       {bridgePilingsGeo && (
-        <mesh geometry={bridgePilingsGeo}>
+        <mesh geometry={bridgePilingsGeo} raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial color="#64748b" roughness={0.86} />
         </mesh>
       )}
@@ -1278,22 +1570,48 @@ export function JnpaBaseMap({
         );
       })}
 
+      {/* Weathered Concrete Perimeter Coping on BMCT Slab (zero green/pale corner rim) */}
+      {bmctCopingGeo && (
+        <mesh geometry={bmctCopingGeo} receiveShadow raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#8d8f8b" roughness={0.9} />
+        </mesh>
+      )}
+
       {/* Quay Seaward Details */}
       {quayCurbsGeo && (
-        <mesh geometry={quayCurbsGeo}>
+        <mesh geometry={quayCurbsGeo} raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial map={curbPbr.map} roughness={0.55} />
         </mesh>
       )}
       {craneRailsGeo && (
-        <mesh geometry={craneRailsGeo}>
+        <mesh geometry={craneRailsGeo} raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial color="#94a3b8" metalness={0.82} roughness={0.32} />
         </mesh>
       )}
-      <instancedMesh ref={bollardRef} args={[undefined, undefined, bollardTransforms.length]}>
+      <instancedMesh ref={bollardRef} args={[undefined, undefined, bollardTransforms.length]} raycast={NO_OP_RAYCAST}>
         <cylinderGeometry args={[0.1, 0.13, 0.24, 6]} />
         <meshStandardMaterial color="#334155" metalness={0.5} roughness={0.5} />
       </instancedMesh>
-      <instancedMesh ref={fenderRef} args={[undefined, undefined, fenderTransforms.length]}>
+
+      {/* Batched BPCL Offshore Liquid / Coastal Feeder Jetty Detailing */}
+      <group name="BPCL-Liquid-Jetty-Details">
+        <mesh geometry={bpclDetailsGeos.curbsMerged} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial map={longCurbTex} roughness={0.62} />
+        </mesh>
+        <mesh geometry={bpclDetailsGeos.metalMerged} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#cbd5e1" metalness={0.72} roughness={0.30} />
+        </mesh>
+        <mesh geometry={bpclDetailsGeos.redMerged} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#dc2626" roughness={0.45} />
+        </mesh>
+        <mesh geometry={bpclDetailsGeos.blueRoofGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#0284c7" roughness={0.45} />
+        </mesh>
+        <mesh geometry={bpclDetailsGeos.yellowRailGeo} raycast={NO_OP_RAYCAST}>
+          <meshStandardMaterial color="#facc15" roughness={0.48} />
+        </mesh>
+      </group>
+      <instancedMesh ref={fenderRef} args={[undefined, undefined, fenderTransforms.length]} raycast={NO_OP_RAYCAST}>
         <boxGeometry args={[0.16, 0.34, 0.9]} />
         <meshStandardMaterial color="#111827" roughness={0.88} />
       </instancedMesh>
@@ -1312,6 +1630,7 @@ export function JnpaBaseMap({
           >
             <mesh geometry={s.geo} position={[0, s.y - 0.25, 0]} receiveShadow>
               <meshStandardMaterial
+                ref={s.id === 'SEC-F' ? secFMatRef : undefined}
                 map={s.textured ? (s.plainConcrete ? concretePbr.map : yardPbr.map) : undefined}
                 bumpMap={s.textured ? (s.plainConcrete ? concretePbr.bumpMap : yardPbr.bumpMap) : undefined}
                 bumpScale={s.textured ? 0.025 : 0}
@@ -1351,7 +1670,7 @@ export function JnpaBaseMap({
       {/* Section C: Continuous Elevated Mainland ICD Railway Embankment + Granite Ballast */}
       {railEmbankmentGeo && (
         <mesh geometry={railEmbankmentGeo} receiveShadow>
-          <meshStandardMaterial color="#625a52" roughness={0.95} />
+          <meshStandardMaterial ref={embankmentMatRef} color="#625a52" roughness={0.95} />
         </mesh>
       )}
       {railBallastGeo && (
@@ -1364,40 +1683,13 @@ export function JnpaBaseMap({
           }}
         >
           <meshStandardMaterial
+            ref={ballastMatRef}
             map={ballastPbr.map}
             bumpMap={ballastPbr.bumpMap}
             bumpScale={0.11}
             roughness={0.94}
             color={selectedId === 'SEC-C' ? '#cbd5e1' : '#ffffff'}
           />
-        </mesh>
-      )}
-
-      {/* Section D: Seamless Continuous Arterial Road Network + Raised Roadside Curbs */}
-      {arterialRoadGeo && (
-        <mesh
-          geometry={arterialRoadGeo}
-          receiveShadow
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelectSection('SEC-D');
-          }}
-        >
-          <meshStandardMaterial
-            map={asphaltPbr.map}
-            bumpMap={asphaltPbr.bumpMap}
-            bumpScale={0.025}
-            roughness={0.86}
-            color={selectedId === 'SEC-D' ? '#94a3b8' : '#ffffff'}
-            polygonOffset
-            polygonOffsetFactor={-1}
-            polygonOffsetUnits={-1}
-          />
-        </mesh>
-      )}
-      {roadCurbsGeo && (
-        <mesh geometry={roadCurbsGeo}>
-          <meshStandardMaterial map={longCurbTex} roughness={0.62} />
         </mesh>
       )}
 
