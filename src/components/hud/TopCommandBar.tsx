@@ -79,6 +79,8 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
     spawnArrivingShip,
     setShowCompareModal,
     setIndiaMapOpen,
+    portInfo,
+    shipfinderMode,
   } = usePortStore(
     useShallow((s) => ({
       docks: s.docks,
@@ -97,6 +99,8 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
       spawnArrivingShip: s.spawnArrivingShip,
       setShowCompareModal: s.setShowCompareModal,
       setIndiaMapOpen: s.setIndiaMapOpen,
+      portInfo: s.shipfinder.portInfo,
+      shipfinderMode: s.shipfinder.mode,
     }))
   );
 
@@ -147,8 +151,17 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
               <span className="2xl:hidden">Live Ops</span>
             </span>
           </div>
-          <p className="whitespace-nowrap text-[9px] font-semibold tracking-wider text-slate-300/90 uppercase">
-            PREDICTIVE AI/ML DIGITAL TWIN · 18.95°N 72.95°E
+          <p
+            className="whitespace-nowrap text-[9px] font-semibold tracking-wider text-slate-300/90 uppercase"
+            title={`${portInfo.portName} · UN/LOCODE ${portInfo.unlocode} · ${portInfo.country} · ${shipfinderMode === 'live' ? 'Live ShipFinder Sync' : 'Cached ShipFinder Snapshot'
+              }${portInfo.timezone ? ` · ${portInfo.timezone}` : ''}`}
+          >
+            JNPA GIS DIGITAL TWIN · {portInfo.lat.toFixed(2)}°N{' '}
+            {portInfo.lon.toFixed(2)}°E
+            <span className="hidden 2xl:inline">
+              {' '}· {portInfo.unlocode} · {portInfo.country} ({portInfo.countryCode}) · {portInfo.portName}
+            </span>
+
           </p>
         </div>
       </div>
@@ -204,11 +217,10 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
           type="button"
           onClick={() => setNightMode(!nightMode)}
           title="Toggle Coastal Day / Night Operations Mode"
-          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition xl:px-2.5 ${
-            nightMode
+          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition xl:px-2.5 ${nightMode
               ? 'border-indigo-400/50 bg-indigo-500/25 text-indigo-200 hover:bg-indigo-500/40'
               : 'border-amber-400/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
-          }`}
+            }`}
         >
           {nightMode ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
           {nightMode ? 'Night' : 'Day'}
@@ -254,11 +266,10 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
                         setWeatherMode(modeId);
                         setWeatherOpen(false);
                       }}
-                      className={`w-full cursor-pointer rounded-lg border px-2 py-1.5 text-left transition ${
-                        active
+                      className={`w-full cursor-pointer rounded-lg border px-2 py-1.5 text-left transition ${active
                           ? 'border-cyan-400/60 bg-cyan-500/20'
                           : 'border-white/10 bg-slate-800/55 hover:border-white/25'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center justify-between gap-1 text-[10px]">
                         <span className="font-bold text-white">
@@ -290,14 +301,12 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
                     <div className="text-[8.5px] text-slate-400">Monsoon slowdown & cyclone crane hold</div>
                   </div>
                   <span
-                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
-                      weatherAffectsOps ? 'bg-cyan-400' : 'bg-slate-600'
-                    }`}
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${weatherAffectsOps ? 'bg-cyan-400' : 'bg-slate-600'
+                      }`}
                   >
                     <span
-                      className={`inline-block h-3 w-3 transform rounded-full bg-slate-950 transition ${
-                        weatherAffectsOps ? 'translate-x-3.5' : 'translate-x-0.5'
-                      }`}
+                      className={`inline-block h-3 w-3 transform rounded-full bg-slate-950 transition ${weatherAffectsOps ? 'translate-x-3.5' : 'translate-x-0.5'
+                        }`}
                     />
                   </span>
                 </button>
@@ -340,11 +349,10 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
                     key={sz}
                     type="button"
                     onClick={() => setSpawnSize(sz)}
-                    className={`cursor-pointer rounded-md border py-1 text-[10.5px] font-bold transition ${
-                      spawnSize === sz
+                    className={`cursor-pointer rounded-md border py-1 text-[10.5px] font-bold transition ${spawnSize === sz
                         ? 'border-cyan-400 bg-cyan-500/25 text-white'
                         : 'border-white/10 bg-slate-800/70 text-slate-300'
-                    }`}
+                      }`}
                   >
                     {sz} ({sz === 'BIG' ? 'Mother' : 'Feeder'})
                   </button>

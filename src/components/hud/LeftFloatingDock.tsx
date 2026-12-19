@@ -1,6 +1,19 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Anchor, Check, Cpu, Ship, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Anchor,
+  Check,
+  Compass,
+  Cpu,
+  Database,
+  Radio,
+  RefreshCw,
+  Search,
+  Ship,
+  X,
+} from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { SHIPFINDER_CONFIG } from '../../config/shipfinder';
 import {
   CATEGORY_COLORS,
   getRouteTargetForCategory,
@@ -32,6 +45,22 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
     approvedAllocations,
     validationAlert,
     clearValidationAlert,
+    shipfinder,
+    syncShipFinder,
+    syncPortMetadata,
+    searchQuery,
+    searchResults,
+    searchStatus,
+    nearbyVessels,
+    nearbyMeta,
+    nearbyRadiusNm,
+    nearbyAnchorMmsi,
+    nearbyStatus,
+    filterVesselsLocal,
+    searchVesselsLive,
+    setNearbyRadiusNm,
+    setNearbyAnchorMmsi,
+    syncVesselsNearby,
   } = usePortStore(
     useShallow((s) => ({
       fullView: s.fullView,
@@ -55,10 +84,35 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
       approvedAllocations: s.approvedAllocations,
       validationAlert: s.validationAlert,
       clearValidationAlert: s.clearValidationAlert,
+      shipfinder: s.shipfinder,
+      syncShipFinder: s.syncShipFinder,
+      syncPortMetadata: s.syncPortMetadata,
+      searchQuery: s.searchQuery,
+      searchResults: s.searchResults,
+      searchStatus: s.searchStatus,
+      nearbyVessels: s.nearbyVessels,
+      nearbyMeta: s.nearbyMeta,
+      nearbyRadiusNm: s.nearbyRadiusNm,
+      nearbyAnchorMmsi: s.nearbyAnchorMmsi,
+      nearbyStatus: s.nearbyStatus,
+      filterVesselsLocal: s.filterVesselsLocal,
+      searchVesselsLive: s.searchVesselsLive,
+      setNearbyRadiusNm: s.setNearbyRadiusNm,
+      setNearbyAnchorMmsi: s.setNearbyAnchorMmsi,
+      syncVesselsNearby: s.syncVesselsNearby,
     }))
   );
 
   const [dockSelection, setDockSelection] = useState<Record<string, string>>({});
+  const [activeTab, setActiveTab] = useState<'active' | 'nearby'>('active');
+
+  const anchorCandidates = vessels.filter((v) => v.mmsi && /^\d{9}$/.test(v.mmsi));
+  const effectiveAnchorMmsi =
+    anchorCandidates.find((v) => v.mmsi === nearbyAnchorMmsi)?.mmsi ??
+    anchorCandidates[0]?.mmsi ??
+    '419001421';
+  const visibleNearbyVessels = nearbyVessels.filter((n) => n.distanceNm <= nearbyRadiusNm);
+  const isSearchActive = searchQuery.trim().length > 0;
 
   const arrivingVessels = vessels.filter((v) => v.status === 'ARRIVING');
   const nextArriving = arrivingVessels[0];
@@ -81,11 +135,10 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
 
   return (
     <aside
-      className={`fixed top-[58px] bottom-2 left-3 z-40 flex w-[272px] flex-col gap-2 overflow-hidden rounded-xl transition-all duration-300 ease-out ${
-        fullView
+      className={`fixed top-[58px] bottom-2 left-3 z-40 flex w-[272px] flex-col gap-2 overflow-hidden rounded-xl transition-all duration-300 ease-out ${fullView
           ? 'pointer-events-none -translate-x-[310px] opacity-0'
           : 'pointer-events-auto translate-x-0 opacity-100'
-      }`}
+        }`}
     >
       <section className="shrink-0 rounded-xl border border-white/15 bg-slate-900/74 p-2 text-slate-100 shadow-xl backdrop-blur-md">
         <div className="mb-1 flex items-center justify-between">
@@ -144,147 +197,442 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           <span className="font-mono-tech text-[9px] text-slate-400">{vessels.length} SHIPS</span>
         </div>
 
-        <div className="flex-1 space-y-1.5 overflow-y-auto hud-scroll pr-0.5">
-          {vessels.map((v) => {
-            const isSelected = selectedEntity?.kind === 'vessel' && selectedEntity.id === v.id;
-            const catColor = CATEGORY_COLORS[v.cargoCategory];
-            const route = getRouteTargetForCategory(v.cargoCategory, warehouses, blocks, railPriority);
-            const selectedDockId =
-              dockSelection[v.id] || (v.sizeClass === 'BIG' ? 'DOCK-03' : 'DOCK-06');
-
-            return (
-              <div
-                key={v.id}
-                className={`rounded-lg border p-1.5 transition ${
-                  isSelected
-                    ? 'border-cyan-400/60 bg-cyan-500/20'
-                    : 'border-white/10 bg-slate-800/55 hover:border-white/25'
+        <div className="mb-1.5 shrink-0 rounded-lg border border-white/10 bg-slate-950/65 p-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tech text-[8px] font-bold uppercase ${shipfinder.mode === 'live'
+                  ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                  : 'border border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
                 }`}
+            >
+              {shipfinder.mode === 'live' ? (
+                <Radio className="h-2.5 w-2.5 text-emerald-300" />
+              ) : (
+                <Database className="h-2.5 w-2.5 text-cyan-300" />
+              )}
+              {shipfinder.mode === 'live' ? 'Live ShipFinder Sync' : 'Cached ShipFinder Snapshot'}
+            </span>
+            <span className="font-mono-tech text-[8px] text-slate-400">
+              {shipfinder.portInfo.unlocode} · {shipfinder.portInfo.countryCode} · {shipfinder.callsUsedSession} call
+              {shipfinder.callsUsedSession === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          <div className="mt-1 flex items-center justify-between gap-1.5">
+            <div className="min-w-0 text-[8.5px] leading-tight text-slate-300">
+              <div className="truncate font-medium" title={shipfinder.statusMessage}>
+                {shipfinder.statusMessage}
+              </div>
+              <div className="font-mono-tech text-[8px] text-slate-400">
+                Synced:{' '}
+                {shipfinder.lastSyncedAt
+                  ? shipfinder.lastSyncedAt.replace('T', ' ').slice(0, 19)
+                  : 'Seed'}
+                {' · '}
+                Est. left: ~{Math.max(0, SHIPFINDER_CONFIG.starterCallBudgetHint - shipfinder.callsUsedTotal)}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={shipfinder.syncing}
+                onClick={() => void syncPortMetadata()}
+                title="Refresh INNSA PortInfo (at most 1 controlled API call, cached fallback)"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md border border-white/15 bg-slate-800/80 px-1.5 py-1 text-[8px] font-semibold text-slate-200 transition hover:border-cyan-400/40 hover:text-cyan-200 disabled:cursor-wait disabled:opacity-60"
               >
+                Port Info
+              </button>
+              <button
+                type="button"
+                disabled={shipfinder.syncing}
+                onClick={() => void syncShipFinder()}
+                title={
+                  SHIPFINDER_CONFIG.hasApiKey
+                    ? 'Make at most 1 controlled ShipFinder API call and update local cache'
+                    : 'No API key in .env.local — verifies fallback to cached ShipFinder snapshot (0 calls)'
+                }
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-cyan-400/45 bg-cyan-500/20 px-1.5 py-1 text-[8.5px] font-bold text-cyan-100 transition hover:bg-cyan-500/35 disabled:cursor-wait disabled:opacity-60"
+              >
+                <RefreshCw className={`h-2.5 w-2.5 ${shipfinder.syncing ? 'animate-spin' : ''}`} />
+                {shipfinder.syncing ? 'Syncing...' : 'Sync (1 Call)'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="mb-1.5 shrink-0 space-y-1">
+          <div className="flex items-center gap-1">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-1.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => filterVesselsLocal(e.target.value)}
+                placeholder="Search name, MMSI, IMO..."
+                aria-label="Search vessels offline"
+                className="w-full rounded-md border border-white/15 bg-slate-950/75 py-1 pr-5 pl-5.5 text-[9px] text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none"
+              />
+              {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => {
-                    flyToPose(v.cameraPose);
-                    setSelectedEntity({ kind: 'vessel', id: v.id });
-                  }}
-                  className="w-full cursor-pointer text-left"
+                  onClick={() => filterVesselsLocal('')}
+                  aria-label="Clear vessel search"
+                  className="absolute top-1/2 right-1 -translate-y-1/2 cursor-pointer rounded p-0.5 text-slate-400 hover:text-white"
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="truncate text-[10px] font-bold text-white">{v.name}</span>
-                    <span
-                      className={`shrink-0 rounded px-1 py-0.5 font-mono-tech text-[8px] font-bold ${
-                        v.sizeClass === 'BIG'
-                          ? 'border border-sky-400/40 bg-sky-500/20 text-sky-200'
-                          : 'border border-teal-400/40 bg-teal-500/20 text-teal-200'
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={!searchQuery.trim() || searchStatus.syncing}
+              onClick={() => void searchVesselsLive(searchQuery)}
+              title="Execute at most 1 live AIS/VesselSearch call (uses cache if already queried)"
+              className="shrink-0 cursor-pointer rounded-md border border-cyan-400/40 bg-cyan-500/20 px-1.5 py-1 text-[8px] font-bold text-cyan-100 transition hover:bg-cyan-500/35 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {searchStatus.syncing ? 'Searching...' : 'Search Live (1 Call)'}
+            </button>
+          </div>
+
+          {isSearchActive && (
+            <div className="flex items-center justify-between rounded border border-cyan-400/25 bg-cyan-950/40 px-1.5 py-0.5 text-[8px] text-cyan-200">
+              <span className="truncate" title={searchStatus.message}>
+                {searchStatus.message}
+              </span>
+              {searchStatus.fromCache && (
+                <span className="ml-1 shrink-0 font-mono-tech text-[7.5px] text-emerald-300">
+                  CACHED
+                </span>
+              )}
+            </div>
+          )}
+
+          {!isSearchActive && (
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-slate-950/60 p-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('active')}
+                className={`cursor-pointer rounded-md py-0.5 text-[8.5px] font-bold transition ${activeTab === 'active'
+                    ? 'bg-cyan-500/25 text-cyan-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                  }`}
+              >
+                Docked / Active ({vessels.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('nearby')}
+                className={`cursor-pointer rounded-md py-0.5 text-[8.5px] font-bold transition ${activeTab === 'nearby'
+                    ? 'bg-cyan-500/25 text-cyan-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                  }`}
+              >
+                Nearby ({visibleNearbyVessels.length})
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 space-y-1.5 overflow-y-auto hud-scroll pr-0.5">
+          {isSearchActive ? (
+            searchResults.length === 0 ? (
+              <div className="rounded-lg border border-white/10 bg-slate-800/40 p-2.5 text-center text-[9px] text-slate-400">
+                No cached matches for "{searchQuery.trim()}". Click{' '}
+                <span className="font-semibold text-cyan-300">Search Live (1 Call)</span> to query
+                ShipFinder.
+              </div>
+            ) : (
+              searchResults.map((item) => {
+                const activeMatch = vessels.find((v) => v.mmsi === item.mmsi);
+                const isSelected =
+                  (selectedEntity?.kind === 'search' && selectedEntity.mmsi === item.mmsi) ||
+                  (activeMatch && selectedEntity?.kind === 'vessel' && selectedEntity.id === activeMatch.id);
+                return (
+                  <button
+                    key={item.mmsi}
+                    type="button"
+                    onClick={() => {
+                      if (activeMatch) {
+                        flyToPose(activeMatch.cameraPose);
+                        setSelectedEntity({ kind: 'vessel', id: activeMatch.id });
+                      } else {
+                        setSelectedEntity({ kind: 'search', mmsi: item.mmsi });
+                      }
+                    }}
+                    className={`w-full cursor-pointer rounded-lg border p-1.5 text-left transition ${isSelected
+                        ? 'border-cyan-400/60 bg-cyan-500/20'
+                        : 'border-white/10 bg-slate-800/55 hover:border-white/25'
                       }`}
-                    >
-                      {v.sizeClass}
-                    </span>
-                  </div>
-
-                  <div className="mt-1 flex items-center justify-between gap-1 text-[9px]">
-                    <span
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold"
-                      style={{
-                        backgroundColor: `${catColor}22`,
-                        color: catColor,
-                        border: `1px solid ${catColor}55`,
-                      }}
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: catColor }} />
-                      {v.cargoCategory}
-                    </span>
-                    <span className="font-mono-tech text-slate-300">{v.teu} TEU</span>
-                  </div>
-
-                  <div className="mt-1 flex items-center justify-between text-[9px] text-slate-300">
-                    <span className="flex items-center gap-1 truncate">
-                      <Anchor className="h-2.5 w-2.5 shrink-0 text-cyan-300" />
-                      {v.berthLabel} → {route.label}
-                    </span>
-                    <span className="font-mono-tech font-bold text-white">
-                      {v.status === 'BERTHED' ? `${Math.round(v.unloadedPct)}%` : 'QUEUE'}
-                    </span>
-                  </div>
-                  {v.dockId && (
-                    <div className="mt-1 flex items-center justify-between gap-1 text-[8px]">
-                      <div className="flex flex-wrap gap-1">
-                        {cranes
-                          .filter((cr) => cr.dockId === v.dockId)
-                          .map((cr) => {
-                            const rawSt = fleetSummary.craneStates[cr.code] ?? cr.status;
-                            const st = cr.status === 'MAINTENANCE' ? 'MAINT' : stormHold ? 'STORM HOLD' : rawSt;
-                            const isHoist = st === 'HOISTING' || st === 'ACTIVE';
-                            const isWait = st === 'WAITING TRUCK';
-                            return (
-                              <span
-                                key={cr.id}
-                                className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${
-                                  isHoist
-                                    ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                                    : isWait
-                                      ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
-                                      : 'border-amber-400/40 bg-amber-500/20 text-amber-200'
-                                }`}
-                              >
-                                {cr.code} · {st}
-                              </span>
-                            );
-                          })}
-                      </div>
-                      <span className="shrink-0 font-mono-tech text-slate-300">
-                        {fleetSummary.trucksPerDock[v.dockId] ?? 2} Trucks
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[10px] font-bold text-white">{item.name}</span>
+                      <span className="shrink-0 rounded border border-white/15 bg-slate-900/80 px-1 py-0.5 font-mono-tech text-[7.5px] font-bold text-cyan-200">
+                        {item.flagCode || 'UN'}
                       </span>
                     </div>
-                  )}
-                </button>
-
-                {v.status === 'BERTHED' ? (
-                  <div className="mt-1 flex items-center gap-1.5">
-                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-700">
-                      <div
-                        className="h-full rounded-full transition-all duration-500"
-                        style={{ width: `${v.unloadedPct}%`, backgroundColor: catColor }}
-                      />
+                    <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-400">
+                      <span>MMSI {item.mmsi}</span>
+                      <span>
+                        {item.sogKnots.toFixed(1)} kn · {item.navStatus}
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => departVessel(v.id)}
-                      className="shrink-0 cursor-pointer rounded border border-white/15 bg-slate-900/80 px-1.5 py-0.5 text-[8px] font-semibold text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
-                    >
-                      Depart
-                    </button>
-                  </div>
-                ) : (
-                  <div className="mt-1.5 flex items-center gap-1 border-t border-white/10 pt-1">
+                  </button>
+                );
+              })
+            )
+          ) : activeTab === 'nearby' ? (
+            <>
+              <div className="rounded-lg border border-white/10 bg-slate-950/60 p-1.5 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex min-w-0 flex-1 items-center gap-1">
+                    <span className="shrink-0 text-[8px] font-semibold text-slate-400 uppercase">
+                      Anchor:
+                    </span>
                     <select
-                      id={`dock-select-${v.id}`}
-                      name={`dock-select-${v.id}`}
-                      aria-label={`Select dock for ${v.name}`}
-                      value={selectedDockId}
-                      onChange={(e) =>
-                        setDockSelection((prev) => ({ ...prev, [v.id]: e.target.value }))
-                      }
-                      className="min-w-0 flex-1 rounded border border-white/15 bg-slate-900 px-1 py-0.5 font-mono-tech text-[9px] text-white outline-none"
+                      aria-label="Anchor vessel MMSI for 10 NM nearby scan"
+                      value={effectiveAnchorMmsi}
+                      onChange={(e) => setNearbyAnchorMmsi(e.target.value)}
+                      className="min-w-0 flex-1 rounded border border-white/15 bg-slate-900 px-1 py-0.5 font-mono-tech text-[8px] text-white outline-none"
                     >
-                      {docks.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.id} ({d.sizeClass}){d.assignedVesselId ? ' · Occ' : ' · Free'}
-                        </option>
-                      ))}
+                      {anchorCandidates.length > 0 ? (
+                        anchorCandidates.map((v) => (
+                          <option key={v.id} value={v.mmsi}>
+                            {v.name} ({v.mmsi})
+                          </option>
+                        ))
+                      ) : (
+                        <option value="419001421">Default (419001421)</option>
+                      )}
                     </select>
-                    <button
-                      type="button"
-                      onClick={() => assignVesselToDock(v.id, selectedDockId)}
-                      className="shrink-0 cursor-pointer rounded bg-cyan-500 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 transition hover:bg-cyan-400"
-                    >
-                      Assign Dock & Cranes
-                    </button>
                   </div>
-                )}
+                  <span
+                    className={`shrink-0 rounded px-1 py-0.5 font-mono-tech text-[7.5px] font-bold uppercase ${nearbyMeta.source === 'live'
+                        ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                        : 'border border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                      }`}
+                  >
+                    {nearbyMeta.source === 'live' ? 'Live' : 'Cached'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1">
+                    <Compass className="h-3 w-3 text-cyan-300" />
+                    <select
+                      aria-label="Client-side distance filter in nautical miles"
+                      value={nearbyRadiusNm}
+                      onChange={(e) => setNearbyRadiusNm(Number(e.target.value))}
+                      title="Client-side distance filter (ShipFinder API scans a fixed 10 NM radius around anchor MMSI)"
+                      className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 font-mono-tech text-[8.5px] text-white outline-none"
+                    >
+                      <option value={5}>≤ 5 NM</option>
+                      <option value={15}>≤ 15 NM</option>
+                      <option value={30}>≤ 30 NM</option>
+                    </select>
+                    <span className="font-mono-tech text-[7.5px] text-slate-400" title="ShipFinder 1.3 API scans a fixed 10 NM radius around target MMSI">
+                      10 NM API
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={nearbyStatus.syncing}
+                    onClick={() => void syncVesselsNearby(nearbyRadiusNm, effectiveAnchorMmsi)}
+                    title={`Execute at most 1 controlled AIS/VesselsNearby call (10 NM around MMSI ${effectiveAnchorMmsi})`}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-cyan-400/45 bg-cyan-500/20 px-1.5 py-0.5 text-[8px] font-bold text-cyan-100 transition hover:bg-cyan-500/35 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-2.5 w-2.5 ${nearbyStatus.syncing ? 'animate-spin' : ''}`} />
+                    {nearbyStatus.syncing ? 'Scanning...' : 'Scan Nearby (1 Call)'}
+                  </button>
+                </div>
+                <div className="truncate text-[8px] text-slate-400" title={nearbyStatus.message}>
+                  {nearbyStatus.message}
+                </div>
               </div>
-            );
-          })}
+
+              {visibleNearbyVessels.map((n) => {
+                const isSelected = selectedEntity?.kind === 'nearby' && selectedEntity.mmsi === n.mmsi;
+                return (
+                  <button
+                    key={n.mmsi}
+                    type="button"
+                    onClick={() => setSelectedEntity({ kind: 'nearby', mmsi: n.mmsi })}
+                    className={`w-full cursor-pointer rounded-lg border p-1.5 text-left transition ${isSelected
+                        ? 'border-cyan-400/60 bg-cyan-500/20'
+                        : 'border-white/10 bg-slate-800/55 hover:border-white/25'
+                      }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[10px] font-bold text-white">{n.name}</span>
+                      <span className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 py-0.5 font-mono-tech text-[8px] font-bold text-sky-200">
+                        {n.distanceNm.toFixed(1)} NM
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-400">
+                      <span>
+                        [{n.flagCode}] MMSI {n.mmsi}
+                      </span>
+                      <span>{n.sogKnots.toFixed(1)} kn</span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between text-[8.5px] text-slate-300">
+                      <span className="truncate">{n.vesselType}</span>
+                      <span className="shrink-0 text-cyan-300">{n.navStatus}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </>
+          ) : (
+            vessels.map((v) => {
+              const isSelected = selectedEntity?.kind === 'vessel' && selectedEntity.id === v.id;
+              const catColor = CATEGORY_COLORS[v.cargoCategory];
+              const route = getRouteTargetForCategory(v.cargoCategory, warehouses, blocks, railPriority);
+              const selectedDockId =
+                dockSelection[v.id] || (v.sizeClass === 'BIG' ? 'DOCK-03' : 'DOCK-06');
+
+              return (
+                <div
+                  key={v.id}
+                  className={`rounded-lg border p-1.5 transition ${isSelected
+                      ? 'border-cyan-400/60 bg-cyan-500/20'
+                      : 'border-white/10 bg-slate-800/55 hover:border-white/25'
+                    }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      flyToPose(v.cameraPose);
+                      setSelectedEntity({ kind: 'vessel', id: v.id });
+                    }}
+                    className="w-full cursor-pointer text-left"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[10px] font-bold text-white">{v.name}</span>
+                      <span
+                        className={`shrink-0 rounded px-1 py-0.5 font-mono-tech text-[8px] font-bold ${v.sizeClass === 'BIG'
+                            ? 'border border-sky-400/40 bg-sky-500/20 text-sky-200'
+                            : 'border border-teal-400/40 bg-teal-500/20 text-teal-200'
+                          }`}
+                      >
+                        {v.sizeClass}
+                      </span>
+                    </div>
+
+                    {v.mmsi && (
+                      <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-400">
+                        <span>
+                          {v.flagCode ? `[${v.flagCode}] ` : ''}
+                          MMSI {v.mmsi}
+                        </span>
+                        <span>
+                          {v.lengthM ? `${v.lengthM}m` : ''}
+                          {v.eta ? ` · ${v.eta}` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="mt-1 flex items-center justify-between gap-1 text-[9px]">
+                      <span
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold"
+                        style={{
+                          backgroundColor: `${catColor}22`,
+                          color: catColor,
+                          border: `1px solid ${catColor}55`,
+                        }}
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: catColor }} />
+                        {v.cargoCategory}
+                      </span>
+                      <span className="font-mono-tech text-slate-300">{v.teu} TEU</span>
+                    </div>
+
+                    <div className="mt-1 flex items-center justify-between text-[9px] text-slate-300">
+                      <span className="flex items-center gap-1 truncate">
+                        <Anchor className="h-2.5 w-2.5 shrink-0 text-cyan-300" />
+                        {v.berthLabel} → {route.label}
+                      </span>
+                      <span className="font-mono-tech font-bold text-white">
+                        {v.status === 'BERTHED' ? `${Math.round(v.unloadedPct)}%` : 'QUEUE'}
+                      </span>
+                    </div>
+                    {v.dockId && (
+                      <div className="mt-1 flex items-center justify-between gap-1 text-[8px]">
+                        <div className="flex flex-wrap gap-1">
+                          {cranes
+                            .filter((cr) => cr.dockId === v.dockId)
+                            .map((cr) => {
+                              const rawSt = fleetSummary.craneStates[cr.code] ?? cr.status;
+                              const st = cr.status === 'MAINTENANCE' ? 'MAINT' : stormHold ? 'STORM HOLD' : rawSt;
+                              const isHoist = st === 'HOISTING' || st === 'ACTIVE';
+                              const isWait = st === 'WAITING TRUCK';
+                              return (
+                                <span
+                                  key={cr.id}
+                                  className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${isHoist
+                                      ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                                      : isWait
+                                        ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                                        : 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                                    }`}
+                                >
+                                  {cr.code} · {st}
+                                </span>
+                              );
+                            })}
+                        </div>
+                        <span className="shrink-0 font-mono-tech text-slate-300">
+                          {fleetSummary.trucksPerDock[v.dockId] ?? 2} Trucks
+                        </span>
+                      </div>
+                    )}
+                  </button>
+
+                  {v.status === 'BERTHED' ? (
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-700">
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{ width: `${v.unloadedPct}%`, backgroundColor: catColor }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => departVessel(v.id)}
+                        className="shrink-0 cursor-pointer rounded border border-white/15 bg-slate-900/80 px-1.5 py-0.5 text-[8px] font-semibold text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
+                      >
+                        Depart
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-1.5 flex items-center gap-1 border-t border-white/10 pt-1">
+                      <select
+                        id={`dock-select-${v.id}`}
+                        name={`dock-select-${v.id}`}
+                        aria-label={`Select dock for ${v.name}`}
+                        value={selectedDockId}
+                        onChange={(e) =>
+                          setDockSelection((prev) => ({ ...prev, [v.id]: e.target.value }))
+                        }
+                        className="min-w-0 flex-1 rounded border border-white/15 bg-slate-900 px-1 py-0.5 font-mono-tech text-[9px] text-white outline-none"
+                      >
+                        {docks.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.id} ({d.sizeClass}){d.assignedVesselId ? ' · Occ' : ' · Free'}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => assignVesselToDock(v.id, selectedDockId)}
+                        className="shrink-0 cursor-pointer rounded bg-cyan-500 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 transition hover:bg-cyan-400"
+                      >
+                        Assign Dock & Cranes
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
 
           {/* BMCT Deepwater Terminal Stations (BMCT-A & BMCT-B) */}
           {[
@@ -308,13 +656,12 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                   return (
                     <span
                       key={code}
-                      className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${
-                        st === 'HOISTING' || st === 'ACTIVE'
+                      className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${st === 'HOISTING' || st === 'ACTIVE'
                           ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
                           : st === 'WAITING TRUCK'
                             ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
                             : 'border-amber-400/40 bg-amber-500/20 text-amber-200'
-                      }`}
+                        }`}
                     >
                       {code.replace('BMCT-', '')} · {st}
                     </span>
@@ -333,11 +680,10 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
             AI RESOURCE ALLOCATION
           </h2>
           <span
-            className={`rounded px-1.5 py-0.5 font-mono-tech text-[8.5px] font-bold ${
-              nextArriving && freeCompatibleForNext
+            className={`rounded px-1.5 py-0.5 font-mono-tech text-[8.5px] font-bold ${nextArriving && freeCompatibleForNext
                 ? 'bg-amber-500/20 text-amber-200'
                 : 'bg-emerald-500/20 text-emerald-300'
-            }`}
+              }`}
           >
             {nextArriving && freeCompatibleForNext ? 'AUTO-MATCH' : 'ALL DOCKS BALANCED'}
           </span>
