@@ -903,6 +903,7 @@ const _shipTan = new THREE.Vector3();
 function VesselMotionAndNameplate({
   id,
   name,
+  shippingLine,
   sizeClass,
   initialX,
   initialZ,
@@ -914,6 +915,7 @@ function VesselMotionAndNameplate({
 }: {
   id: string;
   name: string;
+  shippingLine?: string;
   sizeClass: 'BIG' | 'SMALL';
   initialX: number;
   initialZ: number;
@@ -924,7 +926,6 @@ function VesselMotionAndNameplate({
   onSelectShip: (vesselId: string) => void;
 }) {
   const groupRef = useRef<THREE.Group>(null);
-  const geos = useMemo(() => getSharedShipGeos(sizeClass), [sizeClass]);
   const curPos = useRef({ x: initialX, z: initialZ, rotY: initialRotY });
   const curQuat = useRef(new THREE.Quaternion().setFromAxisAngle(_shipUpAxis, initialRotY));
   const navStateRef = useRef<ShipNavState>(initialStatus === 'BERTHED' ? 'DOCKED' : 'APPROACHING');
@@ -987,7 +988,10 @@ function VesselMotionAndNameplate({
       navState: initialStatus === 'BERTHED' ? 'DOCKED' : 'APPROACHING',
     });
   }
-  const lineName = LINE_FOR_VESSEL[id] || (sizeClass === 'BIG' ? 'MSC' : 'MAERSK');
+  const geos = useMemo(() => getSharedShipGeos(sizeClass), [sizeClass]);
+
+  const lineName =
+    shippingLine || LINE_FOR_VESSEL[id] || (sizeClass === 'BIG' ? 'MSC' : 'MAERSK');
   const hullPbr = useMemo(() => getShipHullTexture(name, lineName), [name, lineName]);
   const shipSimTimeRef = useRef(0);
 
@@ -1109,20 +1113,20 @@ function VesselMotionAndNameplate({
         const pts =
           startZ > stZ + 8
             ? [
-                new THREE.Vector3(startX, 0, startZ),
-                new THREE.Vector3(swingX, 0, startZ - 35),
-                new THREE.Vector3(swingX - 15, 0, lead1Z - 30),
-                new THREE.Vector3(lead1X, 0, lead1Z),
-                new THREE.Vector3(lead2X, 0, lead2Z),
-                new THREE.Vector3(stX, 0, stZ),
-              ]
+              new THREE.Vector3(startX, 0, startZ),
+              new THREE.Vector3(swingX, 0, startZ - 35),
+              new THREE.Vector3(swingX - 15, 0, lead1Z - 30),
+              new THREE.Vector3(lead1X, 0, lead1Z),
+              new THREE.Vector3(lead2X, 0, lead2Z),
+              new THREE.Vector3(stX, 0, stZ),
+            ]
             : [
-                new THREE.Vector3(startX, 0, startZ),
-                new THREE.Vector3(swingX, 0, swingZ),
-                new THREE.Vector3(lead1X, 0, lead1Z),
-                new THREE.Vector3(lead2X, 0, lead2Z),
-                new THREE.Vector3(stX, 0, stZ),
-              ];
+              new THREE.Vector3(startX, 0, startZ),
+              new THREE.Vector3(swingX, 0, swingZ),
+              new THREE.Vector3(lead1X, 0, lead1Z),
+              new THREE.Vector3(lead2X, 0, lead2Z),
+              new THREE.Vector3(stX, 0, stZ),
+            ];
 
         berthPlanRef.current = {
           curve: new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5),
@@ -1427,7 +1431,15 @@ export function Step3Ships({
 }: {
   onSelectShip: (vesselId: string) => void;
 }) {
-  const vesselIds = usePortStore(useShallow((s) => s.vessels.map((v) => v.id)));
+  const vesselMetaKeys = usePortStore(
+    useShallow((s) =>
+      s.vessels.map((v) => `${v.id}|${v.name}|${v.sizeClass}|${v.shippingLine ?? ''}`)
+    )
+  );
+  const vesselIds = useMemo(
+    () => vesselMetaKeys.map((k) => k.split('|')[0]),
+    [vesselMetaKeys]
+  );
   const hasBigGlb = usePublicAssetAvailable('/assets/models/ship_big.glb');
   const hasSmallGlb = usePublicAssetAvailable('/assets/models/ship_small.glb');
 
@@ -1436,13 +1448,14 @@ export function Step3Ships({
     return all.map((v) => ({
       id: v.id,
       name: v.name,
+      shippingLine: v.shippingLine,
       sizeClass: v.sizeClass,
       x: v.x,
       z: v.z,
       rotY: v.rotY,
       status: v.status,
     }));
-  }, [vesselIds]);
+  }, [vesselMetaKeys]);
 
   const allShipMeta = useMemo(
     () => [
@@ -1477,6 +1490,7 @@ export function Step3Ships({
           key={v.id}
           id={v.id}
           name={v.name}
+          shippingLine={v.shippingLine}
           sizeClass={v.sizeClass}
           initialX={v.x}
           initialZ={v.z}

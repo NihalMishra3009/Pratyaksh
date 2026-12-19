@@ -2,6 +2,21 @@ import { create } from 'zustand';
 import type { ContainerBrand } from '../utils/pbrTextures';
 import type { GisAuditSummary } from '../utils/gisProjection';
 import {
+  filterVesselsOffline,
+  loadInitialShipFinderSnapshot,
+  normalizeShipFinderToPortState,
+  resolveInitialNearbyAndCache,
+  searchVesselsOnce,
+  syncPortMetadataOnce,
+  syncShipFinderOnce,
+  syncVesselsNearbyOnce,
+  type NearbyMeta,
+  type NearbyVesselItem,
+  type ShipFinderDataSource,
+  type ShipFinderPortInfo,
+  type VesselSearchItem,
+} from '../services/shipfinderAdapter';
+import {
   buildDeterministicContainerManifest,
   type ContainerManifest,
 } from '../utils/containerManifest';
@@ -153,6 +168,37 @@ export interface VesselEntity {
   status: 'BERTHED' | 'ARRIVING' | 'DEPARTING' | 'ANCHORED';
   stateTicks?: number;
   cameraPose: CameraPose;
+  mmsi?: string;
+  vesselType?: string;
+  flagCode?: string;
+  callSign?: string;
+  dwt?: number;
+  grossTonnage?: number;
+  builtYear?: number;
+  draftM?: number;
+  lengthM?: number;
+  breadthM?: number;
+  lat?: number;
+  lon?: number;
+  speedKnots?: number;
+  courseDeg?: number;
+  destination?: string;
+  portCallTimestamp?: string;
+  shippingLine?: string;
+  dataSource?: ShipFinderDataSource;
+}
+
+export interface ShipFinderSyncState {
+  mode: ShipFinderDataSource;
+  syncing: boolean;
+  lastSyncedAt: string | null;
+  endpoint: string;
+  portCode: string;
+  portInfo: ShipFinderPortInfo;
+  callsUsedSession: number;
+  callsUsedTotal: number;
+  statusMessage: string;
+  lastError: string | null;
 }
 
 export interface CraneEntity {
@@ -260,6 +306,8 @@ export type PipeProductFilter = 'ALL' | 'HSD' | 'MS' | 'ATF' | 'OIL' | 'CHEM' | 
 
 export type SelectedEntity =
   | { kind: 'vessel'; id: string }
+  | { kind: 'nearby'; mmsi: string }
+  | { kind: 'search'; mmsi: string }
   | { kind: 'dock'; id: string }
   | { kind: 'crane'; id: string }
   | { kind: 'vehicle'; id: string }
@@ -379,7 +427,7 @@ const dock4Ship = computeBerthedPose(INITIAL_DOCKS[3]);
 const dock5Ship = computeBerthedPose(INITIAL_DOCKS[4]);
 const dock6Ship = computeBerthedPose(INITIAL_DOCKS[5]);
 
-const INITIAL_VESSELS: VesselEntity[] = [
+const _FALLBACK_VESSELS: VesselEntity[] = [
   {
     id: 'V-01',
     name: 'MV OCEAN TITAN',
@@ -930,6 +978,26 @@ export interface PortStoreState {
   tankFarm: TankFarmSnapshot;
   lifecycle: LifecycleStage[];
   eventStream: EventLogItem[];
+  shipfinder: ShipFinderSyncState;
+
+  searchQuery: string;
+  searchResults: VesselSearchItem[];
+  vesselSearchCache: Record<string, VesselSearchItem[]>;
+  searchStatus: {
+    syncing: boolean;
+    fromCache: boolean;
+    message: string;
+    error: string | null;
+  };
+  nearbyVessels: NearbyVesselItem[];
+  nearbyMeta: NearbyMeta;
+  nearbyRadiusNm: number;
+  nearbyAnchorMmsi: string;
+  nearbyStatus: {
+    syncing: boolean;
+    message: string;
+    error: string | null;
+  };
 
   setCameraPreset: (preset: CameraPresetId) => void;
   flyToPose: (pose: CameraPose) => void;
@@ -976,7 +1044,23 @@ export interface PortStoreState {
   addZone3SafetyEvent: (message: string, focusKind?: 'tankFarm' | 'tank' | 'tanker', focusId?: string) => void;
   syncLedgerToStore: () => void;
   stepSimulation: () => void;
+  syncShipFinder: () => Promise<void>;
+  syncPortMetadata: () => Promise<void>;
+  filterVesselsLocal: (query: string) => void;
+  searchVesselsLive: (keywords: string) => Promise<void>;
+  setNearbyRadiusNm: (radiusNm: number) => void;
+  setNearbyAnchorMmsi: (mmsi: string) => void;
+  syncVesselsNearby: (radiusNm?: number, targetMmsi?: string) => Promise<void>;
 }
+
+const initialShipFinder = loadInitialShipFinderSnapshot();
+const normalizedInitial = normalizeShipFinderToPortState(
+  initialShipFinder.snapshot,
+  INITIAL_DOCKS,
+  INITIAL_CRANES,
+  _FALLBACK_VESSELS
+);
+const initialNearbyAndCache = resolveInitialNearbyAndCache();
 
 let lastLedgerSnapshotSync = -1;
 
@@ -1056,6 +1140,8 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   railTotalWagons: INITIAL_TRAINS.length * 16,
   trainDispatchCount: 0,
   trainDispatchNonce: 0,
+
+
   fleetSummary: {
     totalTrucks: 44,
     activeTrucks: 44,
@@ -1076,9 +1162,55 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   },
 
   trains: INITIAL_TRAINS,
-  docks: INITIAL_DOCKS,
-  vessels: INITIAL_VESSELS,
-  cranes: INITIAL_CRANES,
+
+  shipfinder: {
+    mode: initialShipFinder.snapshot.source,
+    syncing: false,
+    lastSyncedAt: initialShipFinder.meta.lastSyncedAt ?? initialShipFinder.snapshot.fetchedAt,
+    endpoint: initialShipFinder.snapshot.endpoint,
+    portCode: initialShipFinder.snapshot.portCode,
+    portInfo: normalizedInitial.portInfo,
+    callsUsedSession: 0,
+    callsUsedTotal: initialShipFinder.meta.callsUsedTotal,
+    statusMessage:
+      initialShipFinder.snapshot.source === 'cache'
+        ? 'Cached ShipFinder Snapshot (localStorage)'
+        : 'Cached ShipFinder Snapshot (shipfinderSeed.json)',
+    lastError: null,
+  },
+
+  searchQuery: '',
+  searchResults: [],
+  vesselSearchCache: initialNearbyAndCache.vesselSearchCache,
+
+  searchStatus: {
+    syncing: false,
+    fromCache: true,
+    message: 'Type to filter offline (0 API calls)',
+    error: null,
+  },
+
+  nearbyVessels: initialNearbyAndCache.nearbyVessels,
+  nearbyMeta: initialNearbyAndCache.nearbyMeta,
+  nearbyRadiusNm: initialNearbyAndCache.nearbyMeta.radiusNm ?? 15,
+
+  nearbyAnchorMmsi:
+    initialNearbyAndCache.nearbyMeta.anchorMmsi ??
+    normalizedInitial.vessels.find(
+      (v) => v.mmsi && /^\d{9}$/.test(v.mmsi)
+    )?.mmsi ??
+    '419001421',
+
+  nearbyStatus: {
+    syncing: false,
+    message: 'Cached INNSA Nearby Snapshot (10 NM API radius · 0 calls)',
+    error: null,
+  },
+  docks: normalizedInitial.docks,
+  vessels: normalizedInitial.vessels.length > 0
+    ? normalizedInitial.vessels
+    : _FALLBACK_VESSELS,
+  cranes: normalizedInitial.cranes,
   vehicles: INITIAL_VEHICLES,
   blocks: INITIAL_BLOCKS,
   warehouses: INITIAL_WAREHOUSES,
@@ -1091,9 +1223,35 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     { bucket: 'DISPATCHED', stage: 'Dispatched', count: 0 },
   ],
   eventStream: [
-    { id: 'E-1', time: formatClockTime(), tag: 'CRANE', message: 'STS-01 & STS-02 unloading MV OCEAN TITAN at NSIGT Pier → Open Yard.', focusKind: 'dock', focusId: 'DOCK-01' },
-    { id: 'E-2', time: formatClockTime(), tag: 'STORAGE', message: 'WH-01 Cold Storage Hub receiving Reefer boxes via NSFT Approach Bridge.', focusKind: 'warehouse', focusId: 'WH-01' },
-    { id: 'E-3', time: formatClockTime(), tag: 'WEATHER', message: WEATHER_PRESETS.CLEAR_WINTER.imdBulletin },
+
+    {
+      id: 'E-1',
+      time: formatClockTime(),
+      tag: 'CRANE',
+      message: `STS-01 & STS-02 unloading ${normalizedInitial.vessels[0]?.name ?? 'MV OCEAN TITAN'} at NSIGT Pier → Open Yard.`,
+      focusKind: 'dock',
+      focusId: 'DOCK-01',
+    },
+    {
+      id: 'E-2',
+      time: formatClockTime(),
+      tag: 'STORAGE',
+      message: 'WH-01 Cold Storage Hub receiving Reefer boxes via NSFT Approach Bridge.',
+      focusKind: 'warehouse',
+      focusId: 'WH-01',
+    },
+    {
+      id: 'E-3',
+      time: formatClockTime(),
+      tag: 'WEATHER',
+      message: WEATHER_PRESETS.CLEAR_WINTER.imdBulletin,
+    },
+    {
+      id: 'E-4',
+      time: formatClockTime(),
+      tag: 'AI',
+      message: `GOES AI ready: Assign ${normalizedInitial.vessels.find((v) => v.status === 'ARRIVING')?.name ?? 'arriving vessel'} to GTI Deep Berth (DOCK-03) + WH-02.`,
+    },
   ],
 
   setCameraPreset: (preset) =>
@@ -1127,20 +1285,43 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   setShowPerfPill: (v) => set({ showPerfPill: v }),
   setShowCompareModal: (v) => set({ showCompareModal: v }),
   setSelectedEntity: (entity) =>
-    set((s) => ({
-      selectedEntity: entity,
-      selectedContainer: entity?.kind === 'container' ? s.selectedContainer : null,
-      pipeXRayActive: entity === null ? false : entity.kind === 'pipeXRay' ? true : s.pipeXRayActive,
-    })),
+    set((s) => {
+      const nextState = {
+        selectedEntity: entity,
+        selectedContainer:
+          entity?.kind === 'container' ? s.selectedContainer : null,
+        pipeXRayActive:
+          entity === null
+            ? false
+            : entity.kind === 'pipeXRay'
+              ? true
+              : s.pipeXRayActive,
+      };
+
+      if (entity?.kind === 'vessel') {
+        const matched = s.vessels.find((v) => v.id === entity.id);
+
+        if (matched?.mmsi && /^\d{9}$/.test(matched.mmsi)) {
+          return {
+            ...nextState,
+            nearbyAnchorMmsi: matched.mmsi,
+          };
+        }
+      }
+
+      return nextState;
+    }),
+
   selectContainer: (manifest) =>
     set(
       manifest
         ? {
-            selectedEntity: { kind: 'container', id: manifest.id },
-            selectedContainer: manifest,
-          }
+          selectedEntity: { kind: 'container', id: manifest.id },
+          selectedContainer: manifest,
+        }
         : { selectedEntity: null, selectedContainer: null }
     ),
+
   setHoveredShip: (hovered) => set({ hoveredShip: hovered }),
   setGisAudit: (audit) => set({ gisAudit: audit }),
   clearValidationAlert: () => set({ validationAlert: null, highlightedDockId: null }),
@@ -1291,20 +1472,20 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       vessels: s.vessels.map((v) =>
         v.id === vessel.id
           ? {
-              ...v,
-              dockId: dock.id,
-              berthLabel: `${dock.id} · ${dock.terminalCode}`,
-              x: berthedPose.x,
-              z: berthedPose.z,
-              rotY: berthedPose.rotY,
-              eta: 'Berthed',
-              status: 'BERTHED',
-              unloadedPct: v.dockId === dock.id ? v.unloadedPct : 0,
-              exportLoadedPct: v.dockId === dock.id ? v.exportLoadedPct : 0,
-              stateTicks: 0,
-              remainingTime: '3m 45s left',
-              cameraPose: { position: [camX, 22, camZ], target: [berthedPose.x, 2, berthedPose.z] },
-            }
+            ...v,
+            dockId: dock.id,
+            berthLabel: `${dock.id} · ${dock.terminalCode}`,
+            x: berthedPose.x,
+            z: berthedPose.z,
+            rotY: berthedPose.rotY,
+            eta: 'Berthed',
+            status: 'BERTHED',
+            unloadedPct: v.dockId === dock.id ? v.unloadedPct : 0,
+            exportLoadedPct: v.dockId === dock.id ? v.exportLoadedPct : 0,
+            stateTicks: 0,
+            remainingTime: '3m 45s left',
+            cameraPose: { position: [camX, 22, camZ], target: [berthedPose.x, 2, berthedPose.z] },
+          }
           : v
       ),
       cranes: s.cranes.map((c) =>
@@ -1341,21 +1522,21 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       vessels: s.vessels.map((v) =>
         v.id === vesselId
           ? {
-              ...v,
-              dockId: null,
-              berthLabel: 'Sailing to Arabian Sea',
-              x: dep.x,
-              z: dep.z,
-              rotY: dep.rotY,
-              eta: 'Departing',
-              status: 'DEPARTING',
-              stateTicks: 0,
-              remainingTime: 'Outbound Horizon',
-              cameraPose: {
-                position: [vessel.x - 52, 28, vessel.z + (dep.z - vessel.z) * 0.08],
-                target: [vessel.x + (dep.x - vessel.x) * 0.12, 2, vessel.z + (dep.z - vessel.z) * 0.12],
-              },
-            }
+            ...v,
+            dockId: null,
+            berthLabel: 'Sailing to Arabian Sea',
+            x: dep.x,
+            z: dep.z,
+            rotY: dep.rotY,
+            eta: 'Departing',
+            status: 'DEPARTING',
+            stateTicks: 0,
+            remainingTime: 'Outbound Horizon',
+            cameraPose: {
+              position: [vessel.x - 52, 28, vessel.z + (dep.z - vessel.z) * 0.08],
+              target: [vessel.x + (dep.x - vessel.x) * 0.12, 2, vessel.z + (dep.z - vessel.z) * 0.12],
+            },
+          }
           : v
       ),
       eventStream: [
@@ -1378,7 +1559,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
         arriving.sizeClass === 'BIG'
           ? s.docks.find((d) => d.sizeClass === 'BIG' && !d.assignedVesselId)
           : s.docks.find((d) => d.sizeClass === 'SMALL' && !d.assignedVesselId) ||
-            s.docks.find((d) => d.sizeClass === 'BIG' && !d.assignedVesselId);
+          s.docks.find((d) => d.sizeClass === 'BIG' && !d.assignedVesselId);
 
       if (compatibleDock) {
         get().assignVesselToDock(arriving.id, compatibleDock.id);
@@ -1578,11 +1759,11 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     const updatedTrains = s.trains.map((tr) =>
       tr.id === trainId
         ? {
-            ...tr,
-            loadedCount: 0,
-            status: 'TRACK CLEAR' as const,
-            wagons: makeInitialWagons(trainId, tr.trackNumber, 0, tr.trackNumber),
-          }
+          ...tr,
+          loadedCount: 0,
+          status: 'TRACK CLEAR' as const,
+          wagons: makeInitialWagons(trainId, tr.trackNumber, 0, tr.trackNumber),
+        }
         : tr
     );
     set({
@@ -1598,11 +1779,11 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     const updatedTrains = s.trains.map((tr) =>
       tr.id === trainId
         ? {
-            ...tr,
-            loadedCount: 0,
-            status: 'ARRIVING' as const,
-            wagons: makeInitialWagons(trainId, tr.trackNumber, 0, tr.trackNumber),
-          }
+          ...tr,
+          loadedCount: 0,
+          status: 'ARRIVING' as const,
+          wagons: makeInitialWagons(trainId, tr.trackNumber, 0, tr.trackNumber),
+        }
         : tr
     );
     set({
@@ -1635,16 +1816,16 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       trains: updatedTrains,
       eventStream: target
         ? [
-            {
-              id: `RLP-${Date.now()}-${trainId}`,
-              time: formatClockTime(),
-              tag: 'RAIL' as const,
-              message: `${trainId} parked at Track 0${target.trackNumber} (${liveLoaded}/16 TEU) — RMG loading started.`,
-              focusKind: 'rail' as const,
-              focusId: trainId,
-            },
-            ...s.eventStream.slice(0, 14),
-          ]
+          {
+            id: `RLP-${Date.now()}-${trainId}`,
+            time: formatClockTime(),
+            tag: 'RAIL' as const,
+            message: `${trainId} parked at Track 0${target.trackNumber} (${liveLoaded}/16 TEU) — RMG loading started.`,
+            focusKind: 'rail' as const,
+            focusId: trainId,
+          },
+          ...s.eventStream.slice(0, 14),
+        ]
         : s.eventStream,
     });
   },
@@ -2044,20 +2225,20 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
             vessels = vessels.map((v) =>
               v.id === waiting.id
                 ? {
-                    ...v,
-                    dockId: freeDock.id,
-                    berthLabel: `${freeDock.id} · ${freeDock.terminalCode}`,
-                    x: berthedPose.x,
-                    z: berthedPose.z,
-                    rotY: berthedPose.rotY,
-                    eta: 'Berthed',
-                    status: 'BERTHED' as const,
-                    unloadedPct: 0,
-                    exportLoadedPct: 0,
-                    stateTicks: 0,
-                    remainingTime: 'Active Berth',
-                    cameraPose: { position: [camX, 22, camZ], target: [berthedPose.x, 2, berthedPose.z] },
-                  }
+                  ...v,
+                  dockId: freeDock.id,
+                  berthLabel: `${freeDock.id} · ${freeDock.terminalCode}`,
+                  x: berthedPose.x,
+                  z: berthedPose.z,
+                  rotY: berthedPose.rotY,
+                  eta: 'Berthed',
+                  status: 'BERTHED' as const,
+                  unloadedPct: 0,
+                  exportLoadedPct: 0,
+                  stateTicks: 0,
+                  remainingTime: 'Active Berth',
+                  cameraPose: { position: [camX, 22, camZ], target: [berthedPose.x, 2, berthedPose.z] },
+                }
                 : v
             );
             newEvents.push({
@@ -2083,4 +2264,271 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
         eventStream: newEvents.length ? [...newEvents, ...s.eventStream].slice(0, 15) : s.eventStream,
       };
     }),
+
+  syncShipFinder: async () => {
+    const current = get();
+    if (current.shipfinder.syncing) return;
+
+    set((s) => ({
+      shipfinder: {
+        ...s.shipfinder,
+        syncing: true,
+        statusMessage: 'Requesting 1 controlled ShipFinder sync...',
+        lastError: null,
+      },
+    }));
+
+    const result = await syncShipFinderOnce();
+    const latest = get();
+    const normalized = normalizeShipFinderToPortState(
+      result.snapshot,
+      INITIAL_DOCKS,
+      latest.cranes,
+      latest.vessels
+    );
+
+    set((s) => ({
+      docks: normalized.docks,
+      vessels: normalized.vessels.length > 0 ? normalized.vessels : s.vessels,
+      cranes: normalized.cranes,
+      shipfinder: {
+        mode: result.mode,
+        syncing: false,
+        lastSyncedAt: result.snapshot.fetchedAt,
+        endpoint: result.endpoint,
+        portCode: result.snapshot.portCode,
+        portInfo: normalized.portInfo,
+        callsUsedSession: result.callsUsedSession,
+        callsUsedTotal: result.callsUsedTotal,
+        statusMessage: result.statusMessage,
+        lastError: result.error,
+      },
+      eventStream: [
+        {
+          id: `SF-${Date.now()}`,
+          time: formatClockTime(),
+          tag: 'DOCK',
+          message:
+            result.mode === 'live'
+              ? `Live ShipFinder Sync (${result.endpoint}): ${normalized.vessels.length} vessels refreshed (1 API call).`
+              : `${result.statusMessage}`,
+        },
+        ...s.eventStream.slice(0, 9),
+      ],
+    }));
+  },
+
+  syncPortMetadata: async () => {
+    const current = get();
+    if (current.shipfinder.syncing) return;
+
+    set((s) => ({
+      shipfinder: {
+        ...s.shipfinder,
+        syncing: true,
+        statusMessage: 'Requesting 1 controlled INNSA PortInfo sync...',
+        lastError: null,
+      },
+    }));
+
+    const result = await syncPortMetadataOnce();
+    const latest = get();
+    const normalized = normalizeShipFinderToPortState(
+      result.snapshot,
+      INITIAL_DOCKS,
+      latest.cranes,
+      latest.vessels
+    );
+
+    set((s) => ({
+      shipfinder: {
+        mode: result.mode,
+        syncing: false,
+        lastSyncedAt: result.snapshot.fetchedAt,
+        endpoint: result.endpoint,
+        portCode: normalized.portInfo.portCode,
+        portInfo: normalized.portInfo,
+        callsUsedSession: result.callsUsedSession,
+        callsUsedTotal: result.callsUsedTotal,
+        statusMessage: result.statusMessage,
+        lastError: result.error,
+      },
+      eventStream: [
+        {
+          id: `SF-PORT-${Date.now()}`,
+          time: formatClockTime(),
+          tag: 'DOCK',
+          message: `${result.statusMessage}`,
+        },
+        ...s.eventStream.slice(0, 9),
+      ],
+    }));
+  },
+
+  filterVesselsLocal: (query) =>
+    set((s) => {
+      const trimmed = query.trim();
+      if (!trimmed) {
+        return {
+          searchQuery: query,
+          searchResults: [],
+          searchStatus: {
+            syncing: false,
+            fromCache: true,
+            message: 'Type to filter offline (0 API calls)',
+            error: null,
+          },
+        };
+      }
+      const results = filterVesselsOffline(
+        trimmed,
+        s.vessels,
+        s.nearbyVessels,
+        s.vesselSearchCache
+      );
+      return {
+        searchQuery: query,
+        searchResults: results,
+        searchStatus: {
+          syncing: false,
+          fromCache: true,
+          message: `Offline cache match: ${results.length} vessel${results.length === 1 ? '' : 's'} (0 API calls used)`,
+          error: null,
+        },
+      };
+    }),
+
+  searchVesselsLive: async (keywords) => {
+    const trimmed = keywords.trim();
+    if (!trimmed) return;
+    const current = get();
+    if (current.searchStatus.syncing) return;
+
+    set((s) => ({
+      searchQuery: keywords,
+      searchStatus: {
+        ...s.searchStatus,
+        syncing: true,
+        message: `Searching ShipFinder for "${trimmed}" (max 1 call)...`,
+        error: null,
+      },
+    }));
+
+    const res = await searchVesselsOnce(trimmed, 5);
+    const normKey = trimmed.toLowerCase();
+
+    set((s) => ({
+      searchResults: res.results,
+      vesselSearchCache:
+        res.results.length > 0
+          ? { ...s.vesselSearchCache, [normKey]: res.results }
+          : s.vesselSearchCache,
+      searchStatus: {
+        syncing: false,
+        fromCache: res.fromCache,
+        message: res.statusMessage,
+        error: res.error,
+      },
+      shipfinder: {
+        ...s.shipfinder,
+        callsUsedSession: res.callsUsedSession,
+        callsUsedTotal: res.callsUsedTotal,
+        statusMessage: res.statusMessage,
+        lastError: res.error,
+      },
+      eventStream: [
+        {
+          id: `SF-SRC-${Date.now()}`,
+          time: formatClockTime(),
+          tag: 'DOCK',
+          message: res.statusMessage,
+        },
+        ...s.eventStream.slice(0, 9),
+      ],
+    }));
+  },
+
+  setNearbyRadiusNm: (radiusNm) =>
+    set({
+      nearbyRadiusNm: radiusNm,
+    }),
+
+  setNearbyAnchorMmsi: (mmsi) =>
+    set({
+      nearbyAnchorMmsi: mmsi,
+    }),
+
+  syncVesselsNearby: async (radiusNm, targetMmsi) => {
+    const current = get();
+    if (current.nearbyStatus.syncing) return;
+    const effectiveRadius = radiusNm ?? current.nearbyRadiusNm;
+    const selectedVesselId =
+      current.selectedEntity?.kind === 'vessel' ? current.selectedEntity.id : null;
+    const selectedVessel = selectedVesselId
+      ? current.vessels.find((v) => v.id === selectedVesselId)
+      : undefined;
+    const firstValidVessel = current.vessels.find((v) => v.mmsi && /^\d{9}$/.test(v.mmsi));
+    const resolvedMmsi =
+      (targetMmsi && /^\d{9}$/.test(targetMmsi) ? targetMmsi : null) ??
+      (current.nearbyAnchorMmsi && /^\d{9}$/.test(current.nearbyAnchorMmsi)
+        ? current.nearbyAnchorMmsi
+        : null) ??
+      (selectedVessel?.mmsi && /^\d{9}$/.test(selectedVessel.mmsi) ? selectedVessel.mmsi : null) ??
+      firstValidVessel?.mmsi ??
+      '419001421';
+
+    const anchorVessel = current.vessels.find((v) => v.mmsi === resolvedMmsi);
+    const anchorLat =
+      anchorVessel && typeof anchorVessel.lat === 'number' && Number.isFinite(anchorVessel.lat)
+        ? anchorVessel.lat
+        : current.shipfinder.portInfo.lat;
+    const anchorLon =
+      anchorVessel && typeof anchorVessel.lon === 'number' && Number.isFinite(anchorVessel.lon)
+        ? anchorVessel.lon
+        : current.shipfinder.portInfo.lon;
+
+    set({
+      nearbyRadiusNm: effectiveRadius,
+      nearbyAnchorMmsi: resolvedMmsi,
+      nearbyStatus: {
+        syncing: true,
+        message: `Scanning 10 NM around MMSI ${resolvedMmsi} (max 1 call)...`,
+        error: null,
+      },
+    });
+
+    const res = await syncVesselsNearbyOnce({
+      targetMmsi: resolvedMmsi,
+      anchorLat,
+      anchorLon,
+      radiusNm: effectiveRadius,
+    });
+
+    set((s) => ({
+      nearbyVessels: res.nearbyVessels,
+      nearbyMeta: res.nearbyMeta,
+      nearbyRadiusNm: effectiveRadius,
+      nearbyStatus: {
+        syncing: false,
+        message: res.statusMessage,
+        error: res.error,
+      },
+      shipfinder: {
+        ...s.shipfinder,
+        callsUsedSession: res.callsUsedSession,
+        callsUsedTotal: res.callsUsedTotal,
+        statusMessage: res.statusMessage,
+        lastError: res.error,
+      },
+      eventStream: [
+        {
+          id: `SF-NBY-${Date.now()}`,
+          time: formatClockTime(),
+          tag: 'DOCK',
+          message: res.statusMessage,
+        },
+        ...s.eventStream.slice(0, 9),
+      ],
+    }));
+  },
 }));

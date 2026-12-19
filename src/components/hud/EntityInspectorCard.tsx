@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Anchor, Box, EyeOff, Flame, Gauge, Navigation, Package, ShieldAlert, Ship, Train, Truck, X } from 'lucide-react';
-import { localToWorldXZ, usePortStore, type PipeProductFilter } from '../../store/usePortStore';
+import {
+  localToWorldXZ,
+  usePortStore,
+
+  type PipeProductFilter,
+} from '../../store/usePortStore';
 import { SUBSURFACE_PIPE_PRODUCTS } from '../three/UndergroundPipeXRay';
 import {
   tankFarmSim,
@@ -13,6 +18,7 @@ import {
   buildDeterministicContainerManifest,
   buildVesselContainerManifestList,
 } from '../../utils/containerManifest';
+import { haversineDistanceNm } from '../../services/shipfinderAdapter';
 import { TERMINAL_SPECS } from '../../utils/gisProjection';
 import { ALL_BASE_SECTIONS } from '../three/base/jnpaBaseSections';
 import { JNPT_MASTER_ZONES } from '../three/LandUseZones3D';
@@ -437,9 +443,9 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     const lp = liveTrainLocos.get(tr.id);
     const camPose = lp
       ? {
-          position: [lp.x + 26, lp.y + 18, lp.z + 28] as [number, number, number],
-          target: [lp.x - 4, 1.5, lp.z - 12] as [number, number, number],
-        }
+        position: [lp.x + 26, lp.y + 18, lp.z + 28] as [number, number, number],
+        target: [lp.x - 4, 1.5, lp.z - 12] as [number, number, number],
+      }
       : { position: [102, 24, 68] as [number, number, number], target: [70, 2, 14] as [number, number, number] };
 
     return (
@@ -554,11 +560,10 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
             type="button"
             disabled={tr.status === 'DEPARTING' || tr.status === 'ARRIVING' || tr.status === 'TRACK CLEAR'}
             onClick={() => state.dispatchTrain(tr.id, true)}
-            className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition ${
-              tr.status === 'DEPARTING' || tr.status === 'ARRIVING' || tr.status === 'TRACK CLEAR'
-                ? 'cursor-not-allowed bg-slate-800 text-slate-500'
-                : 'cursor-pointer bg-emerald-400 text-slate-950 hover:bg-emerald-300'
-            }`}
+            className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition ${tr.status === 'DEPARTING' || tr.status === 'ARRIVING' || tr.status === 'TRACK CLEAR'
+              ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+              : 'cursor-pointer bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+              }`}
           >
             🚂 Dispatch Train Now
           </button>
@@ -751,11 +756,10 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
               key={p.id}
               type="button"
               onClick={() => state.toggleTankPump(p.id)}
-              className={`cursor-pointer rounded border px-1.5 py-1 text-left text-[9.5px] transition ${
-                p.running
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                  : 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-white/10'
-              }`}
+              className={`cursor-pointer rounded border px-1.5 py-1 text-left text-[9.5px] transition ${p.running
+                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                : 'border-white/10 bg-slate-900/70 text-slate-400 hover:bg-white/10'
+                }`}
             >
               <div className="flex items-center justify-between font-bold">
                 <span>{p.code}</span>
@@ -796,11 +800,10 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
           <button
             type="button"
             onClick={() => state.toggleTankFarmEsd()}
-            className={`flex cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-bold ${
-              snap.esdActive
-                ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
-                : 'border-rose-400/60 bg-rose-500/25 text-rose-100 hover:bg-rose-500/40'
-            }`}
+            className={`flex cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-bold ${snap.esdActive
+              ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+              : 'border-rose-400/60 bg-rose-500/25 text-rose-100 hover:bg-rose-500/40'
+              }`}
           >
             <ShieldAlert className="h-3 w-3" />
             {snap.esdActive ? 'Reset ESD-1' : 'Trigger ESD-1'}
@@ -900,11 +903,10 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
                 key={tab}
                 type="button"
                 onClick={() => state.setPipeXRayFilter(tab)}
-                className={`cursor-pointer rounded px-1.5 py-0.5 font-mono-tech text-[9px] font-bold transition ${
-                  active
-                    ? 'border border-sky-400/80 bg-sky-500/30 text-sky-100'
-                    : 'border border-white/10 bg-slate-800/75 text-slate-400 hover:text-white'
-                }`}
+                className={`cursor-pointer rounded px-1.5 py-0.5 font-mono-tech text-[9px] font-bold transition ${active
+                  ? 'border border-sky-400/80 bg-sky-500/30 text-sky-100'
+                  : 'border border-white/10 bg-slate-800/75 text-slate-400 hover:text-white'
+                  }`}
               >
                 {tab}
               </button>
@@ -1176,11 +1178,10 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
           <button
             type="button"
             onClick={() => tankFarmSim.toggleTankerHold(tl.id)}
-            className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
-              tl.heldByOperator
-                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
-                : 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
-            }`}
+            className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${tl.heldByOperator
+              ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
+              : 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
+              }`}
           >
             {tl.heldByOperator ? 'Resume Tanker' : 'Hold Tanker'}
           </button>
@@ -1207,7 +1208,66 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
   let details: { label: string; value: string }[] = [];
   let flyPose: { position: [number, number, number]; target: [number, number, number] } | null = null;
 
-  if (sel.kind === 'dock') {
+
+
+
+  if (sel.kind === 'nearby' || sel.kind === 'search') {
+    const portInfo = state.shipfinder.portInfo;
+    const nearbyMatch = state.nearbyVessels.find((n) => n.mmsi === sel.mmsi);
+    const searchMatch =
+      state.searchResults.find((r) => r.mmsi === sel.mmsi) ??
+      Object.values(state.vesselSearchCache)
+        .flat()
+        .find((r) => r.mmsi === sel.mmsi);
+    const target = nearbyMatch ?? searchMatch;
+    if (!target) return null;
+
+    const distanceNm =
+      nearbyMatch?.distanceNm ??
+      haversineDistanceNm(portInfo.lat, portInfo.lon, target.lat, target.lon);
+    const flagDisplay = target.flag
+      ? `${target.flagCode ?? ''} · ${target.flag}`.replace(/^ · /, '')
+      : target.flagCode || 'Unknown';
+    const anchorLabel =
+      sel.kind === 'nearby' && state.nearbyMeta.anchorMmsi
+        ? `Anchor ${state.nearbyMeta.anchorMmsi}`
+        : portInfo.unlocode;
+
+    title = target.name;
+    subtitle = `${target.vesselType} · ${sel.kind === 'nearby' ? 'Nearby (10 NM)' : 'Search Result'}`;
+    details = [
+      { label: 'Flag State', value: flagDisplay },
+      {
+        label: 'MMSI / IMO',
+        value: target.imo ? `${target.mmsi} · IMO ${target.imo}` : target.mmsi,
+      },
+      { label: 'Call Sign', value: target.callSign || 'N/A' },
+      { label: `Dist (${anchorLabel})`, value: `${distanceNm.toFixed(1)} NM` },
+      { label: 'Lat / Lon', value: `${target.lat.toFixed(4)}, ${target.lon.toFixed(4)}` },
+      {
+        label: 'AIS SOG / COG',
+        value: `${target.sogKnots.toFixed(1)} kn · ${Math.round(target.cogDeg)}°`,
+      },
+      { label: 'Nav Status', value: target.navStatus },
+      {
+        label: 'Latest AIS',
+        value: target.lastAisTime ? target.lastAisTime.replace('T', ' ').slice(0, 19) : 'Cached',
+      },
+    ];
+    if (nearbyMatch?.loaM && nearbyMatch?.beamM) {
+      details.push({
+        label: 'LOA × Beam',
+        value: nearbyMatch.draftM
+          ? `${nearbyMatch.loaM}m × ${nearbyMatch.beamM}m · ${nearbyMatch.draftM}m`
+          : `${nearbyMatch.loaM}m × ${nearbyMatch.beamM}m`,
+      });
+    }
+    if (nearbyMatch?.destination || nearbyMatch?.destCode) {
+      const destVal = [nearbyMatch.destination, nearbyMatch.destCode].filter(Boolean).join(' · ');
+      details.push({ label: 'Destination', value: destVal });
+    }
+  } else if (sel.kind === 'dock') {
+
     const d = state.docks.find((item) => item.id === sel.id);
     if (!d) return null;
     const assigned = state.vessels.find((v) => v.id === d.assignedVesselId);
