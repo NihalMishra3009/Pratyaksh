@@ -1,0 +1,400 @@
+import json
+import os
+import re
+from typing import Any
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from groq import Groq
+
+from schemas import CopilotRequest, PortState
+
+load_dotenv()
+
+API_VERSION = "batch-v2"
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+FRONTEND_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "FRONTEND_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
+
+groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
+
+# Kept static and first in every call so Groq prompt caching kicks in.
+SYSTEM_PROMPT = (
+    "You are Pratyaksh, an autonomous AI Port Operations voice agent managing "
+    "the JNPA 3D digital twin. For ANY command that changes port controls, call "
+    "apply_port_commands ONCE and include EVERY requested action inside the "
+    "actions array — never stop after the first action. "
+    "Example: if the operator says 'Unlock STS-04, clear the surge, switch to "
+    "balanced mode, and dispatch TRAIN-02', put all 4 actions in the actions "
+    "array in one call. For status-only questions, reply briefly with no tool "
+    "call or an empty actions array. Reply in 1 to 2 short, plain spoken "
+    "sentences with no markdown, bullets, or emojis."
+)
+
+WHISPER_PROMPT = (
+    "Pratyaksh JNPA port command: STS-04, STS-03, DOCK-01, DOCK-02, "
+    "TRAIN-01, TRAIN-02, TRAIN-03, TRAIN-04, TRAIN-05, WH-01, TEU, ITV, "
+    "rail priority, balanced mode, vessel surge, maintenance lock, rebalance."
+)
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_port_commands",
+            "description": (
+                "Execute one or more port simulation actions in a single batch. "
+                "Include EVERY action requested by the operator inside actions."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "actions": {
+                        "type": "array",
+                        "description": "Ordered list of ALL simulation actions to execute.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string",
+                                    "enum": [
+                                        "set_sts04_lock",
+                                        "set_dispatch_mode",
+                                        "set_vessel_surge",
+                                        "dispatch_train",
+                                        "rebalance_port",
+                                    ],
+                                },
+                                "locked": {
+                                    "type": "boolean",
+                                    "description": "For set_sts04_lock: true to lock offline, false to unlock.",
+                                },
+                                "mode": {
+                                    "type": "string",
+                                    "enum": ["balanced", "rail_priority"],
+                                    "description": "For set_dispatch_mode.",
+                                },
+                                "active": {
+                                    "type": "boolean",
+                                    "description": "For set_vessel_surge: true to start surge, false to clear.",
+                                },
+                                "count": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 4,
+                                    "description": "For set_vessel_surge: extra ships (default 2).",
+                                },
+                                "train_id": {
+                                    "type": "string",
+                                    "enum": [
+                                        "TRAIN-01",
+                                        "TRAIN-02",
+                                        "TRAIN-03",
+                                        "TRAIN-04",
+                                        "TRAIN-05",
+                                    ],
+                                    "description": "For dispatch_train.",
+                                },
+                                "reason": {
+                                    "type": "string",
+                                    "description": "For rebalance_port: short reason for rebalancing.",
+                                },
+                            },
+                            "required": ["name"],
+                        },
+                    },
+                    "reply": {
+                        "type": "string",
+                        "description": "1 to 2 short plain spoken sentences confirming all actions taken.",
+                    },
+                },
+                "required": ["actions", "reply"],
+            },
+        },
+    }
+]
+
+VALID_TRAINS = {"TRAIN-01", "TRAIN-02", "TRAIN-03", "TRAIN-04", "TRAIN-05"}
+
+app = FastAPI(title="Pratyaksh AI Port Copilot API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=FRONTEND_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _sanitize_action(name: str, raw_args: dict[str, Any]) -> dict[str, Any] | None:
+    if name == "set_sts04_lock":
+        return {"name": name, "args": {"locked": bool(raw_args.get("locked", True))}}
+
+    if name == "set_dispatch_mode":
+        mode = str(raw_args.get("mode", "")).strip()
+        if mode in {"balanced", "rail_priority"}:
+            return {"name": name, "args": {"mode": mode}}
+        return None
+
+    if name == "set_vessel_surge":
+        active = bool(raw_args.get("active", True))
+        try:
+            count = int(raw_args.get("count", 2))
+        except (TypeError, ValueError):
+            count = 2
+        count = max(1, min(4, count))
+        return {"name": name, "args": {"active": active, "count": count}}
+
+    if name == "dispatch_train":
+        train_id = str(raw_args.get("train_id", "")).upper().strip()
+        if train_id in VALID_TRAINS:
+            return {"name": name, "args": {"train_id": train_id}}
+        return None
+
+    if name == "rebalance_port":
+        reason = str(raw_args.get("reason", "Operator request")).strip()[:120]
+        return {"name": name, "args": {"reason": reason}}
+
+    return None
+
+
+def _summarize_actions(actions: list[dict[str, Any]]) -> str:
+    phrases: list[str] = []
+    for action in actions:
+        name = action["name"]
+        args = action["args"]
+        if name == "set_sts04_lock":
+            phrases.append(
+                "locked STS-04 for maintenance"
+                if args["locked"]
+                else "unlocked STS-04 back into service"
+            )
+        elif name == "set_dispatch_mode":
+            phrases.append(
+                "switched dispatch to rail priority"
+                if args["mode"] == "rail_priority"
+                else "restored balanced dispatch mode"
+            )
+        elif name == "set_vessel_surge":
+            phrases.append(
+                f"activated vessel surge with {args['count']} incoming ships"
+                if args["active"]
+                else "cleared the vessel surge"
+            )
+        elif name == "dispatch_train":
+            phrases.append(f"dispatched {args['train_id']}")
+        elif name == "rebalance_port":
+            phrases.append("rebalanced docks, cranes, and fleet assignments")
+
+    if not phrases:
+        return "Standing by. No port control changes were needed."
+    if len(phrases) == 1:
+        joined = phrases[0]
+    elif len(phrases) == 2:
+        joined = f"{phrases[0]} and {phrases[1]}"
+    else:
+        joined = f"{', '.join(phrases[:-1])}, and {phrases[-1]}"
+    return f"Done. I {joined}."
+
+
+def _keyword_fallback(prompt: str, state: PortState) -> dict[str, Any]:
+    text = prompt.lower().strip()
+    actions: list[dict[str, Any]] = []
+
+    if any(k in text for k in ("unlock sts", "restore sts", "sts-04 on", "sts 04 on", "release lock", "crane online")):
+        actions.append({"name": "set_sts04_lock", "args": {"locked": False}})
+    elif any(k in text for k in ("sts-04", "sts 04", "maintenance", "crane lock", "crane down", "crane outage", "lock crane")):
+        actions.append({"name": "set_sts04_lock", "args": {"locked": True}})
+
+    if any(k in text for k in ("balanced", "normal mode", "rail off", "disable rail", "stop rail", "road priority")):
+        actions.append({"name": "set_dispatch_mode", "args": {"mode": "balanced"}})
+    elif "rail" in text and ("priority" in text or "mode" in text or "switch" in text or "shift" in text):
+        actions.append({"name": "set_dispatch_mode", "args": {"mode": "rail_priority"}})
+
+    if any(k in text for k in ("stop surge", "clear surge", "disable surge", "surge off", "remove surge", "cancel surge")):
+        actions.append({"name": "set_vessel_surge", "args": {"active": False, "count": 2}})
+    elif any(k in text for k in ("surge", "ships arrived", "extra ship", "spawn ship", "late ship", "add ship")):
+        m = re.search(r"\b([1-4])\s+(?:more\s+|extra\s+|new\s+|late\s+)?ships?\b", text)
+        count = int(m.group(1)) if m else 2
+        actions.append({"name": "set_vessel_surge", "args": {"active": True, "count": count}})
+
+    train_match = re.search(r"\btrain[\s\-]*0?([1-5])\b", text)
+    if train_match and any(k in text for k in ("dispatch", "send", "depart", "clear", "launch")):
+        actions.append(
+            {"name": "dispatch_train", "args": {"train_id": f"TRAIN-0{train_match.group(1)}"}}
+        )
+
+    if any(k in text for k in ("rebalance", "optimize", "balance")):
+        actions.append({"name": "rebalance_port", "args": {"reason": prompt[:80]}})
+
+    if actions:
+        return {
+            "reply": f"Offline backup active. {_summarize_actions(actions)}",
+            "actions": actions,
+            "source": "fallback",
+            "api_version": API_VERSION,
+        }
+
+    rail_loaded = sum(t.teu_loaded for t in state.trains)
+    rail_cap = sum(t.teu_capacity for t in state.trains) or 80
+    lock_note = "STS-04 is locked" if state.sts04_locked else "all scheduled cranes are active"
+    return {
+        "reply": (
+            f"Currently tracking {state.active_ships} ships with {lock_note}, "
+            f"{rail_loaded} of {rail_cap} rail TEU loaded, and "
+            f"{state.open_yard_free_pct:.0f} percent open yard free."
+        ),
+        "actions": [],
+        "source": "fallback",
+        "api_version": API_VERSION,
+    }
+
+
+def _run_copilot(prompt: str, state: PortState) -> dict[str, Any]:
+    if not groq_client:
+        return _keyword_fallback(prompt, state)
+
+    try:
+        completion = groq_client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Current port state JSON: {json.dumps(state.model_dump())}\n"
+                        f"Operator command: {prompt}"
+                    ),
+                },
+            ],
+            tools=TOOLS,
+            tool_choice="auto",
+            reasoning_effort="low",
+            temperature=0.2,
+        )
+
+        msg = completion.choices[0].message
+        print(f"[Copilot {API_VERSION}] raw content={msg.content!r} tool_calls={msg.tool_calls!r}")
+
+        actions: list[dict[str, Any]] = []
+        reply = (msg.content or "").strip()
+
+        for tc in msg.tool_calls or []:
+            try:
+                parsed_args = json.loads(tc.function.arguments or "{}")
+            except json.JSONDecodeError:
+                parsed_args = {}
+
+            if tc.function.name == "apply_port_commands":
+                raw_actions = parsed_args.get("actions", [])
+                if isinstance(raw_actions, list):
+                    for item in raw_actions:
+                        if isinstance(item, dict):
+                            sanitized = _sanitize_action(
+                                str(item.get("name", "")).strip(), item
+                            )
+                            if sanitized:
+                                actions.append(sanitized)
+                tool_reply = str(parsed_args.get("reply", "")).strip()
+                if tool_reply and not reply:
+                    reply = tool_reply
+            else:
+                sanitized = _sanitize_action(tc.function.name, parsed_args)
+                if sanitized:
+                    actions.append(sanitized)
+
+        if not reply:
+            reply = _summarize_actions(actions)
+
+        return {
+            "reply": reply,
+            "actions": actions,
+            "source": "groq",
+            "api_version": API_VERSION,
+        }
+
+    except Exception as exc:
+        print(f"[Copilot {API_VERSION}] Groq error, falling back to keywords: {exc}")
+        return _keyword_fallback(prompt, state)
+
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "model": GROQ_MODEL,
+        "groq_configured": groq_client is not None,
+        "allowed_origins": FRONTEND_ORIGINS,
+        "api_version": API_VERSION,
+    }
+
+
+@app.post("/api/state-check")
+def state_check(state: PortState):
+    rail_loaded = sum(t.teu_loaded for t in state.trains)
+    rail_capacity = sum(t.teu_capacity for t in state.trains)
+    return {
+        "accepted": True,
+        "active_ships": state.active_ships,
+        "sts04_locked": state.sts04_locked,
+        "dispatch_mode": state.dispatch_mode,
+        "rail_summary": f"{rail_loaded}/{rail_capacity} TEU",
+    }
+
+
+@app.post("/api/copilot")
+def copilot(req: CopilotRequest):
+    return _run_copilot(req.prompt, req.port_state)
+
+
+@app.post("/api/voice-command")
+async def voice_command(
+    audio: UploadFile = File(...),
+    port_state: str = Form(...),
+):
+    try:
+        state_obj = PortState.model_validate(json.loads(port_state))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid port_state JSON: {exc}")
+
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio upload.")
+
+    if not groq_client:
+        raise HTTPException(
+            status_code=503,
+            detail="GROQ_API_KEY is not configured for Whisper transcription.",
+        )
+
+    try:
+        transcription = groq_client.audio.transcriptions.create(
+            file=(audio.filename or "command.webm", audio_bytes),
+            model="whisper-large-v3-turbo",
+            prompt=WHISPER_PROMPT,
+            language="en",
+        )
+        transcript = (transcription.text or "").strip()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Whisper transcription failed: {exc}")
+
+    if not transcript:
+        return {
+            "transcript": "",
+            "reply": "I did not catch that command. Please try again.",
+            "actions": [],
+            "source": "whisper",
+            "api_version": API_VERSION,
+        }
+
+    result = _run_copilot(transcript, state_obj)
+    return {"transcript": transcript, **result}
