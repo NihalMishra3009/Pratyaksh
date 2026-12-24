@@ -1,3 +1,4 @@
+import { VoiceCopilot } from './components/VoiceCopilot';
 import { PortScene3D } from './components/three/PortScene3D';
 import { TopCommandBar } from './components/hud/TopCommandBar';
 import { ViewportToolbar } from './components/hud/ViewportToolbar';
@@ -33,6 +34,7 @@ export function App() {
       <IndiaMapOverlay />
       <CompareModal />
       <ShipHoverTooltip />
+      <VoiceCopilot />
     </div>
   );
 }

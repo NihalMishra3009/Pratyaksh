@@ -1649,7 +1649,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       vessels: [...s.vessels, newVessel],
       eventStream: [
         {
-          id: `SP-${Date.now()}`,
+          id: `SP-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           time: formatClockTime(),
           tag: 'DOCK',
           message: `Spawned ${name} (${sizeClass}, ${cargoCategory}) approaching from Arabian Sea.`,
