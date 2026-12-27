@@ -19,9 +19,9 @@ function ToggleRow({
     <button
       type="button"
       onClick={onToggle}
-      className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-slate-800/55 px-2 py-1 text-left transition hover:border-white/20"
+      className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] px-2 py-1 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:border-[rgba(148,197,235,0.32)] hover:bg-[rgba(16,36,60,0.48)]"
     >
-      <span className="text-[10px] font-medium text-slate-200">{label}</span>
+      <span className="text-[10px] font-medium text-slate-100">{label}</span>
       <span
         className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
           checked ? (accent === 'amber' ? 'bg-amber-400' : 'bg-cyan-400') : 'bg-slate-600'
@@ -84,7 +84,7 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
           : 'pointer-events-auto translate-x-0 opacity-100'
       }`}
     >
-      <section className="rounded-xl border border-white/15 bg-slate-900/74 p-2 text-slate-100 shadow-xl backdrop-blur-md">
+      <section className="hud-glass-text rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
         <div className="mb-1.5 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
             <Warehouse className="h-3.5 w-3.5" />
@@ -95,7 +95,7 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
 
         <div
           onClick={() => setSelectedEntity({ kind: 'block', id: 'BLOCK-B' })}
-          className="mb-1.5 cursor-pointer rounded-lg border border-cyan-400/25 bg-cyan-500/10 px-2 py-1.5 transition hover:border-cyan-400/50"
+          className="mb-1.5 cursor-pointer rounded-lg border border-[rgba(125,211,252,0.22)] bg-[rgba(10,24,42,0.34)] px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] transition hover:border-cyan-300/50 hover:bg-[rgba(16,38,64,0.48)]"
         >
           <div className="flex items-center justify-between text-[10px]">
             <span className="font-bold text-white">Yard & BMCT Blocks ({blocks.length})</span>
@@ -103,11 +103,11 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
               {yardFree} free ({yardFreePct}%)
             </span>
           </div>
-          <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8.5px] text-slate-300">
+          <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8.5px] text-slate-200">
             <span>Occ {yardOccupied} · Res {yardReserved} · Max {yardTotal}</span>
             <span>{yardFullPct}% Full</span>
           </div>
-          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-900/75">
             <div
               className="h-full rounded-full bg-cyan-400 transition-all duration-500"
               style={{ width: `${yardFullPct}%` }}
@@ -138,11 +138,11 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
                       target: [b.xCenter, 2, b.zCenter],
                     });
                   }}
-                  className="cursor-pointer rounded border border-white/10 bg-slate-900/75 px-1 py-0.5 text-center transition hover:border-cyan-400/60"
+                  className="cursor-pointer rounded border border-[rgba(148,197,235,0.16)] bg-[rgba(8,18,32,0.34)] px-1 py-0.5 text-center transition hover:border-cyan-400/60 hover:bg-[rgba(16,38,64,0.55)]"
                 >
-                  <div className="truncate text-[7.5px] font-bold text-slate-200">{shortId}</div>
+                  <div className="truncate text-[7.5px] font-bold text-slate-100">{shortId}</div>
                   <div className="font-mono-tech text-[8px] font-semibold text-cyan-300">{bFree}f</div>
-                  <div className="mt-0.5 h-0.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="mt-0.5 h-0.5 w-full overflow-hidden rounded-full bg-slate-900/75">
                     <div
                       className={`h-full ${pct >= 85 ? 'bg-amber-400' : 'bg-cyan-400'}`}
                       style={{ width: `${pct}%` }}
@@ -172,7 +172,7 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
                     target: [wh.xCenter - 1.0, 1.6, wh.zCenter],
                   });
                 }}
-                className="w-full cursor-pointer rounded-lg border border-white/10 bg-slate-800/55 px-2 py-1 text-left transition hover:border-white/25"
+                className="w-full cursor-pointer rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] px-2 py-1 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:border-[rgba(148,197,235,0.36)] hover:bg-[rgba(16,36,60,0.50)]"
               >
                 <div className="flex items-center justify-between text-[9.5px] leading-tight">
                   <span className="font-bold text-white">{wh.id}</span>
@@ -180,13 +180,13 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
                     {free} TEU free ({freePct}%)
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[8.5px] leading-tight text-slate-300">
+                <div className="flex items-center justify-between text-[8.5px] leading-tight text-slate-200">
                   <span>{wh.overflowTo ? `Overflow → ${wh.overflowTo}` : wh.cargoCategory}</span>
-                  <span className="font-mono-tech text-slate-400">
+                  <span className="font-mono-tech text-slate-300">
                     {wh.occupied}{res > 0 ? `+${res}r` : ''}/{wh.totalCapacity} ({occPct}%)
                   </span>
                 </div>
-                <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-900">
+                <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-900/75">
                   <div
                     className="h-full rounded-full transition-all duration-500"
                     style={{ width: `${occPct}%`, backgroundColor: occPct >= 85 ? '#f59e0b' : wh.color }}
@@ -197,7 +197,7 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
           })}
         </div>
 
-        <div className="mt-1.5 rounded-lg border border-emerald-400/25 bg-emerald-500/10 p-1.5">
+        <div className="mt-1.5 rounded-lg border border-emerald-400/25 bg-[rgba(10,26,34,0.32)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
           <div className="mb-1 flex items-center justify-between text-[10px]">
             <span className="flex items-center gap-1 font-bold text-white">
               <Train className="h-3.5 w-3.5 text-emerald-300" />
@@ -223,22 +223,22 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
                       : '#22d3ee';
               const badgeCls =
                 tr.status === 'DEPARTING'
-                  ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                  ? 'border-emerald-400/45 bg-emerald-500/25 text-emerald-100'
                   : tr.status === 'TRACK CLEAR'
-                    ? 'border-slate-400/35 bg-slate-700/40 text-slate-300'
+                    ? 'border-slate-400/35 bg-slate-700/45 text-slate-200'
                     : tr.status === 'NEAR FULL'
-                      ? 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                      ? 'border-amber-400/45 bg-amber-500/25 text-amber-100'
                       : tr.status === 'ARRIVING'
-                        ? 'border-cyan-400/40 bg-cyan-500/20 text-cyan-200'
-                        : 'border-sky-400/40 bg-sky-500/20 text-sky-200';
+                        ? 'border-cyan-400/45 bg-cyan-500/25 text-cyan-100'
+                        : 'border-sky-400/45 bg-sky-500/25 text-sky-100';
 
               return (
                 <div
                   key={tr.id}
                   className={`rounded-md border p-1 transition ${
                     isSel
-                      ? 'border-cyan-400/60 bg-cyan-500/20'
-                      : 'border-white/10 bg-slate-900/75 hover:border-white/25'
+                      ? 'border-cyan-400/70 bg-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+                      : 'border-[rgba(148,197,235,0.16)] bg-[rgba(8,18,32,0.34)] hover:border-[rgba(148,197,235,0.36)] hover:bg-[rgba(16,36,60,0.50)]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -260,10 +260,10 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
                     >
                       <div className="flex items-center gap-1">
                         <span className="text-[9.5px] font-bold text-white">{tr.id}</span>
-                        <span className="truncate text-[8.5px] text-slate-300">· {tr.destination}</span>
+                        <span className="truncate text-[8.5px] text-slate-200">· {tr.destination}</span>
                       </div>
                       <div className="flex items-center gap-1.5 font-mono-tech text-[8.5px]">
-                        <span className="text-slate-300">
+                        <span className="text-slate-200">
                           {tr.loadedCount}/{tr.totalWagons} TEU
                         </span>
                         <span className="font-bold text-emerald-300">{free} Free</span>
@@ -277,16 +277,16 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
                       type="button"
                       disabled={tr.status === 'DEPARTING' || tr.status === 'ARRIVING' || tr.status === 'TRACK CLEAR'}
                       onClick={() => dispatchTrain(tr.id, true)}
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-bold transition ${
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-bold transition [text-shadow:none] ${
                         tr.status === 'DEPARTING' || tr.status === 'ARRIVING' || tr.status === 'TRACK CLEAR'
-                          ? 'cursor-not-allowed bg-slate-800 text-slate-500'
-                          : 'cursor-pointer bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                          ? 'cursor-not-allowed bg-slate-800/75 text-slate-400'
+                          : 'cursor-pointer bg-emerald-400/90 text-slate-950 hover:bg-emerald-300'
                       }`}
                     >
                       Dispatch
                     </button>
                   </div>
-                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-950">
+                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-900/75">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{ width: `${pct}%`, backgroundColor: barColor }}
@@ -299,7 +299,7 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
         </div>
       </section>
 
-      <section className="rounded-xl border border-white/15 bg-slate-900/74 p-2 text-slate-100 shadow-xl backdrop-blur-md">
+      <section className="hud-glass-text rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
         <div className="mb-1 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
             <Sliders className="h-3.5 w-3.5" />

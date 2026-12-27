@@ -2887,9 +2887,9 @@ function seamlessFbm(nx: number, ny: number, basePeriod: number, octaves = 3, se
   return sum / Math.max(norm, 1e-6);
 }
 
-/** Seamless 512x512 Sahyadri basalt/strata + soil detail PBR set for distant hills & ridges */
+/** Seamless 512x512 Sahyadri basalt/strata + clean rock ledge PBR set for distant hills & ridges */
 export function getSahyadriMountainTextures(): PbrTextureSet {
-  const key = 'sahyadri-mountain-pbr-512';
+  const key = 'sahyadri-mountain-pbr-512-v3';
   const cached = pbrSetCache.get(key);
   if (cached) return cached;
 
@@ -2917,21 +2917,47 @@ export function getSahyadriMountainTextures(): PbrTextureSet {
     const ny = py / s;
     for (let px = 0; px < s; px++) {
       const nx = px / s;
-      // Soft multi-octave FBM + gentle Deccan basalt trap bedding bands (calm at horizon distance)
-      const fbm = seamlessFbm(nx, ny, 6, 4, 2.1);
-      const fine = seamlessFbm(nx + 0.37, ny + 0.19, 18, 2, 11.7);
-      const strataPhase = (ny * 6.0 + fbm * 0.85) * Math.PI * 2.0;
-      const strata = 0.5 + 0.5 * Math.sin(strataPhase);
+      const macro = seamlessFbm(nx, ny, 5, 3, 2.1);
+      const midCrag = seamlessFbm(nx + 0.17, ny + 0.43, 12, 2, 7.9);
+      const screeN = seamlessNoise2(nx * 24, ny * 24, 24, 19.3);
+      const cragRidge = 1.0 - Math.abs(screeN * 2.0 - 1.0);
 
-      // Neutral high-value albedo so vertex colors splat cleanly without darkening ridges into mud
-      const lum = Math.round(196 + fbm * 36 + (strata - 0.5) * 18 + (fine - 0.5) * 14);
-      const r = Math.min(255, Math.max(168, lum + Math.round((strata - 0.5) * 8)));
-      const g = Math.min(255, Math.max(166, lum));
-      const b = Math.min(255, Math.max(160, lum - Math.round((strata - 0.5) * 6)));
+      // Clean Deccan trap horizontal basalt bedding + restrained vertical jointing (zero sandy speckle)
+      const strataPos = ny * 7.0 + (macro - 0.5) * 0.65 + (midCrag - 0.5) * 0.14;
+      const bedFrac = strataPos - Math.floor(strataPos);
+      const ledgeGroove = bedFrac < 0.13 ? 1.0 - bedFrac / 0.13 : 0.0;
+      const ledgeLip = bedFrac >= 0.13 && bedFrac < 0.34 ? 1.0 - (bedFrac - 0.13) / 0.21 : 0.0;
 
-      // Mild rocky relief for bump & matte roughness (0.88..0.96 -> 224..245)
-      const bv = Math.min(220, Math.max(60, Math.round(112 + fbm * 42 + strata * 26 + (fine - 0.5) * 28)));
-      const rv = Math.min(246, Math.max(224, Math.round(228 + fbm * 14 + (1.0 - strata) * 5)));
+      const vJointNoise = seamlessNoise2((nx + (macro - 0.5) * 0.05) * 16, ny * 6, 16, 13.1);
+      const vCrack = Math.pow(1.0 - Math.abs(vJointNoise * 2.0 - 1.0), 3.2);
+
+      // Calm neutral slate-grey albedo (166..238) with zero warm sandy/khaki tint
+      const baseLum =
+        198 +
+        (macro - 0.5) * 22 +
+        (midCrag - 0.5) * 16 +
+        (cragRidge - 0.5) * 8 +
+        ledgeLip * 16 -
+        ledgeGroove * 24 -
+        vCrack * 14;
+      const lum = Math.min(242, Math.max(164, Math.round(baseLum)));
+      const r = lum;
+      const g = lum;
+      const b = Math.min(244, lum + 2);
+
+      // Cleaner horizontal rock-ledge relief without grainy high-frequency static
+      const bumpVal =
+        128 +
+        (midCrag - 0.5) * 34 +
+        (cragRidge - 0.5) * 16 +
+        ledgeLip * 38 -
+        ledgeGroove * 52 -
+        vCrack * 32;
+      const bv = Math.min(228, Math.max(64, Math.round(bumpVal)));
+
+      // Matte high roughness: 0.89..0.98 (227..250)
+      const roughVal = 236 + ledgeGroove * 10 + vCrack * 8 - ledgeLip * 8;
+      const rv = Math.min(250, Math.max(227, Math.round(roughVal)));
 
       const idx = (py * s + px) * 4;
       colImg.data[idx] = r;
