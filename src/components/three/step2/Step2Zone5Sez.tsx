@@ -1,18 +1,26 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { usePortStore } from '../../../store/usePortStore';
 import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
 import { SEZ_EXPORT_BLOCK_SPECS } from '../../../simulation/containerLedger';
 import { truckAgents } from '../../../simulation/truckController';
-import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
+import {
+  buildMergedGeometry,
+  createGroundedTrunkGeo,
+  createVolumetricCanopyGeo,
+  type GeometryPart,
+} from '../../../utils/geoHelpers';
 import { NO_OP_RAYCAST } from '../sharedAssets';
 import { attachWindSwayShader } from '../../../utils/windShader';
 import {
   getContainerSlotOutlineTexture,
+  getFoliageCanopyPbrTextures,
+  getGroveGroundShadowTexture,
   getQuayConcreteTextures,
   getSezBayHeaderTexture,
   getSolarPanelTexture,
+  getTreeBarkPbrTextures,
   getWarehouseFacadeTextures,
   getWarehouseRoofTextures,
   getZone5SezSignTexture,
@@ -20,24 +28,6 @@ import {
 
 const _dummy = new THREE.Object3D();
 const _col = new THREE.Color();
-
-function buildMultiLobeCrownGeometry(): THREE.BufferGeometry {
-  const lobes: Array<[number, number, number, number, number, number]> = [
-    [0, 1.55, 0, 0.92, 0.72, 0.92],
-    [-0.54, 1.38, 0.34, 0.64, 0.54, 0.64],
-    [0.56, 1.42, -0.28, 0.62, 0.52, 0.62],
-    [0.16, 1.95, 0.22, 0.58, 0.50, 0.58],
-  ];
-  const parts: GeometryPart[] = [];
-  for (const [x, y, z, sx, sy, sz] of lobes) {
-    const g = new THREE.DodecahedronGeometry(0.65, 0);
-    g.scale(sx, sy, sz);
-    parts.push({ geo: g, pos: [x, y, z] });
-  }
-  const merged = buildMergedGeometry(parts);
-  parts.forEach((p) => p.geo.dispose());
-  return merged;
-}
 
 function buildCurvedPalmTrunkGeo(): THREE.BufferGeometry {
   const pts = [
@@ -133,6 +123,9 @@ export function Step2Zone5Sez() {
   const setSelectedEntity = usePortStore((s) => s.setSelectedEntity);
   const flyToPose = usePortStore((s) => s.flyToPose);
 
+  const foliagePbr = useMemo(() => getFoliageCanopyPbrTextures(), []);
+  const barkPbr = useMemo(() => getTreeBarkPbrTextures(), []);
+  const groveShadowTex = useMemo(() => getGroveGroundShadowTexture(), []);
   const concretePbr = useMemo(() => getQuayConcreteTextures(false), []);
   const yardPbr = useMemo(() => getQuayConcreteTextures(true), []);
   const sidingPbr = useMemo(() => getWarehouseFacadeTextures(), []);
@@ -205,6 +198,9 @@ export function Step2Zone5Sez() {
     forkliftGeos,
     carGeos,
     crownGeo,
+    shrubGeo,
+    treeTrunkGeo,
+    groveShadowGeo,
     palmTrunkGeo,
     palmCrownGeo,
   } = useMemo(() => {
@@ -510,17 +506,33 @@ export function Step2Zone5Sez() {
     for (let x = 192; x <= 216; x += 3.8) fPosts.push([x, -67.5]);
     for (let x = 162; x <= 216; x += 4.2) fPosts.push([x, -10.5]);
 
-    // Dense Multi-Tier Miyawaki Belt + Coconut Palms + Shrubs
-    const mTrees: Array<{ x: number; z: number; s: number; rot: number; c: number }> = [];
+    // Dense Multi-Tier Miyawaki Belt + Coconut Palms + Shrubs (varied 0.68x-1.46x scale + tilt)
+    const mTrees: Array<{ x: number; z: number; s: number; rot: number; tiltX: number; tiltZ: number; c: number }> = [];
+    let mtIdx = 0;
+    const addSezTree = (x: number, z: number, cSeed: number) => {
+      mtIdx++;
+      const sHash = Math.abs(Math.sin(mtIdx * 12.9898 + z * 78.233)) % 1;
+      const tHashA = (Math.abs(Math.sin(mtIdx * 45.164)) % 1) - 0.5;
+      const tHashB = (Math.abs(Math.sin(mtIdx * 93.989)) % 1) - 0.5;
+      mTrees.push({
+        x,
+        z,
+        s: 0.68 + sHash * 0.72,
+        rot: z * 1.1 + x * 0.4,
+        tiltX: tHashA * 0.12,
+        tiltZ: tHashB * 0.12,
+        c: cSeed,
+      });
+    };
     for (let z = -65.5; z <= -20.5; z += 2.35) {
-      mTrees.push({ x: 156.6, z, s: 0.92 + ((Math.abs(z) * 7) % 5) * 0.08, rot: z * 1.1, c: 0 });
-      mTrees.push({ x: 158.1, z: z + 0.9, s: 0.78 + ((Math.abs(z) * 3) % 4) * 0.07, rot: z * 0.7, c: 1 });
+      addSezTree(156.6, z, 0);
+      addSezTree(158.1, z + 0.9, 1);
     }
     for (let x = 160.0; x <= 214.0; x += 3.4) {
-      if (Math.abs(x - 187.5) > 4.2) mTrees.push({ x, z: -66.0, s: 0.85, rot: x * 0.8, c: 2 });
+      if (Math.abs(x - 187.5) > 4.2) addSezTree(x, -66.0, 2);
     }
     for (let z = -63.0; z <= -13.5; z += 4.0) {
-      mTrees.push({ x: 215.9, z, s: 0.86, rot: z * 1.3, c: 1 });
+      addSezTree(215.9, z, 1);
     }
 
     const palms: Array<{ x: number; z: number; rot: number; s: number }> = [
@@ -685,7 +697,14 @@ export function Step2Zone5Sez() {
       rsSpreaderGeo,
       forkliftGeos: buildForkliftParts(),
       carGeos: buildParkedCarGeo(),
-      crownGeo: buildMultiLobeCrownGeometry(),
+      crownGeo: createVolumetricCanopyGeo('banyan'),
+      shrubGeo: createVolumetricCanopyGeo('shrub'),
+      treeTrunkGeo: createGroundedTrunkGeo(0.08, 0.14, 1.65),
+      groveShadowGeo: (() => {
+        const g = new THREE.PlaneGeometry(2.4, 2.4);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      })(),
       palmTrunkGeo: buildCurvedPalmTrunkGeo(),
       palmCrownGeo: buildPalmFrondsCrownGeo(),
     };
@@ -694,6 +713,7 @@ export function Step2Zone5Sez() {
   const fenceRef = useRef<THREE.InstancedMesh>(null);
   const treeCanopyRef = useRef<THREE.InstancedMesh>(null);
   const treeTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const groveShadowRef = useRef<THREE.InstancedMesh>(null);
   const palmTrunkRef = useRef<THREE.InstancedMesh>(null);
   const palmCrownRef = useRef<THREE.InstancedMesh>(null);
   const shrubRef = useRef<THREE.InstancedMesh>(null);
@@ -725,12 +745,12 @@ export function Step2Zone5Sez() {
       fenceRef.current.matrixAutoUpdate = false;
     }
 
-    const palette = ['#2d6a3e', '#3c8d40', '#52a34a', '#4f9c46'];
+    const palette = ['#2e5d34', '#3d6f3a', '#4e7d41', '#607b42', '#366236'];
     if (treeCanopyRef.current && treeTrunkRef.current) {
       miyawakiTrees.forEach((t, i) => {
-        _dummy.position.set(t.x, 0.56, t.z);
-        _dummy.rotation.set(0, t.rot, 0);
-        _dummy.scale.setScalar(t.s);
+        _dummy.position.set(t.x, 0.50, t.z);
+        _dummy.rotation.set(t.tiltX, t.rot, t.tiltZ);
+        _dummy.scale.set(t.s * 0.92, t.s, t.s * 0.92);
         _dummy.updateMatrix();
         treeCanopyRef.current!.setMatrixAt(i, _dummy.matrix);
         treeTrunkRef.current!.setMatrixAt(i, _dummy.matrix);
@@ -742,6 +762,18 @@ export function Step2Zone5Sez() {
       treeCanopyRef.current.matrixAutoUpdate = false;
       treeTrunkRef.current.instanceMatrix.needsUpdate = true;
       treeTrunkRef.current.matrixAutoUpdate = false;
+    }
+
+    if (groveShadowRef.current) {
+      miyawakiTrees.forEach((t, i) => {
+        _dummy.position.set(t.x, 0.562, t.z);
+        _dummy.rotation.set(0, t.rot, 0);
+        _dummy.scale.set(t.s, 1, t.s);
+        _dummy.updateMatrix();
+        groveShadowRef.current!.setMatrixAt(i, _dummy.matrix);
+      });
+      groveShadowRef.current.instanceMatrix.needsUpdate = true;
+      groveShadowRef.current.matrixAutoUpdate = false;
     }
 
     if (palmTrunkRef.current && palmCrownRef.current) {
@@ -761,12 +793,12 @@ export function Step2Zone5Sez() {
 
     if (shrubRef.current) {
       shrubSpots.forEach((s, i) => {
-        _dummy.position.set(s.x, 0.72, s.z);
+        _dummy.position.set(s.x, 0.50, s.z);
         _dummy.rotation.set(0, i * 1.1, 0);
-        _dummy.scale.set(s.s, s.s * 0.75, s.s);
+        _dummy.scale.set(s.s * 0.85, s.s * 0.72, s.s * 0.85);
         _dummy.updateMatrix();
         shrubRef.current!.setMatrixAt(i, _dummy.matrix);
-        _col.set(s.flower ? '#ec4899' : '#4a9846');
+        _col.set(s.flower ? '#d9488f' : '#3d743a');
         shrubRef.current!.setColorAt(i, _col);
       });
       shrubRef.current.instanceMatrix.needsUpdate = true;
@@ -843,17 +875,105 @@ export function Step2Zone5Sez() {
   );
 
   const { treeCanopyMat, palmCrownMat, shrubMat } = useMemo(() => {
-    const canopyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86 });
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: foliagePbr.map,
+      bumpMap: foliagePbr.bumpMap,
+      bumpScale: 0.045,
+      roughnessMap: foliagePbr.roughnessMap,
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0,
+      side: THREE.FrontSide,
+    });
     attachWindSwayShader(canopyMat, windUniforms, 0.085, 1.05, 1.65, 'z5_tree');
 
     const pCrownMat = new THREE.MeshStandardMaterial({ color: '#3c8d40', roughness: 0.78 });
     attachWindSwayShader(pCrownMat, windUniforms, 0.12, 2.7, 1.25, 'z5_palm');
 
-    const sMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88 });
+    const sMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: foliagePbr.map,
+      bumpMap: foliagePbr.bumpMap,
+      bumpScale: 0.035,
+      roughnessMap: foliagePbr.roughnessMap,
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0,
+      side: THREE.FrontSide,
+    });
     attachWindSwayShader(sMat, windUniforms, 0.045, 0.1, 0.9, 'z5_shrub');
 
     return { treeCanopyMat: canopyMat, palmCrownMat: pCrownMat, shrubMat: sMat };
-  }, [windUniforms]);
+  }, [foliagePbr, windUniforms]);
+
+  useEffect(() => {
+    return () => {
+      shedWallsGeo.dispose();
+      shedDadoGeo.dispose();
+      shedRoofGeo.dispose();
+      canopyDeckGeo.dispose();
+      solarGeo.dispose();
+      glassGeo.dispose();
+      hardwareDarkGeo.dispose();
+      yellowHardwareGeo.dispose();
+      greenHardwareGeo.dispose();
+      redHardwareGeo.dispose();
+      gateStructureGeo.dispose();
+      boundaryWallGeo.dispose();
+      highMastLampGeo.dispose();
+      canopyLampGeo.dispose();
+      rsRedGeo.dispose();
+      rsYellowGeo.dispose();
+      rsDarkGeo.dispose();
+      rsBoomGeo.dispose();
+      rsSpreaderGeo.dispose();
+      forkliftGeos.orangeGeo.dispose();
+      forkliftGeos.darkGeo.dispose();
+      carGeos.bodyGeo.dispose();
+      carGeos.trimGeo.dispose();
+      crownGeo.dispose();
+      shrubGeo.dispose();
+      treeTrunkGeo.dispose();
+      groveShadowGeo.dispose();
+      palmTrunkGeo.dispose();
+      palmCrownGeo.dispose();
+      treeCanopyMat.dispose();
+      palmCrownMat.dispose();
+      shrubMat.dispose();
+    };
+  }, [
+    shedWallsGeo,
+    shedDadoGeo,
+    shedRoofGeo,
+    canopyDeckGeo,
+    solarGeo,
+    glassGeo,
+    hardwareDarkGeo,
+    yellowHardwareGeo,
+    greenHardwareGeo,
+    redHardwareGeo,
+    gateStructureGeo,
+    boundaryWallGeo,
+    highMastLampGeo,
+    canopyLampGeo,
+    rsRedGeo,
+    rsYellowGeo,
+    rsDarkGeo,
+    rsBoomGeo,
+    rsSpreaderGeo,
+    forkliftGeos,
+    carGeos,
+    crownGeo,
+    shrubGeo,
+    treeTrunkGeo,
+    groveShadowGeo,
+    palmTrunkGeo,
+    palmCrownGeo,
+    treeCanopyMat,
+    palmCrownMat,
+    shrubMat,
+  ]);
 
   useFrame((_, rawDelta) => {
     const { simPaused, simSpeed, nightMode: isNight, weatherMode: wxMode, weatherAffectsOps: wxOps } =
@@ -1129,9 +1249,35 @@ export function Step2Zone5Sez() {
       </instancedMesh>
 
       {/* Dense Multi-Lobe Miyawaki Green Belt + Perimeter Coconut Palms + Shrubs */}
-      <instancedMesh ref={treeTrunkRef} args={[undefined, undefined, miyawakiTrees.length]} raycast={NO_OP_RAYCAST}>
-        <cylinderGeometry args={[0.08, 0.14, 1.35, 5]} />
-        <meshStandardMaterial color="#5c4734" roughness={0.92} />
+      <instancedMesh
+        ref={groveShadowRef}
+        args={[groveShadowGeo, undefined, miyawakiTrees.length]}
+        raycast={NO_OP_RAYCAST}
+      >
+        <meshStandardMaterial
+          map={groveShadowTex}
+          transparent
+          opacity={0.72}
+          depthWrite={false}
+          roughness={1}
+          metalness={0}
+          polygonOffset
+          polygonOffsetFactor={-2}
+        />
+      </instancedMesh>
+      <instancedMesh
+        ref={treeTrunkRef}
+        args={[treeTrunkGeo, undefined, miyawakiTrees.length]}
+        raycast={NO_OP_RAYCAST}
+      >
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.06}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#d2c7b8"
+          roughness={0.94}
+        />
       </instancedMesh>
       <instancedMesh
         ref={treeCanopyRef}
@@ -1152,11 +1298,9 @@ export function Step2Zone5Sez() {
       />
       <instancedMesh
         ref={shrubRef}
-        args={[undefined, shrubMat, shrubSpots.length]}
+        args={[shrubGeo, shrubMat, shrubSpots.length]}
         raycast={NO_OP_RAYCAST}
-      >
-        <dodecahedronGeometry args={[0.42, 0]} />
-      </instancedMesh>
+      />
 
       {/* Staged Pallets & Customs Employee Cars + Bikes */}
       <instancedMesh ref={palletRef} args={[undefined, undefined, palletSpots.length]} raycast={NO_OP_RAYCAST}>
