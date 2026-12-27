@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer, OrbitControls, PerformanceMonitor, Sky } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls, PerformanceMonitor } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { useShallow } from 'zustand/react/shallow';
@@ -183,7 +183,7 @@ function WeatherAtmosphereController({
     const { nightMode, weatherMode } = usePortStore.getState();
     const preset = WEATHER_PRESETS[weatherMode];
 
-    const targetBg = nightMode ? preset.skyZenithNight : preset.fogDayColor;
+    const targetBg = nightMode ? preset.fogNightColor : preset.fogDayColor;
     const targetFog = nightMode ? preset.fogNightColor : preset.fogDayColor;
     const targetFogDensity = nightMode ? preset.fogDensityNight : preset.fogDensityDay;
 
@@ -427,18 +427,8 @@ export function PortScene3D() {
       onPointerMissed={() => setSelectedEntity(null)}
       className="h-full w-full"
     >
-      <color attach="background" args={[nightMode ? '#060e1f' : '#c4d8e8']} />
-      <fogExp2 attach="fog" args={[nightMode ? '#081428' : '#c8dced', nightMode ? 0.00095 : 0.00072]} />
-      {!nightMode && weatherPreset.cloudCoverage < 0.72 && (
-        <Sky
-          distance={450000}
-          sunPosition={[140, 82, -85]}
-          turbidity={4.2}
-          rayleigh={1.35}
-          mieCoefficient={0.004}
-          mieDirectionalG={0.82}
-        />
-      )}
+      <color attach="background" args={[nightMode ? '#102036' : '#bed6e6']} />
+      <fogExp2 attach="fog" args={[nightMode ? '#102036' : '#bed6e6', nightMode ? 0.00090 : 0.00068]} />
       {/* One-shot procedural Sky-Synced IBL (bakes once on mode/weather change, zero per-frame GPU pass) */}
       <Environment
         key={`${nightMode ? 'n' : 'd'}-${weatherMode}`}
