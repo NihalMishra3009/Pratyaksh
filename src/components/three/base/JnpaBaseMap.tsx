@@ -312,6 +312,66 @@ function sampleMultiSpurHillHeight(
   worldOffset?: [number, number],
   ridged = false
 ): number {
+  if (ridged) {
+    // Domain-warped Sahyadri / Deccan trap massif with directional descending spurs & V-shaped gullies
+    const wShiftX = (noise2(px * 0.0045 + seed, pz * 0.0045 - seed * 0.3) - 0.5) * 92;
+    const wShiftZ = (noise2(px * 0.0045 + seed + 13.7, pz * 0.0045 + 7.1) - 0.5) * 92;
+    const wx = px + wShiftX;
+    const wz = pz + wShiftZ;
+
+    // Massif spine envelope elongated along major range axis with organic coastal flank
+    const u = wx / (width * 0.5);
+    const v = wz / (depth * 0.5);
+    const alongMajor = width >= depth ? Math.abs(u) : Math.abs(v);
+    const acrossMinor = width >= depth ? Math.abs(v) : Math.abs(u);
+    const endTaper = 1.0 - SMOOTHSTEP(0.76, 1.02, alongMajor);
+    const flankTaper = Math.pow(Math.max(0, 1.0 - acrossMinor * 0.96), 0.92);
+    const envelope = endTaper * flankTaper;
+    if (envelope <= 0.001) return 0;
+
+    // Orient spurs ~38 deg off cardinal axes to break up grid alignment
+    const sx = wx * 0.78 + wz * 0.62;
+    const sz = -wx * 0.62 + wz * 0.78;
+
+    // 4-octave ridged multifractal backbone (crisp spines + deep inter-ridge saddles)
+    let sum = 0;
+    let amp = 0.54;
+    let freq = 0.0072;
+    let weight = 1.0;
+    for (let oct = 0; oct < 4; oct++) {
+      const fX = oct === 0 ? freq * 0.72 : freq;
+      const fZ = oct === 0 ? freq * 1.28 : freq;
+      const n = noise2(sx * fX + seed * (oct + 1.7), sz * fZ + seed * (oct * 0.91));
+      let signal = 1.0 - Math.abs(n * 2.0 - 1.0);
+      signal = Math.pow(signal, 1.55) * weight;
+      weight = Math.max(0.18, Math.min(1.0, signal * 1.85));
+      sum += signal * amp;
+      freq *= 2.08;
+      amp *= 0.48;
+    }
+
+    // Sharp V-shaped coastal erosion gullies carved into flanks
+    const gNoiseA = Math.abs(noise2(sx * 0.019 + seed * 2.3, sz * 0.013 - 4.1) * 2.0 - 1.0);
+    const gNoiseB = Math.abs(noise2(wx * 0.031 - 5.2, wz * 0.031 + seed * 1.4) * 2.0 - 1.0);
+    const vNotch = (1.0 - Math.pow(gNoiseA, 0.72)) * 0.24 + (1.0 - Math.pow(gNoiseB, 0.78)) * 0.11;
+
+    const rawH = Math.max(0, (Math.min(1.18, sum) - vNotch * 0.75) * maxHeight * envelope);
+
+    // Subtle Deccan trap plateau / horizontal basalt bench stepping (Matheran / Uran stepped cliffs)
+    const stepSize = maxHeight * 0.185;
+    const stepIdx = Math.floor(rawH / stepSize);
+    const stepFrac = rawH / stepSize - stepIdx;
+    const terraced = (stepIdx + SMOOTHSTEP(0.24, 0.68, stepFrac)) * stepSize;
+    let h = rawH * 0.56 + terraced * 0.44;
+
+    // Restrained flat-topped mesa cap above 78% elevation
+    const capH = maxHeight * 0.78;
+    if (h > capH) {
+      h = capH + (h - capH) * 0.34;
+    }
+    return h;
+  }
+
   const warpX = (noise2(px * 0.022 + seed, pz * 0.022) - 0.5) * 0.55;
   const warpZ = (noise2(px * 0.022 + seed + 11, pz * 0.022 + 7) - 0.5) * 0.55;
 
@@ -323,30 +383,11 @@ function sampleMultiSpurHillHeight(
     Math.abs(rx) * 0.88 + Math.abs(rz) * 0.36,
     Math.abs(rz) * 0.88 + Math.abs(rx) * 0.36
   );
-  const envelope = Math.pow(Math.max(0, 1 - polyDist), ridged ? 1.15 : 1.3);
+  const envelope = Math.pow(Math.max(0, 1 - polyDist), 1.3);
 
-  let ridge = 0;
-  if (ridged) {
-    // 4-octave ridged multifractal displacement for dramatic Sahyadri basalt crests
-    let sum = 0;
-    let amp = 0.56;
-    let freq = 0.011;
-    let weight = 1.0;
-    for (let oct = 0; oct < 4; oct++) {
-      const n = noise2(px * freq + seed * (oct + 1.3), pz * freq + seed * (oct * 0.7));
-      let signal = 1.0 - Math.abs(n * 2 - 1);
-      signal = Math.pow(signal, 1.85) * weight;
-      weight = Math.max(0.15, Math.min(1, signal * 1.9));
-      sum += signal * amp;
-      freq *= 2.15;
-      amp *= 0.48;
-    }
-    ridge = Math.min(1.15, sum);
-  } else {
-    const n1 = Math.abs(noise2(px * 0.036 + seed, pz * 0.036) * 2 - 1);
-    const n2 = noise2(px * 0.088 + seed * 1.7, pz * 0.088);
-    ridge = (1.0 - n1) * 0.66 + n2 * 0.34;
-  }
+  const n1 = Math.abs(noise2(px * 0.036 + seed, pz * 0.036) * 2 - 1);
+  const n2 = noise2(px * 0.088 + seed * 1.7, pz * 0.088);
+  const ridge = (1.0 - n1) * 0.66 + n2 * 0.34;
 
   if (seaSkirt > 0 && polyDist >= 0.88) {
     return -seaSkirt * Math.min(1, (polyDist - 0.88) / 0.25);
@@ -470,10 +511,11 @@ function createIrregularRidgeGeometry(
   colorsRGB: [string, string, string],
   seaSkirt = 0,
   worldOffset?: [number, number],
-  ridged = false
+  ridged = false,
+  segsX = 64,
+  segsZ = 64
 ): THREE.BufferGeometry {
-  const segs = 64;
-  const geo = new THREE.PlaneGeometry(width, depth, segs, segs);
+  const geo = new THREE.PlaneGeometry(width, depth, segsX, segsZ);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -483,25 +525,35 @@ function createIrregularRidgeGeometry(
     const pz = pos.getZ(i);
     const h = sampleMultiSpurHillHeight(px, pz, width, depth, maxHeight, seed, seaSkirt, worldOffset, ridged);
     pos.setY(i, h);
-    // Uniform world-scale UVs (~83u per 512px tile) so wide & narrow ridges tile calmly without stretching
-    uv.setXY(i, px * 0.012, pz * 0.012);
+    if (ridged) {
+      // Elevation-driven V maps horizontal rock strata bands straight across steep cliff scarps
+      uv.setXY(i, px * 0.024 + pz * 0.009, h * 0.062 + pz * 0.015);
+    } else {
+      uv.setXY(i, px * 0.018, pz * 0.018 + h * 0.045);
+    }
   }
   uv.needsUpdate = true;
   geo.computeVertexNormals();
 
   const norm = geo.attributes.normal as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  const cols = segsX + 1;
+  const rows = segsZ + 1;
+
   const c0 = new THREE.Color(colorsRGB[0]);
   const c1 = new THREE.Color(colorsRGB[1]);
   const c2 = new THREE.Color(colorsRGB[2]);
-  const cScrub = new THREE.Color('#4b603b');
-  const cMonsoon = new THREE.Color('#5d6f46');
-  const cBasalt = new THREE.Color('#3b4046');
-  const cStrata = new THREE.Color('#5b5248');
-  const cCrest = new THREE.Color('#868171');
-  const cBaseEarth = new THREE.Color('#3c4334');
+  const cForestDark = new THREE.Color('#1e301d');
+  const cScrubOlive = new THREE.Color('#2f4226');
+  const cValleyShadow = new THREE.Color('#162116');
+  const cBasaltDark = new THREE.Color('#2d3033');
+  const cBasaltWarm = new THREE.Color('#434342');
+  const cCrestDry = new THREE.Color('#4b513e');
+  const cCrestStone = new THREE.Color('#57564d');
+  const cBaseFade = new THREE.Color('#1e2719');
   const tmp = new THREE.Color();
   const strataCol = new THREE.Color();
+  const crestCol = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i);
@@ -509,40 +561,61 @@ function createIrregularRidgeGeometry(
     const pz = pos.getZ(i);
     const ny = norm.getY(i);
     const ratio = Math.max(0, Math.min(1, h / maxHeight));
-    const nVar = noise2(px * 0.025 + seed, pz * 0.025 - seed * 0.4);
-    const nStreak = noise2(px * 0.075 + 4.3, pz * 0.075 + seed);
+
+    // Grid-neighbor concavity / valley curvature for simulated gully ambient occlusion
+    const gx = i % cols;
+    const gz = Math.floor(i / cols);
+    const hL = pos.getY(gx > 0 ? i - 1 : i);
+    const hR = pos.getY(gx < cols - 1 ? i + 1 : i);
+    const hU = pos.getY(gz > 0 ? i - cols : i);
+    const hD = pos.getY(gz < rows - 1 ? i + cols : i);
+    const curv = h - 0.25 * (hL + hR + hU + hD);
+
+    const nPatch = noise2(px * 0.022 + seed, pz * 0.022 - seed * 0.4);
+    const nStrata = noise2(px * 0.068 + 4.3, pz * 0.068 + seed);
 
     if (ridged) {
-      // Gentle lower slopes / foothills: muted Deccan scrub & monsoon olive-green
-      tmp.copy(cScrub).lerp(cMonsoon, nVar);
+      // Lower & mid slopes: rich dark monsoon green-olive
+      tmp.copy(cForestDark).lerp(cScrubOlive, SMOOTHSTEP(0.25, 0.78, nPatch));
 
-      // Upper crests: slightly lighter sun-baked rock & dry grass catching directional sun
-      if (ratio > 0.45) {
-        const crestMix = SMOOTHSTEP(0.45, 0.88, ratio) * (0.62 + 0.38 * nVar);
-        tmp.lerp(cCrest, crestMix * 0.78);
+      // Carved deep valleys & gullies: damp shadowed forest + concave valley AO
+      if (curv < -0.05) {
+        const valleyMix = SMOOTHSTEP(-0.05, -1.65, curv);
+        tmp.lerp(cValleyShadow, valleyMix * 0.72);
       }
 
-      // Steep rock faces & ridges (normal.y < 0.72 -> full layered basalt/slate by < 0.65)
-      if (ny < 0.76) {
-        const rockMix = SMOOTHSTEP(0.76, 0.56, ny);
-        const strataBand = 0.5 + 0.5 * Math.sin(h * 0.48 + nStreak * 2.8);
-        strataCol.copy(cBasalt).lerp(cStrata, strataBand * 0.72);
-        tmp.lerp(strataCol, rockMix * 0.9);
+      // Restrained ridge crest weathering (avoids dusty khaki wash)
+      if (ratio > 0.64 && curv > 0.05) {
+        const crestExposure = SMOOTHSTEP(0.64, 0.92, ratio) * SMOOTHSTEP(0.05, 0.95, curv);
+        crestCol.copy(cCrestDry).lerp(cCrestStone, nPatch);
+        tmp.lerp(crestCol, Math.min(0.48, crestExposure * 0.55));
       }
 
-      // Soft darker earthy blend at base where hills meet flat terrain
-      if (h < 3.4) {
-        const baseMix = SMOOTHSTEP(3.4, 0.2, h);
-        tmp.lerp(cBaseEarth, baseMix * 0.58);
+      // Steep cliff scarps (normal.y < 0.70 -> full cool slate-basalt below 0.62)
+      if (ny < 0.72) {
+        const cliffMix = SMOOTHSTEP(0.72, 0.56, ny);
+        const strataBand = 0.5 + 0.5 * Math.sin(h * 0.68 + nStrata * 2.2);
+        strataCol.copy(cBasaltDark).lerp(cBasaltWarm, strataBand * 0.8);
+        tmp.lerp(strataCol, cliffMix * 0.94);
+      }
+
+      // Concave gully occlusion + subtle ridge rim contrast
+      const valleyAo = curv < 0 ? Math.max(0.58, 1.0 + curv * 0.22) : Math.min(1.06, 1.0 + curv * 0.04);
+      tmp.multiplyScalar(valleyAo);
+
+      // Smooth dark coastal earth fade at base seam where hills meet flat terrain
+      if (h < 4.2) {
+        const baseMix = SMOOTHSTEP(4.2, 0.15, h);
+        tmp.lerp(cBaseFade, baseMix * 0.68);
       }
     } else {
       if (ratio < 0.5) tmp.copy(c0).lerp(c1, ratio * 2);
       else tmp.copy(c1).lerp(c2, (ratio - 0.5) * 2);
       if (ny < 0.78) {
-        tmp.lerp(cBasalt, SMOOTHSTEP(0.78, 0.52, ny) * 0.45);
+        tmp.lerp(cBasaltDark, SMOOTHSTEP(0.78, 0.52, ny) * 0.52);
       }
       if (h < 1.2) {
-        tmp.lerp(cBaseEarth, SMOOTHSTEP(1.2, 0.0, h) * 0.35);
+        tmp.lerp(cBaseFade, SMOOTHSTEP(1.2, 0.0, h) * 0.42);
       }
     }
 
@@ -1032,10 +1105,10 @@ export function JnpaBaseMap({
     ];
     const northMud = buildPolygonExtrudeGeometry(mudRing, 0.34, false);
 
-    // Corridor-carved Konkan Green Zone Hill + East foothills + distant Sahyadri range
+    // Corridor-carved Konkan Green Zone Hill + East foothills + rugged Sahyadri Deccan-trap range
     const greenHillGeoBuilt = createGreenKonkanHillGeometry();
-    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#4e6940', '#5c7849', '#6e7e58'], 0, [285, 110]);
-    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 6.0, 11.3, ['#2d3b27', '#3a4930', '#48543a'], 0);
+    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#223420', '#2d4026', '#3c4932'], 0, [285, 110], false, 64, 64);
+    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 6.0, 11.3, ['#2d3b27', '#3a4930', '#48543a'], 0, undefined, false, 64, 44);
     // Mask mangroveRidge strictly inside peninsula shoreline so no straight ridge edge ever pokes into the creek/sea
     const mrPos = mangroveRidge.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < mrPos.count; i++) {
@@ -1049,9 +1122,9 @@ export function JnpaBaseMap({
       }
     }
     mangroveRidge.computeVertexNormals();
-    const sahyadriNorth = createIrregularRidgeGeometry(1400, 280, 58, 9.1, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
-    const sahyadriEast = createIrregularRidgeGeometry(340, 1850, 54, 13.7, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
-    const sahyadriSouth = createIrregularRidgeGeometry(1350, 260, 48, 17.4, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
+    const sahyadriNorth = createIrregularRidgeGeometry(1400, 280, 58, 9.1, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 144, 44);
+    const sahyadriEast = createIrregularRidgeGeometry(340, 1850, 54, 13.7, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 48, 168);
+    const sahyadriSouth = createIrregularRidgeGeometry(1350, 260, 48, 17.4, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 132, 40);
 
     const hills = buildMergedGeometry([
       { geo: eastFoothill, pos: [285, 0.32, 110] },
@@ -1693,7 +1766,7 @@ export function JnpaBaseMap({
         />
       </mesh>
 
-      {/* East Foothills & Aerial-Perspective Inland Sahyadris (slope/height vertex splatting + 512x512 rock PBR) */}
+      {/* East Foothills & Aerial-Perspective Inland Sahyadris (slope/height/valley AO splatting + 512x512 basalt strata PBR) */}
       <mesh
         geometry={hillsGeo}
         castShadow={false}
@@ -1703,10 +1776,10 @@ export function JnpaBaseMap({
         <meshStandardMaterial
           map={mountainPbr.map}
           bumpMap={mountainPbr.bumpMap}
-          bumpScale={1.15}
+          bumpScale={1.45}
           roughnessMap={mountainPbr.roughnessMap}
           vertexColors
-          roughness={0.94}
+          roughness={0.95}
           metalness={0.02}
           fog
           flatShading={false}

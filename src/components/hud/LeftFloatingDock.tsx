@@ -140,7 +140,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           : 'pointer-events-auto translate-x-0 opacity-100'
         }`}
     >
-      <section className="shrink-0 rounded-xl border border-white/15 bg-slate-900/74 p-2 text-slate-100 shadow-xl backdrop-blur-md">
+      <section className="hud-glass-text shrink-0 rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
         <div className="mb-1 flex items-center justify-between">
           <h2 className="text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
             1. OPERATIONS PIPELINE
@@ -153,7 +153,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
               key={step.label}
               type="button"
               onClick={() => setCameraPreset(step.preset)}
-              className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-cyan-400/30 bg-cyan-500/15 px-1.5 py-0.5 text-left text-[8.5px] font-semibold text-cyan-100 transition hover:border-cyan-300/60 hover:bg-cyan-500/25"
+              className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-[rgba(125,211,252,0.22)] bg-[rgba(14,40,68,0.34)] px-1.5 py-0.5 text-left text-[8.5px] font-semibold text-cyan-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:border-cyan-300/60 hover:bg-cyan-500/35"
             >
               <span className="flex items-center gap-1 truncate">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${step.active ? 'bg-emerald-400' : 'bg-amber-400'}`} />
@@ -188,21 +188,21 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         </div>
       )}
 
-      <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-white/15 bg-slate-900/74 p-2 text-slate-100 shadow-xl backdrop-blur-md">
+      <section className="hud-glass-text flex min-h-0 flex-1 flex-col rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
         <div className="mb-1.5 flex shrink-0 items-center justify-between">
-          <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-slate-200 uppercase">
+          <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-slate-100 uppercase">
             <Ship className="h-3.5 w-3.5 text-cyan-300" />
             SHIPS & DOCK ASSIGNMENT
           </h2>
-          <span className="font-mono-tech text-[9px] text-slate-400">{vessels.length} SHIPS</span>
+          <span className="font-mono-tech text-[9px] text-slate-300">{vessels.length} SHIPS</span>
         </div>
 
-        <div className="mb-1.5 shrink-0 rounded-lg border border-white/10 bg-slate-950/65 p-1.5">
+        <div className="mb-1.5 shrink-0 rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.34)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
           <div className="flex items-center justify-between gap-1">
             <span
               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tech text-[8px] font-bold uppercase ${shipfinder.mode === 'live'
-                  ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                  : 'border border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                  ? 'border border-emerald-400/40 bg-emerald-500/25 text-emerald-200'
+                  : 'border border-cyan-400/35 bg-cyan-500/20 text-cyan-100'
                 }`}
             >
               {shipfinder.mode === 'live' ? (
@@ -212,18 +212,18 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
               )}
               {shipfinder.mode === 'live' ? 'Live ShipFinder Sync' : 'Cached ShipFinder Snapshot'}
             </span>
-            <span className="font-mono-tech text-[8px] text-slate-400">
+            <span className="font-mono-tech text-[8px] text-slate-300">
               {shipfinder.portInfo.unlocode} · {shipfinder.portInfo.countryCode} · {shipfinder.callsUsedSession} call
               {shipfinder.callsUsedSession === 1 ? '' : 's'}
             </span>
           </div>
 
           <div className="mt-1 flex items-center justify-between gap-1.5">
-            <div className="min-w-0 text-[8.5px] leading-tight text-slate-300">
+            <div className="min-w-0 text-[8.5px] leading-tight text-slate-200">
               <div className="truncate font-medium" title={shipfinder.statusMessage}>
                 {shipfinder.statusMessage}
               </div>
-              <div className="font-mono-tech text-[8px] text-slate-400">
+              <div className="font-mono-tech text-[8px] text-slate-300">
                 Synced:{' '}
                 {shipfinder.lastSyncedAt
                   ? shipfinder.lastSyncedAt.replace('T', ' ').slice(0, 19)
@@ -238,7 +238,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                 disabled={shipfinder.syncing}
                 onClick={() => void syncPortMetadata()}
                 title="Refresh INNSA PortInfo (at most 1 controlled API call, cached fallback)"
-                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md border border-white/15 bg-slate-800/80 px-1.5 py-1 text-[8px] font-semibold text-slate-200 transition hover:border-cyan-400/40 hover:text-cyan-200 disabled:cursor-wait disabled:opacity-60"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md border border-[rgba(148,197,235,0.25)] bg-slate-900/75 px-1.5 py-1 text-[8px] font-semibold text-slate-100 transition hover:border-cyan-400/50 hover:bg-slate-800/90 hover:text-cyan-200 disabled:cursor-wait disabled:opacity-60"
               >
                 Port Info
               </button>
@@ -251,7 +251,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     ? 'Make at most 1 controlled ShipFinder API call and update local cache'
                     : 'No API key in .env.local — verifies fallback to cached ShipFinder snapshot (0 calls)'
                 }
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-cyan-400/45 bg-cyan-500/20 px-1.5 py-1 text-[8.5px] font-bold text-cyan-100 transition hover:bg-cyan-500/35 disabled:cursor-wait disabled:opacity-60"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-cyan-300/50 bg-cyan-600/80 px-1.5 py-1 text-[8.5px] font-bold text-white transition hover:bg-cyan-500/90 disabled:cursor-wait disabled:opacity-60"
               >
                 <RefreshCw className={`h-2.5 w-2.5 ${shipfinder.syncing ? 'animate-spin' : ''}`} />
                 {shipfinder.syncing ? 'Syncing...' : 'Sync (1 Call)'}
@@ -263,21 +263,21 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         <div className="mb-1.5 shrink-0 space-y-1">
           <div className="flex items-center gap-1">
             <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-1.5 h-3 w-3 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute top-1/2 left-1.5 h-3 w-3 -translate-y-1/2 text-slate-300" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => filterVesselsLocal(e.target.value)}
                 placeholder="Search name, MMSI, IMO..."
                 aria-label="Search vessels offline"
-                className="w-full rounded-md border border-white/15 bg-slate-950/75 py-1 pr-5 pl-5.5 text-[9px] text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none"
+                className="w-full rounded-md border border-[rgba(148,197,235,0.20)] bg-[rgba(10,22,38,0.38)] py-1 pr-5 pl-5.5 text-[9px] text-white placeholder:text-slate-300/70 focus:border-cyan-400/65 focus:bg-[rgba(10,24,42,0.52)] focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => filterVesselsLocal('')}
                   aria-label="Clear vessel search"
-                  className="absolute top-1/2 right-1 -translate-y-1/2 cursor-pointer rounded p-0.5 text-slate-400 hover:text-white"
+                  className="absolute top-1/2 right-1 -translate-y-1/2 cursor-pointer rounded p-0.5 text-slate-300 hover:text-white"
                 >
                   <X className="h-2.5 w-2.5" />
                 </button>
@@ -288,14 +288,14 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
               disabled={!searchQuery.trim() || searchStatus.syncing}
               onClick={() => void searchVesselsLive(searchQuery)}
               title="Execute at most 1 live AIS/VesselSearch call (uses cache if already queried)"
-              className="shrink-0 cursor-pointer rounded-md border border-cyan-400/40 bg-cyan-500/20 px-1.5 py-1 text-[8px] font-bold text-cyan-100 transition hover:bg-cyan-500/35 disabled:cursor-not-allowed disabled:opacity-45"
+              className="shrink-0 cursor-pointer rounded-md border border-cyan-300/50 bg-cyan-600/80 px-1.5 py-1 text-[8px] font-bold text-white transition hover:bg-cyan-500/90 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {searchStatus.syncing ? 'Searching...' : 'Search Live (1 Call)'}
             </button>
           </div>
 
           {isSearchActive && (
-            <div className="flex items-center justify-between rounded border border-cyan-400/25 bg-cyan-950/40 px-1.5 py-0.5 text-[8px] text-cyan-200">
+            <div className="flex items-center justify-between rounded border border-cyan-400/30 bg-[rgba(8,38,56,0.42)] px-1.5 py-0.5 text-[8px] text-cyan-100">
               <span className="truncate" title={searchStatus.message}>
                 {searchStatus.message}
               </span>
@@ -308,13 +308,13 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           )}
 
           {!isSearchActive && (
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-slate-950/60 p-0.5">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.34)] p-0.5">
               <button
                 type="button"
                 onClick={() => setActiveTab('active')}
                 className={`cursor-pointer rounded-md py-0.5 text-[8.5px] font-bold transition ${activeTab === 'active'
-                    ? 'bg-cyan-500/25 text-cyan-100'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-cyan-500/35 text-cyan-50'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
                   }`}
               >
                 Docked / Active ({vessels.length})
@@ -323,8 +323,8 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                 type="button"
                 onClick={() => setActiveTab('nearby')}
                 className={`cursor-pointer rounded-md py-0.5 text-[8.5px] font-bold transition ${activeTab === 'nearby'
-                    ? 'bg-cyan-500/25 text-cyan-100'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-cyan-500/35 text-cyan-50'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
                   }`}
               >
                 Nearby ({visibleNearbyVessels.length})
@@ -336,7 +336,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         <div className="flex-1 space-y-1.5 overflow-y-auto hud-scroll pr-0.5">
           {isSearchActive ? (
             searchResults.length === 0 ? (
-              <div className="rounded-lg border border-white/10 bg-slate-800/40 p-2.5 text-center text-[9px] text-slate-400">
+              <div className="rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] p-2.5 text-center text-[9px] text-slate-300">
                 No cached matches for "{searchQuery.trim()}". Click{' '}
                 <span className="font-semibold text-cyan-300">Search Live (1 Call)</span> to query
                 ShipFinder.
@@ -360,17 +360,17 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                       }
                     }}
                     className={`w-full cursor-pointer rounded-lg border p-1.5 text-left transition ${isSelected
-                        ? 'border-cyan-400/60 bg-cyan-500/20'
-                        : 'border-white/10 bg-slate-800/55 hover:border-white/25'
+                        ? 'border-cyan-400/70 bg-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+                        : 'border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[rgba(148,197,235,0.34)] hover:bg-[rgba(16,36,60,0.50)]'
                       }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="truncate text-[10px] font-bold text-white">{item.name}</span>
-                      <span className="shrink-0 rounded border border-white/15 bg-slate-900/80 px-1 py-0.5 font-mono-tech text-[7.5px] font-bold text-cyan-200">
+                      <span className="shrink-0 rounded border border-white/20 bg-slate-900/70 px-1 py-0.5 font-mono-tech text-[7.5px] font-bold text-cyan-200">
                         {item.flagCode || 'UN'}
                       </span>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-400">
+                    <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-300">
                       <span>MMSI {item.mmsi}</span>
                       <span>
                         {item.sogKnots.toFixed(1)} kn · {item.navStatus}
@@ -382,17 +382,17 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
             )
           ) : activeTab === 'nearby' ? (
             <>
-              <div className="rounded-lg border border-white/10 bg-slate-950/60 p-1.5 space-y-1">
+              <div className="space-y-1 rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.34)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                 <div className="flex items-center justify-between gap-1">
                   <div className="flex min-w-0 flex-1 items-center gap-1">
-                    <span className="shrink-0 text-[8px] font-semibold text-slate-400 uppercase">
+                    <span className="shrink-0 text-[8px] font-semibold text-slate-300 uppercase">
                       Anchor:
                     </span>
                     <select
                       aria-label="Anchor vessel MMSI for 10 NM nearby scan"
                       value={effectiveAnchorMmsi}
                       onChange={(e) => setNearbyAnchorMmsi(e.target.value)}
-                      className="min-w-0 flex-1 rounded border border-white/15 bg-slate-900 px-1 py-0.5 font-mono-tech text-[8px] text-white outline-none"
+                      className="min-w-0 flex-1 rounded border border-[rgba(148,197,235,0.20)] bg-slate-950/75 px-1 py-0.5 font-mono-tech text-[8px] text-white outline-none"
                     >
                       {anchorCandidates.length > 0 ? (
                         anchorCandidates.map((v) => (
@@ -407,8 +407,8 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                   </div>
                   <span
                     className={`shrink-0 rounded px-1 py-0.5 font-mono-tech text-[7.5px] font-bold uppercase ${nearbyMeta.source === 'live'
-                        ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                        : 'border border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                        ? 'border border-emerald-400/40 bg-emerald-500/25 text-emerald-200'
+                        : 'border border-cyan-400/35 bg-cyan-500/20 text-cyan-100'
                       }`}
                   >
                     {nearbyMeta.source === 'live' ? 'Live' : 'Cached'}
@@ -423,13 +423,13 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                       value={nearbyRadiusNm}
                       onChange={(e) => setNearbyRadiusNm(Number(e.target.value))}
                       title="Client-side distance filter (ShipFinder API scans a fixed 10 NM radius around anchor MMSI)"
-                      className="rounded border border-white/15 bg-slate-900 px-1 py-0.5 font-mono-tech text-[8.5px] text-white outline-none"
+                      className="rounded border border-[rgba(148,197,235,0.20)] bg-slate-950/75 px-1 py-0.5 font-mono-tech text-[8.5px] text-white outline-none"
                     >
                       <option value={5}>≤ 5 NM</option>
                       <option value={15}>≤ 15 NM</option>
                       <option value={30}>≤ 30 NM</option>
                     </select>
-                    <span className="font-mono-tech text-[7.5px] text-slate-400" title="ShipFinder 1.3 API scans a fixed 10 NM radius around target MMSI">
+                    <span className="font-mono-tech text-[7.5px] text-slate-300" title="ShipFinder 1.3 API scans a fixed 10 NM radius around target MMSI">
                       10 NM API
                     </span>
                   </div>
@@ -438,13 +438,13 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     disabled={nearbyStatus.syncing}
                     onClick={() => void syncVesselsNearby(nearbyRadiusNm, effectiveAnchorMmsi)}
                     title={`Execute at most 1 controlled AIS/VesselsNearby call (10 NM around MMSI ${effectiveAnchorMmsi})`}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-cyan-400/45 bg-cyan-500/20 px-1.5 py-0.5 text-[8px] font-bold text-cyan-100 transition hover:bg-cyan-500/35 disabled:cursor-wait disabled:opacity-60"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-cyan-300/50 bg-cyan-600/80 px-1.5 py-0.5 text-[8px] font-bold text-white transition hover:bg-cyan-500/90 disabled:cursor-wait disabled:opacity-60"
                   >
                     <RefreshCw className={`h-2.5 w-2.5 ${nearbyStatus.syncing ? 'animate-spin' : ''}`} />
                     {nearbyStatus.syncing ? 'Scanning...' : 'Scan Nearby (1 Call)'}
                   </button>
                 </div>
-                <div className="truncate text-[8px] text-slate-400" title={nearbyStatus.message}>
+                <div className="truncate text-[8px] text-slate-300" title={nearbyStatus.message}>
                   {nearbyStatus.message}
                 </div>
               </div>
@@ -457,23 +457,23 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     type="button"
                     onClick={() => setSelectedEntity({ kind: 'nearby', mmsi: n.mmsi })}
                     className={`w-full cursor-pointer rounded-lg border p-1.5 text-left transition ${isSelected
-                        ? 'border-cyan-400/60 bg-cyan-500/20'
-                        : 'border-white/10 bg-slate-800/55 hover:border-white/25'
+                        ? 'border-cyan-400/70 bg-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+                        : 'border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[rgba(148,197,235,0.34)] hover:bg-[rgba(16,36,60,0.50)]'
                       }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="truncate text-[10px] font-bold text-white">{n.name}</span>
-                      <span className="shrink-0 rounded border border-sky-400/35 bg-sky-500/15 px-1 py-0.5 font-mono-tech text-[8px] font-bold text-sky-200">
+                      <span className="shrink-0 rounded border border-sky-400/40 bg-sky-500/20 px-1 py-0.5 font-mono-tech text-[8px] font-bold text-sky-100">
                         {n.distanceNm.toFixed(1)} NM
                       </span>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-400">
+                    <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-300">
                       <span>
                         [{n.flagCode}] MMSI {n.mmsi}
                       </span>
                       <span>{n.sogKnots.toFixed(1)} kn</span>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between text-[8.5px] text-slate-300">
+                    <div className="mt-0.5 flex items-center justify-between text-[8.5px] text-slate-200">
                       <span className="truncate">{n.vesselType}</span>
                       <span className="shrink-0 text-cyan-300">{n.navStatus}</span>
                     </div>
@@ -493,8 +493,8 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                 <div
                   key={v.id}
                   className={`rounded-lg border p-1.5 transition ${isSelected
-                      ? 'border-cyan-400/60 bg-cyan-500/20'
-                      : 'border-white/10 bg-slate-800/55 hover:border-white/25'
+                      ? 'border-cyan-400/70 bg-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+                      : 'border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[rgba(148,197,235,0.34)] hover:bg-[rgba(16,36,60,0.48)]'
                     }`}
                 >
                   <button
@@ -509,8 +509,8 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                       <span className="truncate text-[10px] font-bold text-white">{v.name}</span>
                       <span
                         className={`shrink-0 rounded px-1 py-0.5 font-mono-tech text-[8px] font-bold ${v.sizeClass === 'BIG'
-                            ? 'border border-sky-400/40 bg-sky-500/20 text-sky-200'
-                            : 'border border-teal-400/40 bg-teal-500/20 text-teal-200'
+                            ? 'border border-sky-400/45 bg-sky-500/25 text-sky-100'
+                            : 'border border-teal-400/45 bg-teal-500/25 text-teal-100'
                           }`}
                       >
                         {v.sizeClass}
@@ -518,7 +518,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     </div>
 
                     {v.mmsi && (
-                      <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-400">
+                      <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-300">
                         <span>
                           {v.flagCode ? `[${v.flagCode}] ` : ''}
                           MMSI {v.mmsi}
@@ -534,18 +534,18 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                       <span
                         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold"
                         style={{
-                          backgroundColor: `${catColor}22`,
+                          backgroundColor: `${catColor}28`,
                           color: catColor,
-                          border: `1px solid ${catColor}55`,
+                          border: `1px solid ${catColor}66`,
                         }}
                       >
                         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: catColor }} />
                         {v.cargoCategory}
                       </span>
-                      <span className="font-mono-tech text-slate-300">{v.teu} TEU</span>
+                      <span className="font-mono-tech text-slate-200">{v.teu} TEU</span>
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between text-[9px] text-slate-300">
+                    <div className="mt-1 flex items-center justify-between text-[9px] text-slate-200">
                       <span className="flex items-center gap-1 truncate">
                         <Anchor className="h-2.5 w-2.5 shrink-0 text-cyan-300" />
                         {v.berthLabel} → {route.label}
@@ -568,10 +568,10 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                                 <span
                                   key={cr.id}
                                   className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${isHoist
-                                      ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                                      ? 'border-emerald-400/45 bg-emerald-500/25 text-emerald-100'
                                       : isWait
-                                        ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
-                                        : 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                                        ? 'border-cyan-400/45 bg-cyan-500/20 text-cyan-100'
+                                        : 'border-amber-400/45 bg-amber-500/25 text-amber-100'
                                     }`}
                                 >
                                   {cr.code} · {st}
@@ -579,7 +579,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                               );
                             })}
                         </div>
-                        <span className="shrink-0 font-mono-tech text-slate-300">
+                        <span className="shrink-0 font-mono-tech text-slate-200">
                           {fleetSummary.trucksPerDock[v.dockId] ?? 2} Trucks
                         </span>
                       </div>
@@ -588,7 +588,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
 
                   {v.status === 'BERTHED' ? (
                     <div className="mt-1 flex items-center gap-1.5">
-                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-700">
+                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800/75">
                         <div
                           className="h-full rounded-full transition-all duration-500"
                           style={{ width: `${v.unloadedPct}%`, backgroundColor: catColor }}
@@ -597,7 +597,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                       <button
                         type="button"
                         onClick={() => departVessel(v.id)}
-                        className="shrink-0 cursor-pointer rounded border border-white/15 bg-slate-900/80 px-1.5 py-0.5 text-[8px] font-semibold text-slate-300 transition hover:border-cyan-400/50 hover:text-cyan-200"
+                        className="shrink-0 cursor-pointer rounded border border-[rgba(148,197,235,0.25)] bg-slate-900/80 px-1.5 py-0.5 text-[8px] font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:bg-slate-800/90 hover:text-cyan-200"
                       >
                         Depart
                       </button>
@@ -612,7 +612,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                         onChange={(e) =>
                           setDockSelection((prev) => ({ ...prev, [v.id]: e.target.value }))
                         }
-                        className="min-w-0 flex-1 rounded border border-white/15 bg-slate-900 px-1 py-0.5 font-mono-tech text-[9px] text-white outline-none"
+                        className="min-w-0 flex-1 rounded border border-[rgba(148,197,235,0.20)] bg-slate-950/75 px-1 py-0.5 font-mono-tech text-[9px] text-white outline-none"
                       >
                         {docks.map((d) => (
                           <option key={d.id} value={d.id}>
@@ -623,7 +623,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                       <button
                         type="button"
                         onClick={() => assignVesselToDock(v.id, selectedDockId)}
-                        className="shrink-0 cursor-pointer rounded bg-cyan-500 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 transition hover:bg-cyan-400"
+                        className="shrink-0 cursor-pointer rounded bg-cyan-400/90 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 transition [text-shadow:none] hover:bg-cyan-300"
                       >
                         Assign Dock & Cranes
                       </button>
@@ -641,7 +641,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           ].map((bm) => (
             <div
               key={bm.id}
-              className="rounded-lg border border-white/10 bg-slate-800/55 p-1.5"
+              className="rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:border-[rgba(148,197,235,0.32)] hover:bg-[rgba(16,36,60,0.46)]"
             >
               <div className="flex items-center justify-between text-[9.5px]">
                 <span className="font-bold text-white">{bm.id} · {bm.vessel}</span>
@@ -657,10 +657,10 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     <span
                       key={code}
                       className={`rounded border px-1 py-0.5 font-mono-tech font-bold ${st === 'HOISTING' || st === 'ACTIVE'
-                          ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                          ? 'border-emerald-400/45 bg-emerald-500/25 text-emerald-100'
                           : st === 'WAITING TRUCK'
-                            ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
-                            : 'border-amber-400/40 bg-amber-500/20 text-amber-200'
+                            ? 'border-cyan-400/45 bg-cyan-500/20 text-cyan-100'
+                            : 'border-amber-400/45 bg-amber-500/25 text-amber-100'
                         }`}
                     >
                       {code.replace('BMCT-', '')} · {st}
@@ -673,7 +673,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         </div>
       </section>
 
-      <section className="shrink-0 rounded-xl border border-amber-400/35 bg-slate-900/82 p-2 text-slate-100 shadow-xl backdrop-blur-md">
+      <section className="hud-glass-text shrink-0 rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
         <div className="mb-1 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-amber-300 uppercase">
             <Cpu className="h-3.5 w-3.5" />
@@ -681,8 +681,8 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           </h2>
           <span
             className={`rounded px-1.5 py-0.5 font-mono-tech text-[8.5px] font-bold ${nextArriving && freeCompatibleForNext
-                ? 'bg-amber-500/20 text-amber-200'
-                : 'bg-emerald-500/20 text-emerald-300'
+                ? 'bg-amber-500/25 text-amber-100'
+                : 'bg-emerald-500/25 text-emerald-200'
               }`}
           >
             {nextArriving && freeCompatibleForNext ? 'AUTO-MATCH' : 'ALL DOCKS BALANCED'}
@@ -691,20 +691,20 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
 
         {nextArriving && freeCompatibleForNext && nextRoute ? (
           <>
-            <p className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-1.5 text-[9.5px] leading-snug text-slate-200">
+            <p className="rounded-lg border border-amber-300/25 bg-[rgba(120,68,12,0.24)] p-1.5 text-[9.5px] leading-snug text-slate-100">
               Auto-assign {nextArriving.name} ({nextArriving.sizeClass}) → {freeCompatibleForNext.id} & route {nextArriving.cargoCategory} → {nextRoute.label}.
             </p>
             <button
               type="button"
               onClick={approveAiAllocation}
-              className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow transition hover:bg-cyan-100 active:scale-[0.99]"
+              className="mt-1.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white/92 px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow transition [text-shadow:none] hover:bg-cyan-50 active:scale-[0.99]"
             >
               <Check className="h-3.5 w-3.5 text-emerald-600" />
               Approve AI Allocation
             </button>
           </>
         ) : (
-          <p className="rounded-lg border border-emerald-400/20 bg-emerald-500/10 p-1.5 text-[9.5px] leading-snug text-emerald-100">
+          <p className="rounded-lg border border-emerald-400/25 bg-[rgba(16,105,68,0.22)] p-1.5 text-[9.5px] leading-snug text-emerald-100">
             All compatible berths active & fleet dispatched ({fleetSummary.activeTrucks}/{fleetSummary.totalTrucks} ITVs live).
           </p>
         )}
