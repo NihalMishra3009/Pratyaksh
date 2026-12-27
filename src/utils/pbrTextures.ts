@@ -30,10 +30,14 @@ function configureTexture(
     repeatX = 1,
     repeatY = 1,
     clamp = false,
-  }: { srgb?: boolean; repeatX?: number; repeatY?: number; clamp?: boolean } = {}
+    anisotropy = 4,
+  }: { srgb?: boolean; repeatX?: number; repeatY?: number; clamp?: boolean; anisotropy?: number } = {}
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
+  tex.anisotropy = anisotropy;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -1213,10 +1217,12 @@ export function getShipHullTexture(shipName = 'MV OCEAN TITAN', lineName = 'MSC'
 }
 
 /**
- * Generates a seamless tileable 512x512 tangent-space wave normal map for Three.js Water.
+ * Generates a seamless tileable 512x512 isotropic multi-octave tangent-space
+ * wave normal map (24 non-directional periodic wavelets across 4 frequency octaves)
+ * so aerial views show crisp liquid micro-ripples with zero diagonal stripes.
  */
 export function getOceanWaveNormalMap(): THREE.CanvasTexture {
-  const key = 'ocean-wave-normal-512-v2';
+  const key = 'ocean-wave-normal-512-iso-v3';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -1228,49 +1234,80 @@ export function getOceanWaveNormalMap(): THREE.CanvasTexture {
   const img = ctx.createImageData(size, size);
   const data = img.data;
 
-  // Periodic multi-scale directional wave harmonics (broad swells -> crisp coastal wind-ripples)
+  // 24 periodic integer wavevectors distributed isotropically across 4 frequency bands
+  // Guarantees exact 0..1 seamless tiling with zero dominant diagonal striping
   const TWO_PI = Math.PI * 2;
-  const evalHeight = (u: number, v: number) => {
-    const a = u * TWO_PI;
-    const b = v * TWO_PI;
-    return (
-      Math.sin(a * 2 + b * 1) * 0.30 +
-      Math.cos(a * 3 - b * 2) * 0.24 +
-      Math.sin(a * 6 + b * 4) * 0.17 +
-      Math.cos(a * 10 - b * 7) * 0.12 +
-      Math.sin(a * 16 + b * 11) * 0.08 +
-      Math.cos(a * 24 - b * 19) * 0.055 +
-      Math.sin(a * 35 + b * 29) * 0.035
-    );
-  };
+  const harmonics: [number, number, number, number][] = [
+    // Band 1: gentle medium chop (cycles 3..6)
+    [3, 1, 0.16, 0.4],
+    [-1, 4, 0.15, 1.9],
+    [4, -3, 0.14, 3.1],
+    [-4, -2, 0.13, 4.7],
+    [2, 5, 0.12, 0.9],
+    [-5, 2, 0.12, 2.5],
+    // Band 2: harbor wind ripples (cycles 7..13)
+    [7, 3, 0.085, 1.1],
+    [-4, 8, 0.082, 2.8],
+    [9, -5, 0.078, 4.2],
+    [-8, -6, 0.075, 5.4],
+    [5, 11, 0.070, 0.3],
+    [-11, 4, 0.068, 3.6],
+    // Band 3: dense capillary waves (cycles 15..26)
+    [15, 6, 0.046, 2.1],
+    [-7, 16, 0.044, 4.9],
+    [18, -9, 0.040, 1.4],
+    [-14, -13, 0.038, 3.9],
+    [9, 21, 0.035, 5.8],
+    [-22, 8, 0.033, 0.7],
+    // Band 4: fine sparkling micro-ripples (cycles 29..47)
+    [29, 11, 0.022, 1.7],
+    [-13, 31, 0.020, 4.4],
+    [34, -17, 0.018, 2.9],
+    [-27, -23, 0.017, 5.1],
+    [19, 39, 0.015, 0.6],
+    [-41, 15, 0.014, 3.3],
+  ];
 
-  const eps = 1 / size;
-  const strength = 5.4;
+  // Evaluate analytical derivatives directly for crisp, alias-free normals
+  const strength = 0.78;
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
+    const b = v * TWO_PI;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const hL = evalHeight(u - eps, v);
-      const hR = evalHeight(u + eps, v);
-      const hD = evalHeight(u, v - eps);
-      const hU = evalHeight(u, v + eps);
+      const a = u * TWO_PI;
 
-      const dx = (hL - hR) * strength;
-      const dy = (hD - hU) * strength;
+      let dHx = 0;
+      let dHy = 0;
+      for (let i = 0; i < harmonics.length; i++) {
+        const [kx, ky, amp, phase] = harmonics[i];
+        const arg = a * kx + b * ky + phase;
+        const c = Math.cos(arg) * amp;
+        dHx += c * kx;
+        dHy += c * ky;
+      }
+
+      const dx = -dHx * strength;
+      const dy = -dHy * strength;
       const dz = 1.0;
-      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const invLen = 1.0 / Math.sqrt(dx * dx + dy * dy + dz * dz);
 
       const idx = (y * size + x) * 4;
-      data[idx] = Math.round(((dx / len) * 0.5 + 0.5) * 255);
-      data[idx + 1] = Math.round(((dy / len) * 0.5 + 0.5) * 255);
-      data[idx + 2] = Math.round(((dz / len) * 0.5 + 0.5) * 255);
+      data[idx] = Math.round(((dx * invLen) * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round(((dy * invLen) * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round(((dz * invLen) * 0.5 + 0.5) * 255);
       data[idx + 3] = 255;
     }
   }
 
   ctx.putImageData(img, 0, 0);
   const tex = configureTexture(canvas, { srgb: false, repeatX: 1, repeatY: 1 });
+  tex.anisotropy = 8;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
   textureCache.set(key, tex);
   return tex;
 }
@@ -2145,7 +2182,7 @@ export function getLocoNumberplateTexture(
 
 /** Realistic coastal soil, gravel embankment & dry scrub PBR texture set */
 export function getCoastalTerrainTextures(variant: 'mainland' | 'mangrove' = 'mainland'): PbrTextureSet {
-  const key = `coastal-terrain-${variant}`;
+  const key = `coastal-terrain-${variant}-v2`;
   const cached = pbrSetCache.get(key);
   if (cached) return cached;
 
@@ -2165,19 +2202,21 @@ export function getCoastalTerrainTextures(variant: 'mainland' | 'mangrove' = 'ma
   roughC.height = s;
   const rCtx = roughC.getContext('2d')!;
 
-  ctx.fillStyle = variant === 'mainland' ? '#5c6352' : '#43523c';
+  ctx.fillStyle = variant === 'mainland' ? '#5c6352' : '#353d2e';
   ctx.fillRect(0, 0, s, s);
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, s, s);
-  rCtx.fillStyle = '#e8e8e8';
+  rCtx.fillStyle = variant === 'mainland' ? '#e8e8e8' : '#dcdcdc';
   rCtx.fillRect(0, 0, s, s);
 
-  // Subtle organic earth/gravel mottling
-  for (let i = 0; i < 420; i++) {
+  // Subtle organic earth/gravel/mudflat mottling (wrapped across tile seams)
+  const blotchCount = variant === 'mangrove' ? 620 : 420;
+  for (let i = 0; i < blotchCount; i++) {
     const x = hash2d(i * 1.3, 4.7) * s;
     const y = hash2d(i * 2.9, 8.1) * s;
-    const rad = 10 + hash2d(i * 5.1, 2.3) * 34;
+    const rad = 8 + hash2d(i * 5.1, 2.3) * (variant === 'mangrove' ? 38 : 34);
     const tone = hash2d(i * 3.7, 9.2);
+    let rStyle: string | null = null;
     if (variant === 'mainland') {
       ctx.fillStyle =
         tone > 0.62
@@ -2186,12 +2225,32 @@ export function getCoastalTerrainTextures(variant: 'mainland' | 'mangrove' = 'ma
             ? 'rgba(78, 86, 66, 0.24)'
             : 'rgba(128, 122, 104, 0.16)';
     } else {
-      ctx.fillStyle =
-        tone > 0.55 ? 'rgba(62, 78, 54, 0.28)' : 'rgba(84, 78, 62, 0.22)';
+      if (tone > 0.72) {
+        ctx.fillStyle = 'rgba(70, 88, 55, 0.32)'; // olive moss
+      } else if (tone > 0.45) {
+        ctx.fillStyle = 'rgba(61, 57, 44, 0.34)'; // damp coastal humus
+      } else if (tone > 0.2) {
+        ctx.fillStyle = 'rgba(38, 43, 34, 0.36)'; // wet tidal dark earth
+        rStyle = 'rgba(155, 155, 155, 0.32)';
+      } else {
+        ctx.fillStyle = 'rgba(92, 86, 69, 0.26)'; // sandy silt patch
+      }
     }
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.fill();
+
+    for (const ox of [-s, 0, s]) {
+      for (const oy of [-s, 0, s]) {
+        if (x + ox + rad < 0 || x + ox - rad > s || y + oy + rad < 0 || y + oy - rad > s) continue;
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, rad, 0, Math.PI * 2);
+        ctx.fill();
+        if (rStyle) {
+          rCtx.fillStyle = rStyle;
+          rCtx.beginPath();
+          rCtx.arc(x + ox, y + oy, rad, 0, Math.PI * 2);
+          rCtx.fill();
+        }
+      }
+    }
   }
 
   // Fine gravel & soil micro-grain
@@ -2199,18 +2258,19 @@ export function getCoastalTerrainTextures(variant: 'mainland' | 'mangrove' = 'ma
     const x = hash2d(i * 7.1, 1.9) * s;
     const y = hash2d(i * 4.3, 6.4) * s;
     const sz = 1 + hash2d(i, 3.2) * 2.2;
-    const v = Math.floor(105 + hash2d(i * 2.1, 5.5) * 60);
-    ctx.fillStyle = `rgba(${v}, ${v - 4}, ${v - 10}, 0.18)`;
+    const v = Math.floor((variant === 'mangrove' ? 75 : 105) + hash2d(i * 2.1, 5.5) * 60);
+    ctx.fillStyle = `rgba(${v}, ${v - 4}, ${v - 10}, 0.20)`;
     ctx.fillRect(x, y, sz, sz);
     const bv = Math.floor(100 + hash2d(i * 3.3, 7.7) * 56);
     bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
     bCtx.fillRect(x, y, sz, sz);
   }
 
+  const rep = variant === 'mangrove' ? 0.075 : 0.045;
   const set: PbrTextureSet = {
-    map: configureTexture(colC, { srgb: true, repeatX: 0.045, repeatY: 0.045 }),
-    bumpMap: configureTexture(bumpC, { srgb: false, repeatX: 0.045, repeatY: 0.045 }),
-    roughnessMap: configureTexture(roughC, { srgb: false, repeatX: 0.045, repeatY: 0.045 }),
+    map: configureTexture(colC, { srgb: true, repeatX: rep, repeatY: rep }),
+    bumpMap: configureTexture(bumpC, { srgb: false, repeatX: rep, repeatY: rep }),
+    roughnessMap: configureTexture(roughC, { srgb: false, repeatX: rep, repeatY: rep }),
   };
   pbrSetCache.set(key, set);
   return set;
@@ -2792,6 +2852,422 @@ export function getSezBayHeaderTexture(code: string, subtitle: string, accent = 
   ctx.fillText(subtitle.toUpperCase(), 48, 104);
 
   const tex = configureTexture(canvas, { srgb: true, clamp: true });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+// Periodic seamless 2D value noise helper on [0, period)
+function seamlessNoise2(x: number, y: number, period: number, seed = 0): number {
+  const ix0 = ((Math.floor(x) % period) + period) % period;
+  const iy0 = ((Math.floor(y) % period) + period) % period;
+  const ix1 = (ix0 + 1) % period;
+  const iy1 = (iy0 + 1) % period;
+  const fx = x - Math.floor(x);
+  const fy = y - Math.floor(y);
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2d(ix0 + seed * 13.7, iy0 + seed * 7.3);
+  const b = hash2d(ix1 + seed * 13.7, iy0 + seed * 7.3);
+  const c = hash2d(ix0 + seed * 13.7, iy1 + seed * 7.3);
+  const d = hash2d(ix1 + seed * 13.7, iy1 + seed * 7.3);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+function seamlessFbm(nx: number, ny: number, basePeriod: number, octaves = 3, seed = 0): number {
+  let sum = 0;
+  let amp = 0.55;
+  let norm = 0;
+  let p = basePeriod;
+  for (let o = 0; o < octaves; o++) {
+    sum += seamlessNoise2(nx * p, ny * p, p, seed + o * 19.3) * amp;
+    norm += amp;
+    p *= 2;
+    amp *= 0.5;
+  }
+  return sum / Math.max(norm, 1e-6);
+}
+
+/** Seamless 512x512 Sahyadri basalt/strata + clean rock ledge PBR set for distant hills & ridges */
+export function getSahyadriMountainTextures(): PbrTextureSet {
+  const key = 'sahyadri-mountain-pbr-512-v3';
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const s = 512;
+  const colC = document.createElement('canvas');
+  colC.width = s;
+  colC.height = s;
+  const ctx = colC.getContext('2d')!;
+
+  const bumpC = document.createElement('canvas');
+  bumpC.width = s;
+  bumpC.height = s;
+  const bCtx = bumpC.getContext('2d')!;
+
+  const roughC = document.createElement('canvas');
+  roughC.width = s;
+  roughC.height = s;
+  const rCtx = roughC.getContext('2d')!;
+
+  const colImg = ctx.createImageData(s, s);
+  const bumpImg = bCtx.createImageData(s, s);
+  const roughImg = rCtx.createImageData(s, s);
+
+  for (let py = 0; py < s; py++) {
+    const ny = py / s;
+    for (let px = 0; px < s; px++) {
+      const nx = px / s;
+      const macro = seamlessFbm(nx, ny, 5, 3, 2.1);
+      const midCrag = seamlessFbm(nx + 0.17, ny + 0.43, 12, 2, 7.9);
+      const screeN = seamlessNoise2(nx * 24, ny * 24, 24, 19.3);
+      const cragRidge = 1.0 - Math.abs(screeN * 2.0 - 1.0);
+
+      // Clean Deccan trap horizontal basalt bedding + restrained vertical jointing (zero sandy speckle)
+      const strataPos = ny * 7.0 + (macro - 0.5) * 0.65 + (midCrag - 0.5) * 0.14;
+      const bedFrac = strataPos - Math.floor(strataPos);
+      const ledgeGroove = bedFrac < 0.13 ? 1.0 - bedFrac / 0.13 : 0.0;
+      const ledgeLip = bedFrac >= 0.13 && bedFrac < 0.34 ? 1.0 - (bedFrac - 0.13) / 0.21 : 0.0;
+
+      const vJointNoise = seamlessNoise2((nx + (macro - 0.5) * 0.05) * 16, ny * 6, 16, 13.1);
+      const vCrack = Math.pow(1.0 - Math.abs(vJointNoise * 2.0 - 1.0), 3.2);
+
+      // Calm neutral slate-grey albedo (166..238) with zero warm sandy/khaki tint
+      const baseLum =
+        198 +
+        (macro - 0.5) * 22 +
+        (midCrag - 0.5) * 16 +
+        (cragRidge - 0.5) * 8 +
+        ledgeLip * 16 -
+        ledgeGroove * 24 -
+        vCrack * 14;
+      const lum = Math.min(242, Math.max(164, Math.round(baseLum)));
+      const r = lum;
+      const g = lum;
+      const b = Math.min(244, lum + 2);
+
+      // Cleaner horizontal rock-ledge relief without grainy high-frequency static
+      const bumpVal =
+        128 +
+        (midCrag - 0.5) * 34 +
+        (cragRidge - 0.5) * 16 +
+        ledgeLip * 38 -
+        ledgeGroove * 52 -
+        vCrack * 32;
+      const bv = Math.min(228, Math.max(64, Math.round(bumpVal)));
+
+      // Matte high roughness: 0.89..0.98 (227..250)
+      const roughVal = 236 + ledgeGroove * 10 + vCrack * 8 - ledgeLip * 8;
+      const rv = Math.min(250, Math.max(227, Math.round(roughVal)));
+
+      const idx = (py * s + px) * 4;
+      colImg.data[idx] = r;
+      colImg.data[idx + 1] = g;
+      colImg.data[idx + 2] = b;
+      colImg.data[idx + 3] = 255;
+
+      bumpImg.data[idx] = bv;
+      bumpImg.data[idx + 1] = bv;
+      bumpImg.data[idx + 2] = bv;
+      bumpImg.data[idx + 3] = 255;
+
+      roughImg.data[idx] = rv;
+      roughImg.data[idx + 1] = rv;
+      roughImg.data[idx + 2] = rv;
+      roughImg.data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(colImg, 0, 0);
+  bCtx.putImageData(bumpImg, 0, 0);
+  rCtx.putImageData(roughImg, 0, 0);
+
+  const set: PbrTextureSet = {
+    map: configureTexture(colC, { srgb: true, anisotropy: 8 }),
+    bumpMap: configureTexture(bumpC, { srgb: false, anisotropy: 8 }),
+    roughnessMap: configureTexture(roughC, { srgb: false, anisotropy: 8 }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
+}
+
+/**
+ * Seamless 256x256 mottled leaf-cluster PBR set using high-value neutral light-grey luminance (~0.72..1.0)
+ * so multiplying by instanced foliage hues + vertex AO produces rich natural coastal greens without black crush.
+ */
+export function getFoliageCanopyPbrTextures(): PbrTextureSet {
+  const key = 'foliage-canopy-pbr-256';
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const s = 256;
+  const colC = document.createElement('canvas');
+  colC.width = s;
+  colC.height = s;
+  const ctx = colC.getContext('2d')!;
+
+  const bumpC = document.createElement('canvas');
+  bumpC.width = s;
+  bumpC.height = s;
+  const bCtx = bumpC.getContext('2d')!;
+
+  const roughC = document.createElement('canvas');
+  roughC.width = s;
+  roughC.height = s;
+  const rCtx = roughC.getContext('2d')!;
+
+  ctx.fillStyle = '#cfcfcf';
+  ctx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#787878';
+  bCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = '#e2e2e2'; // ~0.89 base matte roughness
+  rCtx.fillRect(0, 0, s, s);
+
+  // Tile-wrapped overlapping crisp leaf-clump ellipses (neutral high luminance 182..254)
+  for (let i = 0; i < 620; i++) {
+    const cx = hash2d(i * 1.7, 3.1) * s;
+    const cy = hash2d(i * 2.9, 6.7) * s;
+    const rx = 5.5 + hash2d(i, 9.4) * 10.5;
+    const ry = rx * (0.62 + hash2d(i, 12.8) * 0.34);
+    const ang = hash2d(i, 15.2) * Math.PI;
+    const t = hash2d(i, 21.6);
+
+    const lum = Math.round(184 + t * 70);
+    const cr = Math.min(255, lum - 2);
+    const cg = Math.min(255, lum + 1);
+    const cb = Math.min(255, lum - 4);
+    const bv = Math.round(92 + t * 136);
+    const rv = Math.round(210 + (1.0 - t) * 32); // 0.82..0.95 matte foliage roughness
+
+    for (const ox of [-s, 0, s]) {
+      for (const oy of [-s, 0, s]) {
+        if (cx + ox + rx < 0 || cx + ox - rx > s || cy + oy + ry < 0 || cy + oy - ry > s) continue;
+        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.72)`;
+        ctx.beginPath();
+        ctx.ellipse(cx + ox, cy + oy, rx, ry, ang, 0, Math.PI * 2);
+        ctx.fill();
+
+        bCtx.fillStyle = `rgba(${bv}, ${bv}, ${bv}, 0.78)`;
+        bCtx.beginPath();
+        bCtx.ellipse(cx + ox, cy + oy, rx * 0.92, ry * 0.92, ang, 0, Math.PI * 2);
+        bCtx.fill();
+
+        rCtx.fillStyle = `rgba(${rv}, ${rv}, ${rv}, 0.65)`;
+        rCtx.beginPath();
+        rCtx.ellipse(cx + ox, cy + oy, rx, ry, ang, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+    }
+  }
+
+  const set: PbrTextureSet = {
+    map: configureTexture(colC, { srgb: true, anisotropy: 8 }),
+    bumpMap: configureTexture(bumpC, { srgb: false, anisotropy: 8 }),
+    roughnessMap: configureTexture(roughC, { srgb: false, anisotropy: 8 }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
+}
+
+/** Seamless 128x256 vertical fibrous grey-brown tree bark PBR set */
+export function getTreeBarkPbrTextures(): PbrTextureSet {
+  const key = 'tree-bark-pbr-128x256';
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const w = 128;
+  const h = 256;
+  const colC = document.createElement('canvas');
+  colC.width = w;
+  colC.height = h;
+  const ctx = colC.getContext('2d')!;
+
+  const bumpC = document.createElement('canvas');
+  bumpC.width = w;
+  bumpC.height = h;
+  const bCtx = bumpC.getContext('2d')!;
+
+  const roughC = document.createElement('canvas');
+  roughC.width = w;
+  roughC.height = h;
+  const rCtx = roughC.getContext('2d')!;
+
+  const colImg = ctx.createImageData(w, h);
+  const bumpImg = bCtx.createImageData(w, h);
+  const roughImg = rCtx.createImageData(w, h);
+
+  for (let py = 0; py < h; py++) {
+    const ny = py / h;
+    for (let px = 0; px < w; px++) {
+      const nx = px / w;
+      // Vertically stretched bark ridges & fissures (high freq X, lower freq Y)
+      const warp = seamlessNoise2(nx * 8, ny * 8, 8, 4.1) * 0.08;
+      const ridge = seamlessNoise2((nx + warp) * 28, ny * 6, 28, 9.3);
+      const fiber = seamlessNoise2((nx + warp) * 44, ny * 16, 44, 15.7);
+      const fissure = Math.pow(ridge, 1.35) * 0.7 + fiber * 0.3;
+
+      // Muted grey-brown bark (kept moderately bright so trunk tint never crushes)
+      const base = 112 + fissure * 68;
+      const r = Math.min(255, Math.round(base * 1.06));
+      const g = Math.min(255, Math.round(base * 0.96));
+      const b = Math.min(255, Math.round(base * 0.84));
+
+      const bv = Math.min(245, Math.max(35, Math.round(48 + fissure * 185)));
+      const rv = Math.min(248, Math.max(235, Math.round(235 + (1.0 - fissure) * 12))); // 0.92..0.97
+
+      const idx = (py * w + px) * 4;
+      colImg.data[idx] = r;
+      colImg.data[idx + 1] = g;
+      colImg.data[idx + 2] = b;
+      colImg.data[idx + 3] = 255;
+
+      bumpImg.data[idx] = bv;
+      bumpImg.data[idx + 1] = bv;
+      bumpImg.data[idx + 2] = bv;
+      bumpImg.data[idx + 3] = 255;
+
+      roughImg.data[idx] = rv;
+      roughImg.data[idx + 1] = rv;
+      roughImg.data[idx + 2] = rv;
+      roughImg.data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(colImg, 0, 0);
+  bCtx.putImageData(bumpImg, 0, 0);
+  rCtx.putImageData(roughImg, 0, 0);
+
+  const set: PbrTextureSet = {
+    map: configureTexture(colC, { srgb: true, anisotropy: 8 }),
+    bumpMap: configureTexture(bumpC, { srgb: false, anisotropy: 8 }),
+    roughnessMap: configureTexture(roughC, { srgb: false, anisotropy: 8 }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
+}
+
+/** Seamless 512x512 mottled coastal grass, moss, leaf-litter & soil PBR set for right-side terrain & pads */
+export function getRightGroundEarthTextures(): PbrTextureSet {
+  const key = 'right-ground-earth-pbr-512';
+  const cached = pbrSetCache.get(key);
+  if (cached) return cached;
+
+  const s = 512;
+  const colC = document.createElement('canvas');
+  colC.width = s;
+  colC.height = s;
+  const ctx = colC.getContext('2d')!;
+
+  const bumpC = document.createElement('canvas');
+  bumpC.width = s;
+  bumpC.height = s;
+  const bCtx = bumpC.getContext('2d')!;
+
+  const roughC = document.createElement('canvas');
+  roughC.width = s;
+  roughC.height = s;
+  const rCtx = roughC.getContext('2d')!;
+
+  ctx.fillStyle = '#737d5e';
+  ctx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = '#f2f2f2'; // 0.95 matte ground
+  rCtx.fillRect(0, 0, s, s);
+
+  // Tile-wrapped organic patches of muted Konkan turf, moss, dry straw & dark earth
+  for (let i = 0; i < 680; i++) {
+    const cx = hash2d(i * 1.4, 5.2) * s;
+    const cy = hash2d(i * 3.1, 8.6) * s;
+    const rad = 10 + hash2d(i * 2.7, 1.9) * 34;
+    const tone = hash2d(i * 4.3, 7.1);
+
+    let fillCol: string;
+    let roughShade: number;
+    if (tone > 0.72) {
+      fillCol = 'rgba(138, 146, 108, 0.28)'; // sunlit dry coastal grass
+      roughShade = 244;
+    } else if (tone > 0.44) {
+      fillCol = 'rgba(92, 114, 70, 0.30)'; // muted coastal moss/turf
+      roughShade = 240;
+    } else if (tone > 0.18) {
+      fillCol = 'rgba(110, 102, 82, 0.28)'; // warm brown soil patch
+      roughShade = 248;
+    } else {
+      fillCol = 'rgba(72, 78, 56, 0.32)'; // deeper damp earth / litter
+      roughShade = 236;
+    }
+
+    for (const ox of [-s, 0, s]) {
+      for (const oy of [-s, 0, s]) {
+        if (cx + ox + rad < 0 || cx + ox - rad > s || cy + oy + rad < 0 || cy + oy - rad > s) continue;
+        ctx.fillStyle = fillCol;
+        ctx.beginPath();
+        ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
+        ctx.fill();
+
+        rCtx.fillStyle = `rgba(${roughShade}, ${roughShade}, ${roughShade}, 0.4)`;
+        rCtx.beginPath();
+        rCtx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+    }
+  }
+
+  // Fine grass-blade & mineral soil micro-speckles (wrapped seamlessly)
+  for (let i = 0; i < 6500; i++) {
+    const x = hash2d(i * 5.9, 2.3) * s;
+    const y = hash2d(i * 7.3, 4.1) * s;
+    const sz = 1 + hash2d(i, 9.7) * 2.2;
+    const light = i % 3 === 0;
+    ctx.fillStyle = light ? 'rgba(164, 172, 132, 0.20)' : 'rgba(64, 68, 48, 0.22)';
+    ctx.fillRect(x, y, sz, sz * 1.4);
+    const bv = Math.floor(88 + hash2d(i * 2.3, 6.9) * 82);
+    bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.fillRect(x, y, sz, sz);
+  }
+
+  const set: PbrTextureSet = {
+    map: configureTexture(colC, { srgb: true, repeatX: 0.052, repeatY: 0.052, anisotropy: 8 }),
+    bumpMap: configureTexture(bumpC, { srgb: false, repeatX: 0.052, repeatY: 0.052, anisotropy: 8 }),
+    roughnessMap: configureTexture(roughC, { srgb: false, repeatX: 0.052, repeatY: 0.052, anisotropy: 8 }),
+  };
+  pbrSetCache.set(key, set);
+  return set;
+}
+
+/** Soft 128x128 organic dappled humus / canopy contact grounding decal for tree groves */
+export function getGroveGroundShadowTexture(): THREE.CanvasTexture {
+  const key = 'grove-ground-shadow-128';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const s = 128;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, s, s);
+
+  const grad = ctx.createRadialGradient(s * 0.5, s * 0.5, s * 0.06, s * 0.5, s * 0.5, s * 0.48);
+  grad.addColorStop(0.0, 'rgba(34, 38, 24, 0.48)');
+  grad.addColorStop(0.55, 'rgba(46, 48, 32, 0.26)');
+  grad.addColorStop(1.0, 'rgba(46, 48, 32, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, s, s);
+
+  // Subtle dappled leaf-litter specks inside core
+  for (let i = 0; i < 42; i++) {
+    const a = hash2d(i, 2.7) * Math.PI * 2;
+    const r = Math.sqrt(hash2d(i, 5.1)) * s * 0.36;
+    const px = s * 0.5 + Math.cos(a) * r;
+    const py = s * 0.5 + Math.sin(a) * r;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(62, 54, 36, 0.22)' : 'rgba(26, 34, 20, 0.22)';
+    ctx.beginPath();
+    ctx.arc(px, py, 3 + hash2d(i, 8.9) * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = configureTexture(c, { srgb: true, clamp: true, anisotropy: 4 });
   textureCache.set(key, tex);
   return tex;
 }

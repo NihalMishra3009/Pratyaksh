@@ -1,23 +1,31 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { usePortStore } from '../../../store/usePortStore';
 import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
-import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
+import {
+  buildMergedGeometry,
+  createGroundedTrunkGeo,
+  createVolumetricCanopyGeo,
+  type GeometryPart,
+} from '../../../utils/geoHelpers';
 import { NO_OP_RAYCAST } from '../sharedAssets';
 import { attachWindSwayShader } from '../../../utils/windShader';
 import {
   getMinCorridorDistXZ,
+  getNorthPeninsulaShoreDist,
+  isInsideNorthPeninsula,
   sampleGreenZoneHillWorldHeight,
-  sampleNorthBankOuterZ,
-  sampleNorthBankShoreZ,
+  sampleNorthPeninsulaWorldY,
   sampleSouthCreekShoreZ,
 } from '../base/JnpaBaseMap';
 import {
+  getFoliageCanopyPbrTextures,
   getLeafyCanopyBrightTexture,
   getMangroveBufferSignTexture,
   getPalmFrondBrightTexture,
   getQuayConcreteTextures,
+  getTreeBarkPbrTextures,
   getVtsGateSignTexture,
   getVtsStationSignTexture,
   getZone2EcoReserveSignTexture,
@@ -29,6 +37,23 @@ const _col = new THREE.Color();
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
   return n - Math.floor(n);
+}
+
+function fbmNoise2(x: number, y: number): number {
+  const evalV = (px: number, py: number) => {
+    const ix = Math.floor(px);
+    const iy = Math.floor(py);
+    const fx = px - ix;
+    const fy = py - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const a = hash2(ix, iy);
+    const b = hash2(ix + 1, iy);
+    const c = hash2(ix, iy + 1);
+    const d = hash2(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  };
+  return evalV(x, y) * 0.65 + evalV(x * 2.15 + 7.3, y * 2.15 - 4.1) * 0.35;
 }
 
 const HILL_TRACK_WAYPOINTS: [number, number][] = [
@@ -94,37 +119,6 @@ export function isClearOfPiersChannelsAndRoads(wx: number, wz: number): boolean 
   return true;
 }
 
-/** Composed multi-lobe volumetric 3D organic tree crown (low-poly detail=0 outward smooth normals) */
-function createMultiLobeCrownGeo(variant: 'banyan' | 'neem' | 'shrub'): THREE.BufferGeometry {
-  const parts: GeometryPart[] = [];
-  const base = new THREE.DodecahedronGeometry(0.82, 0);
-
-  if (variant === 'banyan') {
-    parts.push(
-      { geo: base, pos: [0, 1.85, 0], scale: [1.35, 0.72, 1.35] },
-      { geo: base, pos: [0.62, 1.68, 0.34], scale: [0.95, 0.62, 0.92] },
-      { geo: base, pos: [-0.58, 1.64, -0.32], scale: [0.92, 0.6, 0.95] },
-      { geo: base, pos: [0.08, 2.22, -0.14], scale: [1.02, 0.62, 0.98] }
-    );
-  } else if (variant === 'neem') {
-    parts.push(
-      { geo: base, pos: [0, 1.95, 0], scale: [0.96, 1.05, 0.96] },
-      { geo: base, pos: [0.38, 1.78, -0.22], scale: [0.76, 0.84, 0.76] },
-      { geo: base, pos: [-0.34, 1.82, 0.28], scale: [0.78, 0.82, 0.78] },
-      { geo: base, pos: [0.04, 2.48, 0.04], scale: [0.68, 0.72, 0.68] }
-    );
-  } else {
-    parts.push(
-      { geo: base, pos: [0, 0.44, 0], scale: [0.75, 0.52, 0.75] },
-      { geo: base, pos: [0.35, 0.36, 0.16], scale: [0.58, 0.44, 0.58] },
-      { geo: base, pos: [-0.32, 0.38, -0.18], scale: [0.56, 0.42, 0.56] }
-    );
-  }
-  const merged = buildMergedGeometry(parts);
-  base.dispose();
-  return merged;
-}
-
 export function Step2GreenZoneAndMangroves() {
   const nightMode = usePortStore((s) => s.nightMode);
   const weatherMode = usePortStore((s) => s.weatherMode);
@@ -132,6 +126,8 @@ export function Step2GreenZoneAndMangroves() {
   const setSelectedEntity = usePortStore((s) => s.setSelectedEntity);
   const flyToPose = usePortStore((s) => s.flyToPose);
 
+  const foliagePbr = useMemo(() => getFoliageCanopyPbrTextures(), []);
+  const barkPbr = useMemo(() => getTreeBarkPbrTextures(), []);
   const canopyBrightTex = useMemo(() => getLeafyCanopyBrightTexture(), []);
   const palmBrightTex = useMemo(() => getPalmFrondBrightTexture(), []);
   const concretePbr = useMemo(() => getQuayConcreteTextures(false), []);
@@ -187,13 +183,12 @@ export function Step2GreenZoneAndMangroves() {
     terraceFencePosts,
     cornerBollards,
   } = useMemo(() => {
-    // Organic Multi-Lobe 3D Tree Crowns & Trunks (zero thin disappearing trunks!)
-    const banyanCrown = createMultiLobeCrownGeo('banyan');
-    const neemCrown = createMultiLobeCrownGeo('neem');
-    const shrubCrown = createMultiLobeCrownGeo('shrub');
+    // Organic Multi-Lobe 3D Tree Crowns with baked AO & grounded trunks
+    const banyanCrown = createVolumetricCanopyGeo('banyan');
+    const neemCrown = createVolumetricCanopyGeo('neem');
+    const shrubCrown = createVolumetricCanopyGeo('shrub');
 
-    const trunk = new THREE.CylinderGeometry(0.11, 0.21, 1.95, 6);
-    trunk.translate(0, 0.68, 0);
+    const trunk = createGroundedTrunkGeo(0.11, 0.21, 1.95);
 
     // Curved segmented coastal coconut palm trunk reaching straight up into crown (y = 2.65!)
     const pSeg = new THREE.CylinderGeometry(0.08, 0.13, 1.0, 6);
@@ -724,22 +719,34 @@ export function Step2GreenZoneAndMangroves() {
     tufts,
     boulders,
     mangroveTrees,
+    peninsulaBanyans,
+    peninsulaNeems,
+    peninsulaShrubs,
     marshReeds,
     trackPosts,
     solarbots,
     egretPaths,
   } = useMemo(() => {
-    const bList: { pos: [number, number, number]; sXZ: number; sY: number; rotY: number; col: string }[] = [];
-    const nList: { pos: [number, number, number]; sXZ: number; sY: number; rotY: number; col: string }[] = [];
+    type HillTreeSpec = {
+      pos: [number, number, number];
+      sXZ: number;
+      sY: number;
+      rotY: number;
+      tiltX: number;
+      tiltZ: number;
+      col: string;
+    };
+    const bList: HillTreeSpec[] = [];
+    const nList: HillTreeSpec[] = [];
     const pList: { pos: [number, number, number]; s: number; rotY: number; col: string }[] = [];
     const shList: { pos: [number, number, number]; s: number; rotY: number; col: string }[] = [];
     const tfList: { pos: [number, number, number]; s: number; rotY: number; col: string }[] = [];
     const bldList: { pos: [number, number, number]; s: number; rot: [number, number, number] }[] = [];
 
-    const banyanPalette = ['#2f6b32', '#3b7a38', '#4d8c40', '#387536'];
-    const neemPalette = ['#477d3b', '#5f8c43', '#6f9148', '#528540', '#a85c3a'];
+    const banyanPalette = ['#2e6133', '#3c7138', '#4d803e', '#5d7c42', '#376736'];
+    const neemPalette = ['#3b6e37', '#4e7e3e', '#608643', '#49753c', '#985c3c'];
     const palmPalette = ['#367239', '#4f8440', '#447a3c'];
-    const shrubPalette = ['#3b6b34', '#4e7c3d', '#628a45', '#2f5f2d'];
+    const shrubPalette = ['#386532', '#4b783b', '#5e8343', '#2e592d'];
 
     const isClearHillFeature = (wx: number, wz: number): boolean => {
       if (!isClearOfPiersChannelsAndRoads(wx, wz)) return false;
@@ -776,23 +783,27 @@ export function Step2GreenZoneAndMangroves() {
       if (!isClearHillFeature(wx, wz)) continue;
 
       const groundY = Math.max(0.56, 0.42 + Math.max(0, h));
-      const wy = groundY - 0.35;
+      const wy = groundY - 0.16;
       const pick = hash2(wx * 0.37, wz * 0.53);
       if (pick < 0.43 && bList.length < 440) {
         bList.push({
           pos: [wx, wy, wz],
-          sXZ: 0.85 + hash2(i, 9.1) * 0.72,
-          sY: 0.9 + hash2(i, 14.3) * 0.68,
+          sXZ: 0.76 + hash2(i, 9.1) * 0.72,
+          sY: 0.80 + hash2(i, 14.3) * 0.68,
           rotY: hash2(i, 3.1) * Math.PI * 2,
+          tiltX: (hash2(i, 17.1) - 0.5) * 0.11,
+          tiltZ: (hash2(i, 19.3) - 0.5) * 0.11,
           col: banyanPalette[i % banyanPalette.length],
         });
       } else if (pick < 0.86 && nList.length < 380) {
         const isBlossom = i % 17 === 0;
         nList.push({
           pos: [wx, wy, wz],
-          sXZ: 0.82 + hash2(i, 11.2) * 0.68,
-          sY: 0.92 + hash2(i, 6.4) * 0.74,
+          sXZ: 0.74 + hash2(i, 11.2) * 0.68,
+          sY: 0.82 + hash2(i, 6.4) * 0.72,
           rotY: hash2(i, 7.2) * Math.PI * 2,
+          tiltX: (hash2(i, 21.7) - 0.5) * 0.11,
+          tiltZ: (hash2(i, 23.1) - 0.5) * 0.11,
           col: isBlossom ? neemPalette[4] : neemPalette[i % 4],
         });
       } else if (h < 4.2 && pList.length < 105) {
@@ -887,43 +898,119 @@ export function Step2GreenZoneAndMangroves() {
       }
     }
 
-    // 2. ZONE 8 Nhava Creek Rhizophora Prop-Root Mangroves & Marsh Reeds
-    const mangList: { pos: [number, number, number]; sXZ: number; sY: number; rotY: number; col: string }[] = [];
+    // 2. ZONE 8 Nhava Creek & Upper-Left Mangrove Peninsula (Organic Multi-Cluster Forest)
+    type TreeSpec = {
+      pos: [number, number, number];
+      sXZ: number;
+      sY: number;
+      rotY: number;
+      tiltX: number;
+      tiltZ: number;
+      col: string;
+    };
+    const mangList: TreeSpec[] = [];
+    const penBanyanList: TreeSpec[] = [];
+    const penNeemList: TreeSpec[] = [];
+    const penShrubList: { pos: [number, number, number]; s: number; rotY: number; col: string }[] = [];
     const reedList: { pos: [number, number, number]; s: number; rotY: number; col: string }[] = [];
-    const mangPalette = ['#1f613d', '#2a7246', '#378251', '#256e43'];
 
-    let mSeed = 0;
-    for (let gx = -44; gx <= 240; gx += 6.2) {
-      for (let gz = -168; gz <= -80; gz += 5.4) {
-        mSeed++;
-        const wx = gx + (hash2(mSeed * 1.9, 3.3) - 0.5) * 4.8;
-        const wz = gz + (hash2(mSeed * 2.7, 7.1) - 0.5) * 4.2;
-        if (!isClearOfPiersChannelsAndRoads(wx, wz)) continue;
-        const northShore = sampleNorthBankShoreZ(wx);
-        const northOuter = sampleNorthBankOuterZ(wx);
-        const southShore = sampleSouthCreekShoreZ(wx);
-        const inNorthFringe = wz <= northShore + 1.8 && wz >= northOuter + 3.5;
-        const inSouthCove =
-          (wx >= 6 && wx <= 56 && wz <= -77.5 && wz >= southShore - 1.5) ||
-          (wx >= 92 && wx <= 158 && wz <= -77.5 && wz >= southShore - 1.5);
-        if (!inNorthFringe && !inSouthCove) continue;
-        if (Math.hypot(wx - 24, wz + 81.5) < 5.5) continue;
+    const mangPalette = ['#235235', '#2f633b', '#3c7143', '#497a47'];
+    const penBanyanPalette = ['#265031', '#336038', '#416f40', '#4d7845'];
+    const penNeemPalette = ['#2c5634', '#39663c', '#487443', '#557d47'];
+    const penShrubPalette = ['#2b4f2e', '#385e36', '#466a3d', '#315632'];
 
-        if (mangList.length < 320) {
+    // Stratified golden-angle Poisson-like sampling across the entire visible peninsula (-58..244, -242..-80)
+    const penSamples = 2900;
+    for (let i = 0; i < penSamples; i++) {
+      const u = (i * 0.61803398875) % 1;
+      const v = (i + 0.5) / penSamples;
+      const wx = -58 + u * 302 + (hash2(i * 1.43, 5.7) - 0.5) * 3.1;
+      const wz = -242 + v * 162 + (hash2(i * 2.81, 8.3) - 0.5) * 3.1;
+
+      if (!isClearOfPiersChannelsAndRoads(wx, wz)) continue;
+      if (Math.hypot(wx - 24, wz + 81.5) < 5.5) continue;
+
+      const onNorthPeninsula = isInsideNorthPeninsula(wx, wz, 2.2);
+      const southShore = sampleSouthCreekShoreZ(wx);
+      const inSouthCove =
+        (wx >= 6 && wx <= 56 && wz <= -77.5 && wz >= southShore - 1.5) ||
+        (wx >= 92 && wx <= 158 && wz <= -77.5 && wz >= southShore - 1.5);
+
+      if (!onNorthPeninsula && !inSouthCove) continue;
+
+      const shoreDist = onNorthPeninsula ? getNorthPeninsulaShoreDist(wx, wz) : 1.5;
+      // Multi-scale FBM clump modulation creates natural dense groves & small clearings
+      const clump = fbmNoise2(wx * 0.052 + 1.8, wz * 0.052 - 3.4);
+      const detailVar = hash2(wx * 0.71, wz * 0.63);
+      const groundY = onNorthPeninsula ? sampleNorthPeninsulaWorldY(wx, wz) - 0.14 : 0.24;
+
+      // Dense Rhizophora mangrove clusters along the tidal edge (shoreDist < 14) + south coves
+      if ((!onNorthPeninsula || shoreDist < 14.0) && mangList.length < 560) {
+        if (clump > 0.30 || shoreDist < 6.5) {
           mangList.push({
-            pos: [wx, wz > northShore - 0.8 ? 0.16 : 0.34, wz],
-            sXZ: 0.92 + hash2(mSeed, 5.1) * 0.65,
-            sY: 0.95 + hash2(mSeed, 9.7) * 0.72,
-            rotY: hash2(mSeed, 2.3) * Math.PI * 2,
-            col: mangPalette[mSeed % mangPalette.length],
+            pos: [wx, groundY, wz],
+            sXZ: 0.74 + hash2(i, 5.1) * 0.78,
+            sY: 0.76 + hash2(i, 9.7) * 0.80,
+            rotY: hash2(i, 2.3) * Math.PI * 2,
+            tiltX: (hash2(i, 17.1) - 0.5) * 0.14,
+            tiltZ: (hash2(i, 19.3) - 0.5) * 0.14,
+            col: mangPalette[Math.floor(detailVar * 97) % mangPalette.length],
           });
         }
-        if (reedList.length < 200 && mSeed % 2 === 0) {
+        if (reedList.length < 280 && shoreDist < 8.5 && i % 2 === 0) {
           reedList.push({
-            pos: [wx + 1.2, 0.28, wz + 0.8],
-            s: 0.85 + hash2(mSeed, 13.3) * 0.55,
-            rotY: hash2(mSeed, 6.6) * Math.PI * 2,
-            col: '#4b864f',
+            pos: [wx + (hash2(i, 21.1) - 0.5) * 1.4, groundY + 0.04, wz + (hash2(i, 23.7) - 0.5) * 1.4],
+            s: 0.75 + hash2(i, 13.3) * 0.62,
+            rotY: hash2(i, 6.6) * Math.PI * 2,
+            col: i % 3 === 0 ? '#3f7644' : '#4d824b',
+          });
+        }
+      }
+
+      // Inland mixed coastal forest filling the entire rear peninsula & breaking up the back edge
+      if (onNorthPeninsula && shoreDist >= 7.5) {
+        if (clump < 0.29) {
+          // Occasional low coastal shrub inside small clearings
+          if (penShrubList.length < 480 && detailVar > 0.45) {
+            penShrubList.push({
+              pos: [wx, groundY - 0.08, wz],
+              s: 0.72 + hash2(i, 31.4) * 0.70,
+              rotY: hash2(i, 29.1) * Math.PI * 2,
+              col: penShrubPalette[i % penShrubPalette.length],
+            });
+          }
+          continue;
+        }
+
+        if (detailVar < 0.48 && penBanyanList.length < 360) {
+          penBanyanList.push({
+            pos: [wx, groundY, wz],
+            sXZ: 0.76 + hash2(i, 41.2) * 0.78,
+            sY: 0.78 + hash2(i, 43.8) * 0.76,
+            rotY: hash2(i, 47.1) * Math.PI * 2,
+            tiltX: (hash2(i, 51.3) - 0.5) * 0.13,
+            tiltZ: (hash2(i, 53.9) - 0.5) * 0.13,
+            col: penBanyanPalette[i % penBanyanPalette.length],
+          });
+        } else if (penNeemList.length < 420) {
+          penNeemList.push({
+            pos: [wx, groundY, wz],
+            sXZ: 0.74 + hash2(i, 61.7) * 0.76,
+            sY: 0.80 + hash2(i, 67.2) * 0.80,
+            rotY: hash2(i, 71.4) * Math.PI * 2,
+            tiltX: (hash2(i, 73.1) - 0.5) * 0.14,
+            tiltZ: (hash2(i, 79.8) - 0.5) * 0.14,
+            col: penNeemPalette[i % penNeemPalette.length],
+          });
+        }
+
+        // Dense understory coastal shrubs around tree bases and outer headland edges
+        if (penShrubList.length < 480 && detailVar > 0.32) {
+          penShrubList.push({
+            pos: [wx + (hash2(i, 83.2) - 0.5) * 1.6, groundY - 0.08, wz + (hash2(i, 89.4) - 0.5) * 1.6],
+            s: 0.74 + hash2(i, 91.7) * 0.72,
+            rotY: hash2(i, 97.3) * Math.PI * 2,
+            col: penShrubPalette[(i + 1) % penShrubPalette.length],
           });
         }
       }
@@ -946,6 +1033,9 @@ export function Step2GreenZoneAndMangroves() {
       tufts: tfList,
       boulders: bldList,
       mangroveTrees: mangList,
+      peninsulaBanyans: penBanyanList,
+      peninsulaNeems: penNeemList,
+      peninsulaShrubs: penShrubList,
       marshReeds: reedList,
       trackPosts: tPosts,
       solarbots: [
@@ -962,9 +1052,14 @@ export function Step2GreenZoneAndMangroves() {
   const forestMats = useMemo(() => {
     const crownMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.88,
+      map: foliagePbr.map,
+      bumpMap: foliagePbr.bumpMap,
+      bumpScale: 0.045,
+      roughnessMap: foliagePbr.roughnessMap,
+      vertexColors: true,
+      roughness: 0.9,
       metalness: 0,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     attachWindSwayShader(crownMat, windUniforms, 0.045, 1.15, 2.2, 'gz_crown');
 
@@ -980,9 +1075,14 @@ export function Step2GreenZoneAndMangroves() {
 
     const shrubMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.9,
+      map: foliagePbr.map,
+      bumpMap: foliagePbr.bumpMap,
+      bumpScale: 0.035,
+      roughnessMap: foliagePbr.roughnessMap,
+      vertexColors: true,
+      roughness: 0.92,
       metalness: 0,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     attachWindSwayShader(shrubMat, windUniforms, 0.04, 0.1, 0.9, 'gz_shrub');
 
@@ -997,7 +1097,7 @@ export function Step2GreenZoneAndMangroves() {
     attachWindSwayShader(tuftMat, windUniforms, 0.06, 0.05, 0.6, 'gz_tuft');
 
     return { crownMat, palmMat, shrubMat, tuftMat };
-  }, [canopyBrightTex, palmBrightTex, windUniforms]);
+  }, [canopyBrightTex, foliagePbr, palmBrightTex, windUniforms]);
 
   const banyanCanopyRef = useRef<THREE.InstancedMesh>(null);
   const banyanTrunkRef = useRef<THREE.InstancedMesh>(null);
@@ -1011,6 +1111,11 @@ export function Step2GreenZoneAndMangroves() {
   const mangRootRef = useRef<THREE.InstancedMesh>(null);
   const mangTrunkRef = useRef<THREE.InstancedMesh>(null);
   const mangCrownRef = useRef<THREE.InstancedMesh>(null);
+  const penBanyanCrownRef = useRef<THREE.InstancedMesh>(null);
+  const penBanyanTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const penNeemCrownRef = useRef<THREE.InstancedMesh>(null);
+  const penNeemTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const penShrubRef = useRef<THREE.InstancedMesh>(null);
   const reedRef = useRef<THREE.InstancedMesh>(null);
   const trackPostRef = useRef<THREE.InstancedMesh>(null);
   const fencePostRef = useRef<THREE.InstancedMesh>(null);
@@ -1027,15 +1132,15 @@ export function Step2GreenZoneAndMangroves() {
   const solarBollardMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   useLayoutEffect(() => {
-    const bindTrees = (
+    const bindTiltedTrees = (
       canMesh: THREE.InstancedMesh | null,
       trMesh: THREE.InstancedMesh | null,
-      items: { pos: [number, number, number]; sXZ: number; sY: number; rotY: number; col: string }[]
+      items: { pos: [number, number, number]; sXZ: number; sY: number; rotY: number; tiltX: number; tiltZ: number; col: string }[]
     ) => {
       if (!canMesh || !trMesh) return;
       items.forEach((it, i) => {
         _dummy.position.set(...it.pos);
-        _dummy.rotation.set(0, it.rotY, 0);
+        _dummy.rotation.set(it.tiltX, it.rotY, it.tiltZ);
         _dummy.scale.set(it.sXZ, it.sY, it.sXZ);
         _dummy.updateMatrix();
         canMesh.setMatrixAt(i, _dummy.matrix);
@@ -1050,8 +1155,8 @@ export function Step2GreenZoneAndMangroves() {
       trMesh.matrixAutoUpdate = false;
     };
 
-    bindTrees(banyanCanopyRef.current, banyanTrunkRef.current, banyans);
-    bindTrees(neemCanopyRef.current, neemTrunkRef.current, neems);
+    bindTiltedTrees(banyanCanopyRef.current, banyanTrunkRef.current, banyans);
+    bindTiltedTrees(neemCanopyRef.current, neemTrunkRef.current, neems);
 
     if (palmCanopyRef.current && palmTrunkRef.current) {
       palms.forEach((pm, i) => {
@@ -1116,7 +1221,7 @@ export function Step2GreenZoneAndMangroves() {
     if (mangRootRef.current && mangTrunkRef.current && mangCrownRef.current) {
       mangroveTrees.forEach((mg, i) => {
         _dummy.position.set(...mg.pos);
-        _dummy.rotation.set(0, mg.rotY, 0);
+        _dummy.rotation.set(mg.tiltX, mg.rotY, mg.tiltZ);
         _dummy.scale.set(mg.sXZ, mg.sY, mg.sXZ);
         _dummy.updateMatrix();
         mangRootRef.current!.setMatrixAt(i, _dummy.matrix);
@@ -1130,6 +1235,24 @@ export function Step2GreenZoneAndMangroves() {
         m.matrixAutoUpdate = false;
       });
       if (mangCrownRef.current.instanceColor) mangCrownRef.current.instanceColor.needsUpdate = true;
+    }
+
+    bindTiltedTrees(penBanyanCrownRef.current, penBanyanTrunkRef.current, peninsulaBanyans);
+    bindTiltedTrees(penNeemCrownRef.current, penNeemTrunkRef.current, peninsulaNeems);
+
+    if (penShrubRef.current) {
+      peninsulaShrubs.forEach((sh, i) => {
+        _dummy.position.set(...sh.pos);
+        _dummy.rotation.set(0, sh.rotY, 0);
+        _dummy.scale.set(sh.s, sh.s, sh.s);
+        _dummy.updateMatrix();
+        penShrubRef.current!.setMatrixAt(i, _dummy.matrix);
+        _col.set(sh.col);
+        penShrubRef.current!.setColorAt(i, _col);
+      });
+      penShrubRef.current.instanceMatrix.needsUpdate = true;
+      if (penShrubRef.current.instanceColor) penShrubRef.current.instanceColor.needsUpdate = true;
+      penShrubRef.current.matrixAutoUpdate = false;
     }
 
     if (reedRef.current) {
@@ -1207,11 +1330,87 @@ export function Step2GreenZoneAndMangroves() {
     tufts,
     boulders,
     mangroveTrees,
+    peninsulaBanyans,
+    peninsulaNeems,
+    peninsulaShrubs,
     marshReeds,
     trackPosts,
     terraceFencePosts,
     cornerBollards,
     solarbots,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      banyanCrownGeo.dispose();
+      neemCrownGeo.dispose();
+      palmCrownGeo.dispose();
+      palmTrunkGeo.dispose();
+      treeTrunkGeo.dispose();
+      shrubCrownGeo.dispose();
+      tuftGeo.dispose();
+      boulderGeo.dispose();
+      propRootGeo.dispose();
+      egretGeo.dispose();
+      trackGeo.dispose();
+      retainingWallGeo.dispose();
+      garlandDrainGeo.dispose();
+      vtsFoundationSkirtGeo.dispose();
+      vtsTerraceSlabGeo.dispose();
+      vtsFenceSteelGeo.dispose();
+      vtsFenceMeshGeo.dispose();
+      vtsTowerSilverGeo.dispose();
+      vtsTowerRedGeo.dispose();
+      vtsTowerYellowGeo.dispose();
+      vtsShelterWhiteGeo.dispose();
+      vtsShelterBlueGeo.dispose();
+      vtsShelterDarkGeo.dispose();
+      vtsShelterGlassGeo.dispose();
+      vtsSolarGeo.dispose();
+      vtsRadarBarGeo.dispose();
+      vtsMetWhiteGeo.dispose();
+      vtsSuvWhiteGeo.dispose();
+      vtsSuvDarkGeo.dispose();
+      boardwalkGeo.dispose();
+      ecoParkGeo.dispose();
+      forestMats.crownMat.dispose();
+      forestMats.palmMat.dispose();
+      forestMats.shrubMat.dispose();
+      forestMats.tuftMat.dispose();
+    };
+  }, [
+    banyanCrownGeo,
+    neemCrownGeo,
+    palmCrownGeo,
+    palmTrunkGeo,
+    treeTrunkGeo,
+    shrubCrownGeo,
+    tuftGeo,
+    boulderGeo,
+    propRootGeo,
+    egretGeo,
+    trackGeo,
+    retainingWallGeo,
+    garlandDrainGeo,
+    vtsFoundationSkirtGeo,
+    vtsTerraceSlabGeo,
+    vtsFenceSteelGeo,
+    vtsFenceMeshGeo,
+    vtsTowerSilverGeo,
+    vtsTowerRedGeo,
+    vtsTowerYellowGeo,
+    vtsShelterWhiteGeo,
+    vtsShelterBlueGeo,
+    vtsShelterDarkGeo,
+    vtsShelterGlassGeo,
+    vtsSolarGeo,
+    vtsRadarBarGeo,
+    vtsMetWhiteGeo,
+    vtsSuvWhiteGeo,
+    vtsSuvDarkGeo,
+    boardwalkGeo,
+    ecoParkGeo,
+    forestMats,
   ]);
 
   useFrame((state, rawDelta) => {
@@ -1297,7 +1496,14 @@ export function Step2GreenZoneAndMangroves() {
 
       {/* Dense Multi-Lobe Konkan Forest (Every trunk matched 1:1 with volumetric 3D crown!) */}
       <instancedMesh ref={banyanTrunkRef} geometry={treeTrunkGeo} args={[undefined, undefined, banyans.length]} raycast={NO_OP_RAYCAST}>
-        <meshStandardMaterial color="#664f3b" roughness={0.92} />
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.06}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#d2c7b8"
+          roughness={0.94}
+        />
       </instancedMesh>
       <instancedMesh
         ref={banyanCanopyRef}
@@ -1310,7 +1516,14 @@ export function Step2GreenZoneAndMangroves() {
       />
 
       <instancedMesh ref={neemTrunkRef} geometry={treeTrunkGeo} args={[undefined, undefined, neems.length]} raycast={NO_OP_RAYCAST}>
-        <meshStandardMaterial color="#5d4836" roughness={0.92} />
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.06}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#c8bcb0"
+          roughness={0.94}
+        />
       </instancedMesh>
       <instancedMesh
         ref={neemCanopyRef}
@@ -1554,18 +1767,80 @@ export function Step2GreenZoneAndMangroves() {
         />
       </instancedMesh>
 
-      {/* ZONE 8: Nhava Creek Rhizophora Prop-Root Mangroves, Salt-Marsh Reeds, Boardwalk & Egrets */}
-      <instancedMesh ref={mangRootRef} geometry={propRootGeo} args={[undefined, undefined, mangroveTrees.length]} raycast={NO_OP_RAYCAST}>
-        <meshStandardMaterial color="#5b4634" roughness={0.92} />
+      {/* ZONE 8: Nhava Creek Rhizophora Prop-Root Mangroves, Inland Coastal Forest & Salt-Marsh Reeds */}
+      <instancedMesh ref={mangRootRef} geometry={propRootGeo} args={[undefined, undefined, mangroveTrees.length]} castShadow={false} receiveShadow={false} raycast={NO_OP_RAYCAST}>
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.05}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#c2b4a4"
+          roughness={0.94}
+        />
       </instancedMesh>
-      <instancedMesh ref={mangTrunkRef} geometry={treeTrunkGeo} args={[undefined, undefined, mangroveTrees.length]} raycast={NO_OP_RAYCAST}>
-        <meshStandardMaterial color="#67503d" roughness={0.9} />
+      <instancedMesh ref={mangTrunkRef} geometry={treeTrunkGeo} args={[undefined, undefined, mangroveTrees.length]} castShadow={false} receiveShadow={false} raycast={NO_OP_RAYCAST}>
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.06}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#d2c7b8"
+          roughness={0.94}
+        />
       </instancedMesh>
       <instancedMesh
         ref={mangCrownRef}
         geometry={banyanCrownGeo}
         material={forestMats.crownMat}
         args={[undefined, undefined, mangroveTrees.length]}
+        castShadow={false}
+        receiveShadow={false}
+        raycast={NO_OP_RAYCAST}
+      />
+      <instancedMesh ref={penBanyanTrunkRef} geometry={treeTrunkGeo} args={[undefined, undefined, peninsulaBanyans.length]} castShadow={false} receiveShadow={false} raycast={NO_OP_RAYCAST}>
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.06}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#ccc0b2"
+          roughness={0.94}
+        />
+      </instancedMesh>
+      <instancedMesh
+        ref={penBanyanCrownRef}
+        geometry={banyanCrownGeo}
+        material={forestMats.crownMat}
+        args={[undefined, undefined, peninsulaBanyans.length]}
+        castShadow={false}
+        receiveShadow={false}
+        raycast={NO_OP_RAYCAST}
+      />
+      <instancedMesh ref={penNeemTrunkRef} geometry={treeTrunkGeo} args={[undefined, undefined, peninsulaNeems.length]} castShadow={false} receiveShadow={false} raycast={NO_OP_RAYCAST}>
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.06}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#c6b9ab"
+          roughness={0.94}
+        />
+      </instancedMesh>
+      <instancedMesh
+        ref={penNeemCrownRef}
+        geometry={neemCrownGeo}
+        material={forestMats.crownMat}
+        args={[undefined, undefined, peninsulaNeems.length]}
+        castShadow={false}
+        receiveShadow={false}
+        raycast={NO_OP_RAYCAST}
+      />
+      <instancedMesh
+        ref={penShrubRef}
+        geometry={shrubCrownGeo}
+        material={forestMats.shrubMat}
+        args={[undefined, undefined, peninsulaShrubs.length]}
+        castShadow={false}
         receiveShadow={false}
         raycast={NO_OP_RAYCAST}
       />
@@ -1574,6 +1849,7 @@ export function Step2GreenZoneAndMangroves() {
         geometry={tuftGeo}
         material={forestMats.tuftMat}
         args={[undefined, undefined, marshReeds.length]}
+        castShadow={false}
         receiveShadow={false}
         raycast={NO_OP_RAYCAST}
       />

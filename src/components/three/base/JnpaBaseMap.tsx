@@ -1,19 +1,28 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { usePortStore } from '../../../store/usePortStore';
 import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
-import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
+import {
+  buildMergedGeometry,
+  createGroundedTrunkGeo,
+  createVolumetricCanopyGeo,
+  type GeometryPart,
+} from '../../../utils/geoHelpers';
 import { buildPolygonExtrudeGeometry, buildPolylineRibbonGeometry } from '../../../utils/gisProjection';
 import {
   getAsphaltRoadTextures,
   getCoastalTerrainTextures,
+  getFoliageCanopyPbrTextures,
   getGreenHillEarthTextures,
-  getLeafyCanopyBrightTexture,
+  getGroveGroundShadowTexture,
   getLongitudinalCurbTexture,
   getQuayConcreteTextures,
   getRailBallastTextures,
+  getRightGroundEarthTextures,
   getSafetyCurbTextures,
+  getSahyadriMountainTextures,
+  getTreeBarkPbrTextures,
   getWetMudflatTextures,
 } from '../../../utils/pbrTextures';
 import { BASE_LAND_SECTIONS, BASE_TERMINAL_SECTIONS } from './jnpaBaseSections';
@@ -303,6 +312,66 @@ function sampleMultiSpurHillHeight(
   worldOffset?: [number, number],
   ridged = false
 ): number {
+  if (ridged) {
+    // Domain-warped Sahyadri / Deccan trap massif with directional descending spurs & V-shaped gullies
+    const wShiftX = (noise2(px * 0.0045 + seed, pz * 0.0045 - seed * 0.3) - 0.5) * 92;
+    const wShiftZ = (noise2(px * 0.0045 + seed + 13.7, pz * 0.0045 + 7.1) - 0.5) * 92;
+    const wx = px + wShiftX;
+    const wz = pz + wShiftZ;
+
+    // Massif spine envelope elongated along major range axis with organic coastal flank
+    const u = wx / (width * 0.5);
+    const v = wz / (depth * 0.5);
+    const alongMajor = width >= depth ? Math.abs(u) : Math.abs(v);
+    const acrossMinor = width >= depth ? Math.abs(v) : Math.abs(u);
+    const endTaper = 1.0 - SMOOTHSTEP(0.76, 1.02, alongMajor);
+    const flankTaper = Math.pow(Math.max(0, 1.0 - acrossMinor * 0.96), 0.92);
+    const envelope = endTaper * flankTaper;
+    if (envelope <= 0.001) return 0;
+
+    // Orient spurs ~38 deg off cardinal axes to break up grid alignment
+    const sx = wx * 0.78 + wz * 0.62;
+    const sz = -wx * 0.62 + wz * 0.78;
+
+    // 4-octave ridged multifractal backbone (crisp spines + deep inter-ridge saddles)
+    let sum = 0;
+    let amp = 0.54;
+    let freq = 0.0072;
+    let weight = 1.0;
+    for (let oct = 0; oct < 4; oct++) {
+      const fX = oct === 0 ? freq * 0.72 : freq;
+      const fZ = oct === 0 ? freq * 1.28 : freq;
+      const n = noise2(sx * fX + seed * (oct + 1.7), sz * fZ + seed * (oct * 0.91));
+      let signal = 1.0 - Math.abs(n * 2.0 - 1.0);
+      signal = Math.pow(signal, 1.55) * weight;
+      weight = Math.max(0.18, Math.min(1.0, signal * 1.85));
+      sum += signal * amp;
+      freq *= 2.08;
+      amp *= 0.48;
+    }
+
+    // Sharp V-shaped coastal erosion gullies carved into flanks
+    const gNoiseA = Math.abs(noise2(sx * 0.019 + seed * 2.3, sz * 0.013 - 4.1) * 2.0 - 1.0);
+    const gNoiseB = Math.abs(noise2(wx * 0.031 - 5.2, wz * 0.031 + seed * 1.4) * 2.0 - 1.0);
+    const vNotch = (1.0 - Math.pow(gNoiseA, 0.72)) * 0.24 + (1.0 - Math.pow(gNoiseB, 0.78)) * 0.11;
+
+    const rawH = Math.max(0, (Math.min(1.18, sum) - vNotch * 0.75) * maxHeight * envelope);
+
+    // Subtle Deccan trap plateau / horizontal basalt bench stepping (Matheran / Uran stepped cliffs)
+    const stepSize = maxHeight * 0.185;
+    const stepIdx = Math.floor(rawH / stepSize);
+    const stepFrac = rawH / stepSize - stepIdx;
+    const terraced = (stepIdx + SMOOTHSTEP(0.24, 0.68, stepFrac)) * stepSize;
+    let h = rawH * 0.56 + terraced * 0.44;
+
+    // Restrained flat-topped mesa cap above 78% elevation
+    const capH = maxHeight * 0.78;
+    if (h > capH) {
+      h = capH + (h - capH) * 0.34;
+    }
+    return h;
+  }
+
   const warpX = (noise2(px * 0.022 + seed, pz * 0.022) - 0.5) * 0.55;
   const warpZ = (noise2(px * 0.022 + seed + 11, pz * 0.022 + 7) - 0.5) * 0.55;
 
@@ -314,30 +383,11 @@ function sampleMultiSpurHillHeight(
     Math.abs(rx) * 0.88 + Math.abs(rz) * 0.36,
     Math.abs(rz) * 0.88 + Math.abs(rx) * 0.36
   );
-  const envelope = Math.pow(Math.max(0, 1 - polyDist), ridged ? 1.15 : 1.3);
+  const envelope = Math.pow(Math.max(0, 1 - polyDist), 1.3);
 
-  let ridge = 0;
-  if (ridged) {
-    // 4-octave ridged multifractal displacement for dramatic Sahyadri basalt crests
-    let sum = 0;
-    let amp = 0.56;
-    let freq = 0.011;
-    let weight = 1.0;
-    for (let oct = 0; oct < 4; oct++) {
-      const n = noise2(px * freq + seed * (oct + 1.3), pz * freq + seed * (oct * 0.7));
-      let signal = 1.0 - Math.abs(n * 2 - 1);
-      signal = Math.pow(signal, 1.85) * weight;
-      weight = Math.max(0.15, Math.min(1, signal * 1.9));
-      sum += signal * amp;
-      freq *= 2.15;
-      amp *= 0.48;
-    }
-    ridge = Math.min(1.15, sum);
-  } else {
-    const n1 = Math.abs(noise2(px * 0.036 + seed, pz * 0.036) * 2 - 1);
-    const n2 = noise2(px * 0.088 + seed * 1.7, pz * 0.088);
-    ridge = (1.0 - n1) * 0.66 + n2 * 0.34;
-  }
+  const n1 = Math.abs(noise2(px * 0.036 + seed, pz * 0.036) * 2 - 1);
+  const n2 = noise2(px * 0.088 + seed * 1.7, pz * 0.088);
+  const ridge = (1.0 - n1) * 0.66 + n2 * 0.34;
 
   if (seaSkirt > 0 && polyDist >= 0.88) {
     return -seaSkirt * Math.min(1, (polyDist - 0.88) / 0.25);
@@ -461,33 +511,119 @@ function createIrregularRidgeGeometry(
   colorsRGB: [string, string, string],
   seaSkirt = 0,
   worldOffset?: [number, number],
-  ridged = false
+  ridged = false,
+  segsX = 64,
+  segsZ = 64
 ): THREE.BufferGeometry {
-  const segs = ridged ? 64 : 64;
-  const geo = new THREE.PlaneGeometry(width, depth, segs, segs);
+  const geo = new THREE.PlaneGeometry(width, depth, segsX, segsZ);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-  const c0 = new THREE.Color(colorsRGB[0]);
-  const c1 = new THREE.Color(colorsRGB[1]);
-  const c2 = new THREE.Color(colorsRGB[2]);
-  const tmp = new THREE.Color();
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
 
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i);
     const pz = pos.getZ(i);
     const h = sampleMultiSpurHillHeight(px, pz, width, depth, maxHeight, seed, seaSkirt, worldOffset, ridged);
     pos.setY(i, h);
+    if (ridged) {
+      // Elevation-driven V maps horizontal rock strata bands straight across steep cliff scarps
+      uv.setXY(i, px * 0.024 + pz * 0.009, h * 0.062 + pz * 0.015);
+    } else {
+      uv.setXY(i, px * 0.018, pz * 0.018 + h * 0.045);
+    }
+  }
+  uv.needsUpdate = true;
+  geo.computeVertexNormals();
 
+  const norm = geo.attributes.normal as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const cols = segsX + 1;
+  const rows = segsZ + 1;
+
+  const c0 = new THREE.Color(colorsRGB[0]);
+  const c1 = new THREE.Color(colorsRGB[1]);
+  const c2 = new THREE.Color(colorsRGB[2]);
+  const cForestDark = new THREE.Color('#1e301d');
+  const cScrubOlive = new THREE.Color('#2f4226');
+  const cValleyShadow = new THREE.Color('#162116');
+  const cBasaltDark = new THREE.Color('#2d3033');
+  const cBasaltWarm = new THREE.Color('#434342');
+  const cCrestDry = new THREE.Color('#4b513e');
+  const cCrestStone = new THREE.Color('#57564d');
+  const cBaseFade = new THREE.Color('#1e2719');
+  const tmp = new THREE.Color();
+  const strataCol = new THREE.Color();
+  const crestCol = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const h = pos.getY(i);
+    const pz = pos.getZ(i);
+    const ny = norm.getY(i);
     const ratio = Math.max(0, Math.min(1, h / maxHeight));
-    if (ratio < 0.5) tmp.copy(c0).lerp(c1, ratio * 2);
-    else tmp.copy(c1).lerp(c2, (ratio - 0.5) * 2);
+
+    // Grid-neighbor concavity / valley curvature for simulated gully ambient occlusion
+    const gx = i % cols;
+    const gz = Math.floor(i / cols);
+    const hL = pos.getY(gx > 0 ? i - 1 : i);
+    const hR = pos.getY(gx < cols - 1 ? i + 1 : i);
+    const hU = pos.getY(gz > 0 ? i - cols : i);
+    const hD = pos.getY(gz < rows - 1 ? i + cols : i);
+    const curv = h - 0.25 * (hL + hR + hU + hD);
+
+    const nPatch = noise2(px * 0.022 + seed, pz * 0.022 - seed * 0.4);
+    const nStrata = noise2(px * 0.068 + 4.3, pz * 0.068 + seed);
+
+    if (ridged) {
+      // Lower & mid slopes: rich dark monsoon green-olive
+      tmp.copy(cForestDark).lerp(cScrubOlive, SMOOTHSTEP(0.25, 0.78, nPatch));
+
+      // Carved deep valleys & gullies: damp shadowed forest + concave valley AO
+      if (curv < -0.05) {
+        const valleyMix = SMOOTHSTEP(-0.05, -1.65, curv);
+        tmp.lerp(cValleyShadow, valleyMix * 0.72);
+      }
+
+      // Restrained ridge crest weathering (avoids dusty khaki wash)
+      if (ratio > 0.64 && curv > 0.05) {
+        const crestExposure = SMOOTHSTEP(0.64, 0.92, ratio) * SMOOTHSTEP(0.05, 0.95, curv);
+        crestCol.copy(cCrestDry).lerp(cCrestStone, nPatch);
+        tmp.lerp(crestCol, Math.min(0.48, crestExposure * 0.55));
+      }
+
+      // Steep cliff scarps (normal.y < 0.70 -> full cool slate-basalt below 0.62)
+      if (ny < 0.72) {
+        const cliffMix = SMOOTHSTEP(0.72, 0.56, ny);
+        const strataBand = 0.5 + 0.5 * Math.sin(h * 0.68 + nStrata * 2.2);
+        strataCol.copy(cBasaltDark).lerp(cBasaltWarm, strataBand * 0.8);
+        tmp.lerp(strataCol, cliffMix * 0.94);
+      }
+
+      // Concave gully occlusion + subtle ridge rim contrast
+      const valleyAo = curv < 0 ? Math.max(0.58, 1.0 + curv * 0.22) : Math.min(1.06, 1.0 + curv * 0.04);
+      tmp.multiplyScalar(valleyAo);
+
+      // Smooth dark coastal earth fade at base seam where hills meet flat terrain
+      if (h < 4.2) {
+        const baseMix = SMOOTHSTEP(4.2, 0.15, h);
+        tmp.lerp(cBaseFade, baseMix * 0.68);
+      }
+    } else {
+      if (ratio < 0.5) tmp.copy(c0).lerp(c1, ratio * 2);
+      else tmp.copy(c1).lerp(c2, (ratio - 0.5) * 2);
+      if (ny < 0.78) {
+        tmp.lerp(cBasaltDark, SMOOTHSTEP(0.78, 0.52, ny) * 0.52);
+      }
+      if (h < 1.2) {
+        tmp.lerp(cBaseFade, SMOOTHSTEP(1.2, 0.0, h) * 0.42);
+      }
+    }
+
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
     colors[i * 3 + 2] = tmp.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
   return geo;
 }
 
@@ -512,6 +648,135 @@ export function sampleNorthBankOuterZ(x: number): number {
   const arc = -132 - Math.pow(t, 0.72) * 172;
   const undul = Math.sin(x * 0.019 + 0.4) * 5.5 + Math.cos(x * 0.042) * 2.8;
   return arc + undul;
+}
+
+interface NorthPeninsulaShoreData {
+  visibleCurve: [number, number][];
+  mangroveRing: [number, number][];
+}
+
+let cachedNorthPeninsulaShore: NorthPeninsulaShoreData | null = null;
+
+function getNorthPeninsulaShoreData(): NorthPeninsulaShoreData {
+  if (cachedNorthPeninsulaShore) return cachedNorthPeninsulaShore;
+  const southBankRaw: [number, number][] = [];
+  for (let x = 520; x >= -32; x -= 20) {
+    southBankRaw.push([x, sampleNorthBankShoreZ(x)]);
+  }
+  const outerNorthRaw: [number, number][] = [
+    [-32, sampleNorthBankShoreZ(-32)],
+    [-48, -108],
+    [-59, -120],
+    [-61, -135],
+    [-54, -150],
+    [-40, -168],
+  ];
+  for (let x = -12; x <= 520; x += 28) {
+    outerNorthRaw.push([x, sampleNorthBankOuterZ(x)]);
+  }
+  const visibleCurve = sampleSmoothCurve2D(
+    [...southBankRaw, ...outerNorthRaw.slice(1)],
+    260,
+    0.48
+  );
+  const mangroveRing: [number, number][] = [
+    [2400, -118],
+    ...visibleCurve,
+    [2400, -365],
+  ];
+  cachedNorthPeninsulaShore = { visibleCurve, mangroveRing };
+  return cachedNorthPeninsulaShore;
+}
+
+function pointInPoly2D(px: number, pz: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0];
+    const zi = poly[i][1];
+    const xj = poly[j][0];
+    const zj = poly[j][1];
+    const intersect = zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/** Exact shoreline distance (world units) from (wx, wz) to the Nhava mangrove peninsula edge */
+export function getNorthPeninsulaShoreDist(wx: number, wz: number): number {
+  const { visibleCurve } = getNorthPeninsulaShoreData();
+  return distToPolylineXZ(wx, wz, visibleCurve);
+}
+
+/** Exact land-containment test against the curved Nhava mangrove peninsula polygon */
+export function isInsideNorthPeninsula(wx: number, wz: number, inset = 2.2): boolean {
+  if (wx < -61 || wx > 518 || wz < -310 || wz > -96) return false;
+  const { visibleCurve, mangroveRing } = getNorthPeninsulaShoreData();
+  if (!pointInPoly2D(wx, wz, mangroveRing)) return false;
+  return distToPolylineXZ(wx, wz, visibleCurve) >= inset;
+}
+
+/** Evaluates terrain Y on top of the Nhava peninsula (base slab 0.21 + inland mangroveRidge) */
+export function sampleNorthPeninsulaWorldY(wx: number, wz: number): number {
+  const baseSlabY = 0.21;
+  if (!isInsideNorthPeninsula(wx, wz, 1.5)) return baseSlabY;
+  const px = wx - 155;
+  const pz = wz + 185;
+  const rawRidge = sampleMultiSpurHillHeight(px, pz, 340, 115, 6.0, 11.3, 0);
+  const edgeFade = SMOOTHSTEP(3.0, 14.0, getNorthPeninsulaShoreDist(wx, wz));
+  const ridgeH = Math.max(0, rawRidge * edgeFade);
+  return Math.max(baseSlabY, 0.16 + ridgeH);
+}
+
+function attachMangroveGroundShader(mat: THREE.MeshStandardMaterial): void {
+  if (mat.userData.mangroveGroundAttached) return;
+  mat.userData.mangroveGroundAttached = true;
+  mat.customProgramCacheKey = () => 'jnpa_mangrove_ground_v1';
+  mat.onBeforeCompile = (shader) => {
+    if (!shader.vertexShader.includes('vMangWorldPos')) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vMangWorldPos;')
+        .replace(
+          '#include <worldpos_vertex>',
+          '#include <worldpos_vertex>\nvMangWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+        );
+    }
+    if (!shader.fragmentShader.includes('vMangWorldPos')) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vMangWorldPos;
+float mgHash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float mgNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mgHash21(i), mgHash21(i + vec2(1.0, 0.0)), u.x),
+    mix(mgHash21(i + vec2(0.0, 1.0)), mgHash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+vec2 mgXz = vMangWorldPos.xz;
+float mgMacro = mgNoise(mgXz * 0.045) * 0.6 + mgNoise(mgXz * 0.14) * 0.4;
+float mgClump = mgNoise(mgXz * 0.062 + vec2(4.2, 1.7)) * 0.65 + mgNoise(mgXz * 0.16) * 0.35;
+vec3 mgHumus = vec3(0.14, 0.13, 0.09);
+vec3 mgMoss = vec3(0.20, 0.25, 0.15);
+vec3 mgTint = mix(mgHumus, mgMoss, smoothstep(0.32, 0.72, mgMacro));
+diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mgTint * 2.15, 0.58);
+float canopyAO = mix(0.62, 1.0, smoothstep(0.34, 0.68, 1.0 - mgClump));
+diffuseColor.rgb *= canopyAO;`
+        );
+    }
+  };
 }
 
 const mapLabelCache = new Map<string, THREE.CanvasTexture>();
@@ -740,27 +1005,6 @@ export function buildDashedStripeGeo(
   return g;
 }
 
-function createCrossedTreeGeometry(): { canopyGeo: THREE.BufferGeometry; trunkGeo: THREE.BufferGeometry } {
-  const p1 = new THREE.PlaneGeometry(1.95, 2.15);
-  const p2 = new THREE.PlaneGeometry(1.95, 2.15);
-  const p3 = new THREE.PlaneGeometry(1.75, 1.85);
-  const p4 = new THREE.PlaneGeometry(1.45, 1.55);
-  const canopyGeo = buildMergedGeometry([
-    { geo: p1, pos: [0, 1.25, 0], rot: [0, 0.18, 0.06] },
-    { geo: p2, pos: [0, 1.28, 0], rot: [0.05, Math.PI / 2 + 0.14, 0] },
-    { geo: p3, pos: [0.12, 1.72, -0.08], rot: [Math.PI / 2.4, Math.PI / 4, 0.1] },
-    { geo: p4, pos: [-0.15, 0.95, 0.12], rot: [-0.12, Math.PI / 3, 0] },
-  ]);
-  p1.dispose();
-  p2.dispose();
-  p3.dispose();
-  p4.dispose();
-
-  const trunkGeo = new THREE.CylinderGeometry(0.065, 0.14, 0.85, 5);
-  trunkGeo.translate(0, 0.425, 0);
-  return { canopyGeo, trunkGeo };
-}
-
 export function JnpaBaseMap({
   selectedId,
   showLabels,
@@ -777,13 +1021,17 @@ export function JnpaBaseMap({
   const ballastPbr = useMemo(() => getRailBallastTextures(), []);
   const curbPbr = useMemo(() => getSafetyCurbTextures(18), []);
   const longCurbTex = useMemo(() => getLongitudinalCurbTexture(), []);
-  const canopyTex = useMemo(() => getLeafyCanopyBrightTexture(), []);
-  const mainlandPbr = useMemo(() => getCoastalTerrainTextures('mainland'), []);
+  const foliagePbr = useMemo(() => getFoliageCanopyPbrTextures(), []);
+  const barkPbr = useMemo(() => getTreeBarkPbrTextures(), []);
+  const mountainPbr = useMemo(() => getSahyadriMountainTextures(), []);
+  const rightGroundPbr = useMemo(() => getRightGroundEarthTextures(), []);
+  const groveShadowTex = useMemo(() => getGroveGroundShadowTexture(), []);
   const mangrovePbr = useMemo(() => getCoastalTerrainTextures('mangrove'), []);
   const hillEarthPbr = useMemo(() => getGreenHillEarthTextures(), []);
   const wetMudPbr = useMemo(() => getWetMudflatTextures(), []);
   const greenHillMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const mainlandMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const mangroveGroundMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const embankmentMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const ballastMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const secFMatRef = useRef<THREE.MeshStandardMaterial>(null);
@@ -792,6 +1040,9 @@ export function JnpaBaseMap({
     [mainlandMatRef.current, embankmentMatRef.current, ballastMatRef.current, secFMatRef.current].forEach((m) => {
       if (m) attachCorridorXRayShader(m, 'surface');
     });
+    if (mangroveGroundMatRef.current) {
+      attachMangroveGroundShader(mangroveGroundMatRef.current);
+    }
   }, []);
 
   // 1. Coastal Geography: Organic Nhava Mangroves, Seamless Mainland, Konkan Green Hill & Sahyadris
@@ -841,32 +1092,8 @@ export function JnpaBaseMap({
     ];
     const main = buildPolygonExtrudeGeometry(mainlandRing, 0.8, false);
 
-    // Smooth curved Nhava / Ulwe Mangrove Peninsula (rounded western cape + gently curved bay edges)
-    const southBankRaw: [number, number][] = [];
-    for (let x = 520; x >= -32; x -= 20) {
-      southBankRaw.push([x, sampleNorthBankShoreZ(x)]);
-    }
-    const outerNorthRaw: [number, number][] = [
-      [-32, sampleNorthBankShoreZ(-32)],
-      [-48, -108],
-      [-59, -120],
-      [-61, -135],
-      [-54, -150],
-      [-40, -168],
-    ];
-    for (let x = -12; x <= 520; x += 28) {
-      outerNorthRaw.push([x, sampleNorthBankOuterZ(x)]);
-    }
-    const visiblePeninsulaCurve = sampleSmoothCurve2D(
-      [...southBankRaw, ...outerNorthRaw.slice(1)],
-      260,
-      0.48
-    );
-    const mangroveRing: [number, number][] = [
-      [2400, -118],
-      ...visiblePeninsulaCurve,
-      [2400, -365],
-    ];
+    // Smooth curved Nhava / Ulwe Mangrove Peninsula (single source of truth shared with tree scatterers)
+    const { visibleCurve: visiblePeninsulaCurve, mangroveRing } = getNorthPeninsulaShoreData();
     const northMang = buildPolygonExtrudeGeometry(mangroveRing, 0.56, false);
 
     // Subtle smooth coastal tidal mudflat margin hugging the peninsula perimeter uniformly outward
@@ -878,13 +1105,26 @@ export function JnpaBaseMap({
     ];
     const northMud = buildPolygonExtrudeGeometry(mudRing, 0.34, false);
 
-    // Corridor-carved Konkan Green Zone Hill + East foothills + distant Sahyadri range
+    // Corridor-carved Konkan Green Zone Hill + East foothills + rugged Sahyadri Deccan-trap range
     const greenHillGeoBuilt = createGreenKonkanHillGeometry();
-    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#4e6940', '#5c7849', '#6e7e58'], 0, [285, 110]);
-    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 7.5, 11.3, ['#3f6139', '#4d6f44', '#637a54'], 0);
-    const sahyadriNorth = createIrregularRidgeGeometry(1400, 280, 58, 9.1, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
-    const sahyadriEast = createIrregularRidgeGeometry(340, 1850, 54, 13.7, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
-    const sahyadriSouth = createIrregularRidgeGeometry(1350, 260, 48, 17.4, ['#465647', '#616d6e', '#92a5b6'], 0, undefined, true);
+    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#223420', '#2d4026', '#3c4932'], 0, [285, 110], false, 64, 64);
+    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 6.0, 11.3, ['#2d3b27', '#3a4930', '#48543a'], 0, undefined, false, 64, 44);
+    // Mask mangroveRidge strictly inside peninsula shoreline so no straight ridge edge ever pokes into the creek/sea
+    const mrPos = mangroveRidge.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < mrPos.count; i++) {
+      const wx = mrPos.getX(i) + 155;
+      const wz = mrPos.getZ(i) - 185;
+      const sDist = getNorthPeninsulaShoreDist(wx, wz);
+      if (!isInsideNorthPeninsula(wx, wz, 2.5)) {
+        mrPos.setY(i, -0.65);
+      } else {
+        mrPos.setY(i, mrPos.getY(i) * SMOOTHSTEP(3.0, 14.0, sDist));
+      }
+    }
+    mangroveRidge.computeVertexNormals();
+    const sahyadriNorth = createIrregularRidgeGeometry(1400, 280, 58, 9.1, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 144, 44);
+    const sahyadriEast = createIrregularRidgeGeometry(340, 1850, 54, 13.7, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 48, 168);
+    const sahyadriSouth = createIrregularRidgeGeometry(1350, 260, 48, 17.4, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 132, 40);
 
     const hills = buildMergedGeometry([
       { geo: eastFoothill, pos: [285, 0.32, 110] },
@@ -1212,8 +1452,8 @@ export function JnpaBaseMap({
       { id: 'SEC-A', color: '#38bdf8', fill: '#a2a5a8', y: 0.49, ring: secA, textured: true, plainConcrete: true },
       { id: 'SEC-B', color: '#818cf8', fill: '#9fa2a5', y: 0.49, ring: secB, textured: true, plainConcrete: true },
       { id: 'SEC-F', color: '#f59e0b', fill: '#b8aa93', y: 0.54, ring: secF, textured: false, plainConcrete: false },
-      { id: 'SEC-H', color: '#10b981', fill: '#928e84', y: 0.54, ring: secSez, textured: true, plainConcrete: false },
-      { id: 'SEC-H-TOWN', color: '#10b981', fill: '#9d978a', y: 0.54, ring: secTownship, textured: false, plainConcrete: false },
+      { id: 'SEC-H', color: '#10b981', fill: '#928e84', y: 0.54, ring: secSez, textured: true, plainConcrete: false, earthGround: false },
+      { id: 'SEC-H-TOWN', color: '#10b981', fill: '#929b7e', y: 0.54, ring: secTownship, textured: false, plainConcrete: false, earthGround: true },
     ].map((s) => ({
       ...s,
       geo: buildPolygonExtrudeGeometry(s.ring, 0.25, false)!,
@@ -1263,30 +1503,47 @@ export function JnpaBaseMap({
     };
   }, []);
 
-  // Instanced distant foothill & township greenbelt foliage (ZONE 2 & ZONE 8 upgraded in Step2GreenZoneAndMangroves)
-  const treeGeos = useMemo(() => createCrossedTreeGeometry(), []);
+  // Instanced distant foothill, township & right-side coastal woodland canopies (volumetric multi-lobe AO crowns)
+  const treeGeos = useMemo(() => {
+    const canopyGeo = createVolumetricCanopyGeo('neem');
+    const trunkGeo = createGroundedTrunkGeo(0.11, 0.20, 1.85);
+    const groveShadowGeo = new THREE.PlaneGeometry(3.5, 3.5);
+    groveShadowGeo.rotateX(-Math.PI / 2);
+    return { canopyGeo, trunkGeo, groveShadowGeo };
+  }, []);
   const treeInstances = useMemo(() => {
-    const list: { pos: [number, number, number]; scaleXZ: number; scaleY: number; rotY: number; color: string }[] = [];
-    const palette = ['#569848', '#48883e', '#68ab54', '#3f7b3b'];
-    const distantMangrove = ['#377d4b', '#448e56', '#2e6f40', '#4f9a5d'];
+    const list: {
+      pos: [number, number, number];
+      scaleXZ: number;
+      scaleY: number;
+      rotY: number;
+      tiltX: number;
+      tiltZ: number;
+      color: string;
+      groundShadowY: number | null;
+    }[] = [];
+    const palette = ['#2f5e34', '#3e6f3a', '#4f7f41', '#627c43', '#366136'];
+    const distantMangrove = ['#2b5b36', '#376b40', '#447946', '#4f824b'];
 
-    // Outer northern peninsula headland forest strictly beyond Step2GreenZoneAndMangroves high-detail foreground belt
+    // Far-eastern outer peninsula headland forest strictly beyond Step2GreenZoneAndMangroves (gx > 242)
     let seedIdx = 0;
-    for (let gx = 40; gx <= 440; gx += 7.5) {
+    for (let gx = 246; gx <= 440; gx += 7.5) {
       for (let gz = -290; gz <= -165; gz += 7.5) {
         seedIdx++;
         if (noise2(gx * 0.07, gz * 0.07) < 0.34) continue;
         const tx = gx + (hash2(seedIdx * 3.11, 2.3) - 0.5) * 5.4;
         const tz = gz + (hash2(seedIdx * 1.93, 6.7) - 0.5) * 5.4;
-        const southShore = sampleNorthBankShoreZ(tx) - 2.6;
-        const northEdge = sampleNorthBankOuterZ(tx) + 3.4;
-        if (tz <= southShore && tz >= northEdge) {
+        if (isInsideNorthPeninsula(tx, tz, 2.8)) {
+          const gy = sampleNorthPeninsulaWorldY(tx, tz);
           list.push({
-            pos: [tx, 0.21, tz],
-            scaleXZ: 1.4 + hash2(seedIdx, 12.1) * 1.45,
-            scaleY: 1.45 + hash2(seedIdx, 16.7) * 1.5,
+            pos: [tx, gy - 0.08, tz],
+            scaleXZ: 0.95 + hash2(seedIdx, 12.1) * 0.65,
+            scaleY: 1.0 + hash2(seedIdx, 16.7) * 0.72,
             rotY: hash2(seedIdx, 7.7) * Math.PI * 2,
+            tiltX: (hash2(seedIdx, 18.1) - 0.5) * 0.10,
+            tiltZ: (hash2(seedIdx, 19.7) - 0.5) * 0.10,
             color: distantMangrove[(seedIdx * 3) % distantMangrove.length],
+            groundShadowY: null,
           });
         }
       }
@@ -1313,22 +1570,35 @@ export function JnpaBaseMap({
       }
       if (getMinCorridorDistXZ(tx, tz) < 11.5) continue;
       const th = sampleMainlandHillHeight(tx, tz);
+      const inTownPad = tx >= 58 && tx <= 109 && tz >= 170 && tz <= 214;
+      const basePadY = inTownPad ? 0.54 : 0.45;
+      const groundY = Math.max(basePadY, th > 0.05 ? 0.32 + th : basePadY);
+      const baseScale = cluster === 1 || cluster === 3 ? 0.85 : 0.68;
       list.push({
-        pos: [tx, 0.45 + th, tz],
-        scaleXZ: 1.2 + hash2(i, 8.7) * 1.35,
-        scaleY: 1.25 + hash2(i, 11.3) * 1.4,
+        pos: [tx, groundY, tz],
+        scaleXZ: baseScale + hash2(i, 8.7) * 0.72,
+        scaleY: baseScale + hash2(i, 11.3) * 0.78,
         rotY: hash2(i, 4.4) * Math.PI * 2,
+        tiltX: (hash2(i, 21.3) - 0.5) * 0.11,
+        tiltZ: (hash2(i, 23.9) - 0.5) * 0.11,
         color: palette[(i + 2) % palette.length],
+        groundShadowY: th < 0.25 ? groundY + 0.025 : null,
       });
     }
 
     return list;
   }, []);
 
+  const groveShadowInstances = useMemo(
+    () => treeInstances.filter((t) => t.groundShadowY !== null),
+    [treeInstances]
+  );
+
   const bollardRef = useRef<THREE.InstancedMesh>(null);
   const fenderRef = useRef<THREE.InstancedMesh>(null);
   const canopyRef = useRef<THREE.InstancedMesh>(null);
   const trunkRef = useRef<THREE.InstancedMesh>(null);
+  const groveShadowRef = useRef<THREE.InstancedMesh>(null);
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
@@ -1361,7 +1631,7 @@ export function JnpaBaseMap({
       const col = new THREE.Color();
       treeInstances.forEach((t, i) => {
         dummy.position.set(...t.pos);
-        dummy.rotation.set(0, t.rotY, 0);
+        dummy.rotation.set(t.tiltX, t.rotY, t.tiltZ);
         dummy.scale.set(t.scaleXZ, t.scaleY, t.scaleXZ);
         dummy.updateMatrix();
         canopyRef.current!.setMatrixAt(i, dummy.matrix);
@@ -1375,7 +1645,32 @@ export function JnpaBaseMap({
       trunkRef.current.instanceMatrix.needsUpdate = true;
       trunkRef.current.matrixAutoUpdate = false;
     }
-  }, [bollardTransforms, fenderTransforms, treeInstances]);
+
+    if (groveShadowRef.current) {
+      groveShadowInstances.forEach((t, i) => {
+        dummy.position.set(t.pos[0], t.groundShadowY!, t.pos[2]);
+        dummy.rotation.set(0, t.rotY, 0);
+        dummy.scale.set(t.scaleXZ, 1, t.scaleXZ);
+        dummy.updateMatrix();
+        groveShadowRef.current!.setMatrixAt(i, dummy.matrix);
+      });
+      groveShadowRef.current.instanceMatrix.needsUpdate = true;
+      groveShadowRef.current.matrixAutoUpdate = false;
+    }
+  }, [bollardTransforms, fenderTransforms, treeInstances, groveShadowInstances]);
+
+  useEffect(() => {
+    return () => {
+      mainlandGeo?.dispose();
+      northMangroveGeo?.dispose();
+      northMudflatGeo?.dispose();
+      greenHillGeo.dispose();
+      hillsGeo.dispose();
+      treeGeos.canopyGeo.dispose();
+      treeGeos.trunkGeo.dispose();
+      treeGeos.groveShadowGeo.dispose();
+    };
+  }, [mainlandGeo, northMangroveGeo, northMudflatGeo, greenHillGeo, hillsGeo, treeGeos]);
 
   const hillSeasonColors = useMemo(
     () => ({
@@ -1422,12 +1717,12 @@ export function JnpaBaseMap({
         <mesh geometry={mainlandGeo} position={[0, -0.35, 0]} receiveShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial
             ref={mainlandMatRef}
-            map={mainlandPbr.map}
-            bumpMap={mainlandPbr.bumpMap}
-            bumpScale={0.18}
-            roughnessMap={mainlandPbr.roughnessMap}
-            color="#889378"
-            roughness={0.94}
+            map={rightGroundPbr.map}
+            bumpMap={rightGroundPbr.bumpMap}
+            bumpScale={0.14}
+            roughnessMap={rightGroundPbr.roughnessMap}
+            color="#98a084"
+            roughness={0.95}
           />
         </mesh>
       )}
@@ -1447,11 +1742,12 @@ export function JnpaBaseMap({
       {northMangroveGeo && (
         <mesh geometry={northMangroveGeo} position={[0, -0.35, 0]} receiveShadow raycast={NO_OP_RAYCAST}>
           <meshStandardMaterial
+            ref={mangroveGroundMatRef}
             map={mangrovePbr.map}
             bumpMap={mangrovePbr.bumpMap}
             bumpScale={0.16}
             roughnessMap={mangrovePbr.roughnessMap}
-            roughness={0.95}
+            roughness={0.94}
           />
         </mesh>
       )}
@@ -1470,16 +1766,45 @@ export function JnpaBaseMap({
         />
       </mesh>
 
-      {/* East Foothills & Aerial-Perspective Inland Sahyadris */}
+      {/* East Foothills & Aerial-Perspective Inland Sahyadris (slope/height/valley AO splatting + 512x512 basalt strata PBR) */}
       <mesh
         geometry={hillsGeo}
-        receiveShadow
+        castShadow={false}
+        receiveShadow={false}
         raycast={NO_OP_RAYCAST}
       >
-        <meshStandardMaterial vertexColors roughness={0.92} flatShading={false} />
+        <meshStandardMaterial
+          map={mountainPbr.map}
+          bumpMap={mountainPbr.bumpMap}
+          bumpScale={1.45}
+          roughnessMap={mountainPbr.roughnessMap}
+          vertexColors
+          roughness={0.95}
+          metalness={0.02}
+          fog
+          flatShading={false}
+        />
       </mesh>
 
-      {/* Instanced Crossed-Alpha Foliage Canopies & Trunks */}
+      {/* Instanced Multi-Lobe Volumetric Foliage Canopies, Fibrous Bark Trunks & Grove Ground Contact AO */}
+      <instancedMesh
+        ref={groveShadowRef}
+        visible={showNature}
+        geometry={treeGeos.groveShadowGeo}
+        args={[undefined, undefined, groveShadowInstances.length]}
+        raycast={NO_OP_RAYCAST}
+      >
+        <meshStandardMaterial
+          map={groveShadowTex}
+          transparent
+          opacity={0.78}
+          depthWrite={false}
+          roughness={1}
+          metalness={0}
+          polygonOffset
+          polygonOffsetFactor={-2}
+        />
+      </instancedMesh>
       <instancedMesh
         ref={canopyRef}
         visible={showNature}
@@ -1488,10 +1813,12 @@ export function JnpaBaseMap({
         raycast={NO_OP_RAYCAST}
       >
         <meshStandardMaterial
-          map={canopyTex}
-          alphaTest={0.48}
-          side={THREE.DoubleSide}
-          roughness={0.88}
+          map={foliagePbr.map}
+          bumpMap={foliagePbr.bumpMap}
+          bumpScale={0.045}
+          roughnessMap={foliagePbr.roughnessMap}
+          vertexColors
+          roughness={0.9}
           metalness={0}
         />
       </instancedMesh>
@@ -1502,7 +1829,14 @@ export function JnpaBaseMap({
         args={[undefined, undefined, treeInstances.length]}
         raycast={NO_OP_RAYCAST}
       >
-        <meshStandardMaterial color="#5c4a38" roughness={0.92} />
+        <meshStandardMaterial
+          map={barkPbr.map}
+          bumpMap={barkPbr.bumpMap}
+          bumpScale={0.06}
+          roughnessMap={barkPbr.roughnessMap}
+          color="#d2c7b8"
+          roughness={0.94}
+        />
       </instancedMesh>
 
       {/* Sealed Concrete Approach Bridges + Asphalt Carriageways + Parapet Barriers & Seabed Pilings */}
@@ -1631,11 +1965,28 @@ export function JnpaBaseMap({
             <mesh geometry={s.geo} position={[0, s.y - 0.25, 0]} receiveShadow>
               <meshStandardMaterial
                 ref={s.id === 'SEC-F' ? secFMatRef : undefined}
-                map={s.textured ? (s.plainConcrete ? concretePbr.map : yardPbr.map) : undefined}
-                bumpMap={s.textured ? (s.plainConcrete ? concretePbr.bumpMap : yardPbr.bumpMap) : undefined}
-                bumpScale={s.textured ? 0.025 : 0}
+                map={
+                  s.earthGround
+                    ? rightGroundPbr.map
+                    : s.textured
+                      ? s.plainConcrete
+                        ? concretePbr.map
+                        : yardPbr.map
+                      : undefined
+                }
+                bumpMap={
+                  s.earthGround
+                    ? rightGroundPbr.bumpMap
+                    : s.textured
+                      ? s.plainConcrete
+                        ? concretePbr.bumpMap
+                        : yardPbr.bumpMap
+                      : undefined
+                }
+                bumpScale={s.earthGround ? 0.12 : s.textured ? 0.025 : 0}
+                roughnessMap={s.earthGround ? rightGroundPbr.roughnessMap : undefined}
                 color={s.fill}
-                roughness={0.86}
+                roughness={s.earthGround ? 0.95 : 0.86}
                 polygonOffset={s.id === 'SEC-F' || s.id === 'SEC-H'}
                 polygonOffsetFactor={1}
                 polygonOffsetUnits={1}
