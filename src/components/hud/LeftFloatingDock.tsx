@@ -25,6 +25,7 @@ import { WEATHER_PRESETS } from '../../simulation/weatherConfig';
 export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
   const {
     fullView,
+    nightMode,
     vessels,
     docks,
     cranes,
@@ -64,6 +65,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
   } = usePortStore(
     useShallow((s) => ({
       fullView: s.fullView,
+      nightMode: s.nightMode,
       vessels: s.vessels,
       docks: s.docks,
       cranes: s.cranes,
@@ -133,6 +135,10 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
     { label: 'Yard', stat: `${blocks.length} Blk`, preset: 'yard', active: true },
   ];
 
+  const outerPanelCls = nightMode
+    ? 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(5,12,22,0.48)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[6px]'
+    : 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(6,15,26,0.36)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_8px_24px_rgba(2,6,23,0.28)] backdrop-blur-[6px]';
+
   return (
     <aside
       className={`fixed top-[58px] bottom-2 left-3 z-40 flex w-[272px] flex-col gap-2 overflow-hidden rounded-xl transition-all duration-300 ease-out ${fullView
@@ -140,12 +146,12 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           : 'pointer-events-auto translate-x-0 opacity-100'
         }`}
     >
-      <section className="hud-glass-text shrink-0 rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
+      <section className={`shrink-0 ${outerPanelCls}`}>
         <div className="mb-1 flex items-center justify-between">
-          <h2 className="text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
+          <h2 className="text-[10px] font-bold tracking-wider text-cyan-200 uppercase">
             1. OPERATIONS PIPELINE
           </h2>
-          <span className="font-mono-tech text-[9px] text-emerald-300">6-STAGE SYNC</span>
+          <span className="font-mono-tech text-[9px] font-semibold text-emerald-200">6-STAGE SYNC</span>
         </div>
         <div className="grid grid-cols-3 gap-1">
           {pipelineStages.map((step) => (
@@ -153,13 +159,13 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
               key={step.label}
               type="button"
               onClick={() => setCameraPreset(step.preset)}
-              className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-[rgba(125,211,252,0.22)] bg-[rgba(14,40,68,0.34)] px-1.5 py-0.5 text-left text-[8.5px] font-semibold text-cyan-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:border-cyan-300/60 hover:bg-cyan-500/35"
+              className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-[rgba(186,222,250,0.20)] bg-[rgba(8,22,38,0.28)] px-1.5 py-0.5 text-left text-[8.5px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:border-cyan-300/60 hover:bg-cyan-500/35"
             >
               <span className="flex items-center gap-1 truncate">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${step.active ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                 <span className="truncate">{step.label}</span>
               </span>
-              <span className="font-mono-tech text-[7.5px] text-cyan-300">{step.stat}</span>
+              <span className="font-mono-tech text-[7.5px] font-semibold text-cyan-200">{step.stat}</span>
             </button>
           ))}
         </div>
@@ -188,42 +194,42 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         </div>
       )}
 
-      <section className="hud-glass-text flex min-h-0 flex-1 flex-col rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
+      <section className={`flex min-h-0 flex-1 flex-col ${outerPanelCls}`}>
         <div className="mb-1.5 flex shrink-0 items-center justify-between">
-          <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-slate-100 uppercase">
-            <Ship className="h-3.5 w-3.5 text-cyan-300" />
+          <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-white uppercase">
+            <Ship className="h-3.5 w-3.5 text-cyan-200" />
             SHIPS & DOCK ASSIGNMENT
           </h2>
-          <span className="font-mono-tech text-[9px] text-slate-300">{vessels.length} SHIPS</span>
+          <span className="font-mono-tech text-[9px] font-semibold text-slate-200">{vessels.length} SHIPS</span>
         </div>
 
-        <div className="mb-1.5 shrink-0 rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.34)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <div className="mb-1.5 shrink-0 rounded-lg border border-[rgba(186,222,250,0.16)] bg-[rgba(8,20,34,0.26)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
           <div className="flex items-center justify-between gap-1">
             <span
               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tech text-[8px] font-bold uppercase ${shipfinder.mode === 'live'
-                  ? 'border border-emerald-400/40 bg-emerald-500/25 text-emerald-200'
-                  : 'border border-cyan-400/35 bg-cyan-500/20 text-cyan-100'
+                  ? 'border border-emerald-400/40 bg-emerald-500/25 text-emerald-100'
+                  : 'border border-cyan-300/40 bg-cyan-500/20 text-cyan-100'
                 }`}
             >
               {shipfinder.mode === 'live' ? (
                 <Radio className="h-2.5 w-2.5 text-emerald-300" />
               ) : (
-                <Database className="h-2.5 w-2.5 text-cyan-300" />
+                <Database className="h-2.5 w-2.5 text-cyan-200" />
               )}
               {shipfinder.mode === 'live' ? 'Live ShipFinder Sync' : 'Cached ShipFinder Snapshot'}
             </span>
-            <span className="font-mono-tech text-[8px] text-slate-300">
+            <span className="font-mono-tech text-[8px] font-medium text-slate-200">
               {shipfinder.portInfo.unlocode} · {shipfinder.portInfo.countryCode} · {shipfinder.callsUsedSession} call
               {shipfinder.callsUsedSession === 1 ? '' : 's'}
             </span>
           </div>
 
           <div className="mt-1 flex items-center justify-between gap-1.5">
-            <div className="min-w-0 text-[8.5px] leading-tight text-slate-200">
+            <div className="min-w-0 text-[8.5px] leading-tight text-slate-100">
               <div className="truncate font-medium" title={shipfinder.statusMessage}>
                 {shipfinder.statusMessage}
               </div>
-              <div className="font-mono-tech text-[8px] text-slate-300">
+              <div className="font-mono-tech text-[8px] text-slate-200">
                 Synced:{' '}
                 {shipfinder.lastSyncedAt
                   ? shipfinder.lastSyncedAt.replace('T', ' ').slice(0, 19)
@@ -270,7 +276,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                 onChange={(e) => filterVesselsLocal(e.target.value)}
                 placeholder="Search name, MMSI, IMO..."
                 aria-label="Search vessels offline"
-                className="w-full rounded-md border border-[rgba(148,197,235,0.20)] bg-[rgba(10,22,38,0.38)] py-1 pr-5 pl-5.5 text-[9px] text-white placeholder:text-slate-300/70 focus:border-cyan-400/65 focus:bg-[rgba(10,24,42,0.52)] focus:outline-none"
+                className="w-full rounded-md border border-[rgba(186,222,250,0.16)] bg-[rgba(8,20,34,0.32)] py-1 pr-5 pl-5.5 text-[9px] text-white placeholder:text-slate-300/75 focus:border-cyan-400/65 focus:bg-[rgba(8,22,38,0.48)] focus:outline-none"
               />
               {searchQuery && (
                 <button
@@ -308,13 +314,13 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           )}
 
           {!isSearchActive && (
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.34)] p-0.5">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[rgba(186,222,250,0.14)] bg-[rgba(8,20,34,0.26)] p-0.5">
               <button
                 type="button"
                 onClick={() => setActiveTab('active')}
                 className={`cursor-pointer rounded-md py-0.5 text-[8.5px] font-bold transition ${activeTab === 'active'
-                    ? 'bg-cyan-500/35 text-cyan-50'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    ? 'bg-cyan-500/35 text-white'
+                    : 'text-slate-200 hover:bg-white/5 hover:text-white'
                   }`}
               >
                 Docked / Active ({vessels.length})
@@ -323,8 +329,8 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                 type="button"
                 onClick={() => setActiveTab('nearby')}
                 className={`cursor-pointer rounded-md py-0.5 text-[8.5px] font-bold transition ${activeTab === 'nearby'
-                    ? 'bg-cyan-500/35 text-cyan-50'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    ? 'bg-cyan-500/35 text-white'
+                    : 'text-slate-200 hover:bg-white/5 hover:text-white'
                   }`}
               >
                 Nearby ({visibleNearbyVessels.length})
@@ -361,7 +367,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     }}
                     className={`w-full cursor-pointer rounded-lg border p-1.5 text-left transition ${isSelected
                         ? 'border-cyan-400/70 bg-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
-                        : 'border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[rgba(148,197,235,0.34)] hover:bg-[rgba(16,36,60,0.50)]'
+                        : 'border-[rgba(186,222,250,0.14)] bg-[rgba(8,20,34,0.26)] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-[rgba(186,222,250,0.32)] hover:bg-[rgba(14,32,54,0.42)]'
                       }`}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -458,7 +464,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     onClick={() => setSelectedEntity({ kind: 'nearby', mmsi: n.mmsi })}
                     className={`w-full cursor-pointer rounded-lg border p-1.5 text-left transition ${isSelected
                         ? 'border-cyan-400/70 bg-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
-                        : 'border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[rgba(148,197,235,0.34)] hover:bg-[rgba(16,36,60,0.50)]'
+                        : 'border-[rgba(186,222,250,0.14)] bg-[rgba(8,20,34,0.26)] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-[rgba(186,222,250,0.32)] hover:bg-[rgba(14,32,54,0.42)]'
                       }`}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -494,7 +500,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                   key={v.id}
                   className={`rounded-lg border p-1.5 transition ${isSelected
                       ? 'border-cyan-400/70 bg-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
-                      : 'border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:border-[rgba(148,197,235,0.34)] hover:bg-[rgba(16,36,60,0.48)]'
+                      : 'border-[rgba(186,222,250,0.14)] bg-[rgba(8,20,34,0.26)] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-[rgba(186,222,250,0.32)] hover:bg-[rgba(14,32,54,0.42)]'
                     }`}
                 >
                   <button
@@ -518,7 +524,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     </div>
 
                     {v.mmsi && (
-                      <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-300">
+                      <div className="mt-0.5 flex items-center justify-between font-mono-tech text-[8px] text-slate-200">
                         <span>
                           {v.flagCode ? `[${v.flagCode}] ` : ''}
                           MMSI {v.mmsi}
@@ -542,12 +548,12 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: catColor }} />
                         {v.cargoCategory}
                       </span>
-                      <span className="font-mono-tech text-slate-200">{v.teu} TEU</span>
+                      <span className="font-mono-tech font-medium text-slate-100">{v.teu} TEU</span>
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between text-[9px] text-slate-200">
+                    <div className="mt-1 flex items-center justify-between text-[9px] text-slate-100">
                       <span className="flex items-center gap-1 truncate">
-                        <Anchor className="h-2.5 w-2.5 shrink-0 text-cyan-300" />
+                        <Anchor className="h-2.5 w-2.5 shrink-0 text-cyan-200" />
                         {v.berthLabel} → {route.label}
                       </span>
                       <span className="font-mono-tech font-bold text-white">
@@ -641,7 +647,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
           ].map((bm) => (
             <div
               key={bm.id}
-              className="rounded-lg border border-[rgba(148,197,235,0.16)] bg-[rgba(10,22,38,0.32)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition hover:border-[rgba(148,197,235,0.32)] hover:bg-[rgba(16,36,60,0.46)]"
+              className="rounded-lg border border-[rgba(186,222,250,0.14)] bg-[rgba(8,20,34,0.26)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition hover:border-[rgba(186,222,250,0.30)] hover:bg-[rgba(14,32,54,0.40)]"
             >
               <div className="flex items-center justify-between text-[9.5px]">
                 <span className="font-bold text-white">{bm.id} · {bm.vessel}</span>
@@ -673,9 +679,9 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         </div>
       </section>
 
-      <section className="hud-glass-text shrink-0 rounded-xl border border-[rgba(148,197,235,0.22)] bg-[rgba(7,17,29,0.58)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[5px]">
+      <section className={`shrink-0 ${outerPanelCls}`}>
         <div className="mb-1 flex items-center justify-between">
-          <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+          <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-amber-200 uppercase">
             <Cpu className="h-3.5 w-3.5" />
             AI RESOURCE ALLOCATION
           </h2>

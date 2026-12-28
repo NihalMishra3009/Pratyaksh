@@ -251,6 +251,7 @@ const COOLDOWN_MS = {
 };
 
 export function VoiceCopilot() {
+    const nightMode = usePortStore((s) => s.nightMode);
     const [textInput, setTextInput] = useState('');
     const [showTextFallback, setShowTextFallback] = useState(false);
     const [isMinimized, setIsMinimized] = useState(false);
@@ -626,12 +627,15 @@ export function VoiceCopilot() {
         setVoiceMuted(next);
     };
 
+    const glassFill = nightMode ? 'rgba(5, 12, 22, 0.48)' : 'rgba(6, 15, 26, 0.36)';
+    const pillGlassFill = nightMode ? 'rgba(5, 12, 22, 0.50)' : 'rgba(6, 15, 26, 0.38)';
+
     if (isMinimized) {
         return (
             <button
                 type="button"
                 onClick={() => setIsMinimized(false)}
-                style={styles.pill}
+                style={{ ...styles.pill, backgroundColor: pillGlassFill }}
                 title="Expand Pratyaksh Voice Agent"
             >
                 <span
@@ -647,7 +651,7 @@ export function VoiceCopilot() {
     }
 
     return (
-        <div style={styles.container}>
+        <div style={{ ...styles.container, backgroundColor: glassFill }}>
             <div style={styles.header}>
                 <div style={styles.titleRow}>
                     <span
@@ -698,8 +702,8 @@ export function VoiceCopilot() {
                         ...styles.autoBtn,
                         backgroundColor: autoManage
                             ? 'rgba(16, 185, 129, 0.26)'
-                            : 'rgba(10, 22, 38, 0.36)',
-                        borderColor: autoManage ? '#34d399' : 'rgba(148, 197, 235, 0.24)',
+                            : 'rgba(8, 20, 34, 0.28)',
+                        borderColor: autoManage ? '#34d399' : 'rgba(186, 222, 250, 0.16)',
                         color: autoManage ? '#6ee7b7' : '#e2e8f0',
                     }}
                 >
@@ -848,16 +852,16 @@ const styles: Record<string, CSSProperties> = {
         gap: 7,
         padding: '8px 12px',
         borderRadius: 999,
-        border: '1px solid rgba(148, 197, 235, 0.22)',
-        backgroundColor: 'rgba(7, 17, 29, 0.58)',
-        backdropFilter: 'blur(5px)',
+        border: '1px solid rgba(186, 222, 250, 0.16)',
+        backgroundColor: 'rgba(6, 15, 26, 0.38)',
+        backdropFilter: 'blur(6px)',
         color: '#e0f2fe',
         fontSize: 11,
         fontWeight: 700,
         letterSpacing: '0.05em',
         cursor: 'pointer',
-        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px rgba(2, 6, 23, 0.38)',
-        textShadow: '0 1px 2px rgba(0, 0, 0, 0.72)',
+        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px rgba(2, 6, 23, 0.32)',
+        textShadow: '0 1px 3px rgba(0, 0, 0, 0.85)',
     },
     pillBadge: {
         fontSize: 9,
@@ -874,15 +878,15 @@ const styles: Record<string, CSSProperties> = {
         width: 344,
         maxWidth: 'calc(100vw - 32px)',
         zIndex: 60,
-        backgroundColor: 'rgba(7, 17, 29, 0.58)',
-        backdropFilter: 'blur(5px)',
-        border: '1px solid rgba(148, 197, 235, 0.22)',
+        backgroundColor: 'rgba(6, 15, 26, 0.36)',
+        backdropFilter: 'blur(6px)',
+        border: '1px solid rgba(186, 222, 250, 0.16)',
         borderRadius: 12,
         padding: 12,
         color: '#f1f5f9',
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 28px rgba(2, 6, 23, 0.38)',
-        textShadow: '0 1px 2px rgba(0, 0, 0, 0.72)',
+        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 28px rgba(2, 6, 23, 0.34)',
+        textShadow: '0 1px 3px rgba(0, 0, 0, 0.85)',
     },
     header: {
         display: 'flex',
@@ -954,8 +958,8 @@ const styles: Record<string, CSSProperties> = {
         cursor: 'pointer',
     },
     captionBox: {
-        backgroundColor: 'rgba(10, 22, 38, 0.32)',
-        border: '1px solid rgba(148, 197, 235, 0.18)',
+        backgroundColor: 'rgba(8, 20, 34, 0.26)',
+        border: '1px solid rgba(186, 222, 250, 0.14)',
         boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
         borderRadius: 8,
         padding: '8px 10px',
@@ -996,8 +1000,8 @@ const styles: Record<string, CSSProperties> = {
         color: '#fda4af',
     },
     logBox: {
-        backgroundColor: 'rgba(8, 18, 32, 0.30)',
-        border: '1px solid rgba(148, 197, 235, 0.16)',
+        backgroundColor: 'rgba(8, 20, 34, 0.24)',
+        border: '1px solid rgba(186, 222, 250, 0.14)',
         borderRadius: 8,
         padding: '6px 8px',
         marginBottom: 8,

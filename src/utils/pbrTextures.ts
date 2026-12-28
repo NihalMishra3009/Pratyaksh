@@ -1217,12 +1217,11 @@ export function getShipHullTexture(shipName = 'MV OCEAN TITAN', lineName = 'MSC'
 }
 
 /**
- * Generates a seamless tileable 512x512 isotropic multi-octave tangent-space
- * wave normal map (24 non-directional periodic wavelets across 4 frequency octaves)
- * so aerial views show crisp liquid micro-ripples with zero diagonal stripes.
+ * Generates a seamless tileable 512x512 smooth multi-octave coastal wave normal map
+ * (18 periodic wavevectors across cycles 2..15) so swells shimmer smoothly without sub-pixel static.
  */
 export function getOceanWaveNormalMap(): THREE.CanvasTexture {
-  const key = 'ocean-wave-normal-512-iso-v3';
+  const key = 'ocean-wave-normal-512-swell-v4';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -1234,42 +1233,34 @@ export function getOceanWaveNormalMap(): THREE.CanvasTexture {
   const img = ctx.createImageData(size, size);
   const data = img.data;
 
-  // 24 periodic integer wavevectors distributed isotropically across 4 frequency bands
-  // Guarantees exact 0..1 seamless tiling with zero dominant diagonal striping
+  // 18 smooth periodic wavevectors (cycles 2..15) to avoid aliasing/salt-and-pepper static
   const TWO_PI = Math.PI * 2;
   const harmonics: [number, number, number, number][] = [
-    // Band 1: gentle medium chop (cycles 3..6)
-    [3, 1, 0.16, 0.4],
-    [-1, 4, 0.15, 1.9],
-    [4, -3, 0.14, 3.1],
-    [-4, -2, 0.13, 4.7],
-    [2, 5, 0.12, 0.9],
-    [-5, 2, 0.12, 2.5],
-    // Band 2: harbor wind ripples (cycles 7..13)
-    [7, 3, 0.085, 1.1],
-    [-4, 8, 0.082, 2.8],
-    [9, -5, 0.078, 4.2],
-    [-8, -6, 0.075, 5.4],
-    [5, 11, 0.070, 0.3],
-    [-11, 4, 0.068, 3.6],
-    // Band 3: dense capillary waves (cycles 15..26)
-    [15, 6, 0.046, 2.1],
-    [-7, 16, 0.044, 4.9],
-    [18, -9, 0.040, 1.4],
-    [-14, -13, 0.038, 3.9],
-    [9, 21, 0.035, 5.8],
-    [-22, 8, 0.033, 0.7],
-    // Band 4: fine sparkling micro-ripples (cycles 29..47)
-    [29, 11, 0.022, 1.7],
-    [-13, 31, 0.020, 4.4],
-    [34, -17, 0.018, 2.9],
-    [-27, -23, 0.017, 5.1],
-    [19, 39, 0.015, 0.6],
-    [-41, 15, 0.014, 3.3],
+    // Band 1: broad coastal rollers (cycles 2..4)
+    [2, 1, 0.24, 0.4],
+    [-1, 3, 0.22, 1.9],
+    [3, -2, 0.20, 3.1],
+    [-3, -1, 0.19, 4.7],
+    [1, 4, 0.17, 0.9],
+    [-4, 2, 0.16, 2.5],
+    // Band 2: medium cross-swell (cycles 5..8)
+    [5, 2, 0.11, 1.1],
+    [-3, 6, 0.10, 2.8],
+    [6, -4, 0.095, 4.2],
+    [-6, -3, 0.09, 5.4],
+    [4, 7, 0.085, 0.3],
+    [-7, 3, 0.08, 3.6],
+    // Band 3: soft wind chop (cycles 9..15, alias-safe)
+    [9, 4, 0.048, 2.1],
+    [-5, 10, 0.045, 4.9],
+    [11, -6, 0.040, 1.4],
+    [-9, -8, 0.036, 3.9],
+    [6, 13, 0.032, 5.8],
+    [-14, 5, 0.028, 0.7],
   ];
 
-  // Evaluate analytical derivatives directly for crisp, alias-free normals
-  const strength = 0.78;
+  // Gentle analytical derivative slope for liquid swell shading
+  const strength = 0.56;
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
@@ -1302,12 +1293,7 @@ export function getOceanWaveNormalMap(): THREE.CanvasTexture {
   }
 
   ctx.putImageData(img, 0, 0);
-  const tex = configureTexture(canvas, { srgb: false, repeatX: 1, repeatY: 1 });
-  tex.anisotropy = 8;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
+  const tex = configureTexture(canvas, { srgb: false, repeatX: 1, repeatY: 1, anisotropy: 8 });
   textureCache.set(key, tex);
   return tex;
 }

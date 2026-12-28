@@ -21,12 +21,34 @@ const HARBOR_SDF_GLSL = /* glsl */ `
     return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
   }
 
-  // Signed distance outside concrete quay walls, offshore piers, BMCT, BPCL, and Nhava bank
+  float smin2(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+  }
+
+  // Curved Nhava mangrove peninsula SDF matching sampleNorthBankShoreZ & sampleNorthBankOuterZ
+  float nhavaPeninsulaDistance(vec2 xz) {
+    float cx = clamp(xz.x, -32.0, 520.0);
+    float dx = max(0.0, -32.0 - xz.x);
+    float edgeEast = max(0.0, xz.x - 520.0);
+    float t = clamp((cx + 62.0) / 560.0, 0.001, 1.0);
+    float zSouth = min(-99.0, -107.0 - max(0.0, cx - 60.0) * 0.022 + sin(cx * 0.028) * 6.5);
+    float zNorth = -132.0 - pow(t, 0.72) * 172.0 + sin(cx * 0.019 + 0.4) * 5.5;
+    float midZ = 0.5 * (zSouth + zNorth);
+    float halfH = max(12.0, 0.5 * (zSouth - zNorth));
+    float bandDist = abs(xz.y - midZ) - halfH;
+    float outX = max(dx, edgeEast);
+    float dBand = length(vec2(outX, max(bandDist, 0.0))) + min(max(outX, bandDist), 0.0);
+    float dCape = (length((xz - vec2(-32.0, -132.0)) / vec2(28.0, 31.0)) - 1.0) * 28.0;
+    return smin2(dBand, dCape, 8.0);
+  }
+
+  // Signed distance outside concrete quay walls, offshore piers, BMCT, BPCL, and curved Nhava bank
   float harborEdgeDistance(vec2 xz) {
     // Main NSIGT / NSICT / NSFT offshore piers (-32..-24, -74..48)
     float dPiers = sdBox2(xz, vec2(-28.0, -13.0), vec2(4.5, 61.5));
-    // Mainland container backup yard & southern coast (-10..528, -80..520)
-    float dMainland = sdBox2(xz, vec2(259.0, 220.0), vec2(269.0, 300.0));
+    // Mainland container backup yard & southern coast (-10..528, -88.5..520)
+    float dMainland = sdBox2(xz, vec2(259.0, 215.75), vec2(269.0, 304.25));
     // GTI angled pier (center [-40, 69], rotY = -0.35, 8u x 46u)
     float dGti = sdRotatedBox2(xz, vec2(-40.0, 69.0), vec2(4.2, 23.2), -0.35);
     // BPCL Liquid / Coastal Feeder Jetty (X = -52..-38, Z = 96..114)
@@ -36,8 +58,8 @@ const HARBOR_SDF_GLSL = /* glsl */ `
     float sn = sin(-0.35);
     vec2 bmctCenter = vec2(-86.0 + (-5.0) * cs, 152.0 - (-5.0) * sn);
     float dBmct = sdRotatedBox2(xz, bmctCenter, vec2(21.2, 42.2), -0.35);
-    // Northern Nhava mangrove peninsula bank
-    float dNhava = sdBox2(xz, vec2(180.0, -186.0), vec2(236.0, 95.0));
+    // Curved northern Nhava mangrove peninsula bank (eliminates straight upper-left SDF edge)
+    float dNhava = nhavaPeninsulaDistance(xz);
 
     return min(min(dPiers, dMainland), min(min(dGti, dBpcl), min(dBmct, dNhava)));
   }
@@ -88,6 +110,7 @@ const OCEAN_FRAGMENT = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
+  uniform vec3 uMurkColor;
   uniform vec3 uSkyZenith;
   uniform vec3 uSkyHorizon;
   uniform vec3 uFogColor;
@@ -120,7 +143,7 @@ const OCEAN_FRAGMENT = /* glsl */ `
     return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
   }
 
-  // GGX NDF for crisp broken solar/lunar micro-glints across individual ripple facets
+  // Broadened GGX NDF for smooth coastal sun/moon sheen without harsh pinpoint spikes
   float D_GGX(float NdotH, float roughness) {
     float a = roughness * roughness;
     float a2 = a * a;
@@ -134,121 +157,122 @@ const OCEAN_FRAGMENT = /* glsl */ `
     float dist = length(toCam);
     vec3 V = toCam / max(dist, 0.001);
 
-    // Keep dense ripples crisp near ships & piers, fading smoothly into liquid swell offshore
-    float microFade = 1.0 - smoothstep(260.0, 950.0, dist);
-    float chopFade = 1.0 - smoothstep(700.0, 2400.0, dist);
+    // Distance-based ripple/swell attenuation -> calm silky band near horizon (zero static noise)
+    float nearFade = 1.0 - smoothstep(120.0, 480.0, dist);
+    float swellFade = 1.0 - smoothstep(320.0, 1450.0, dist);
 
     float harborDist = harborEdgeDistance(xz);
-    float berthCalm = mix(0.62, 1.0, smoothstep(0.0, 14.0, max(0.0, harborDist)));
+    float berthCalm = mix(0.65, 1.0, smoothstep(0.0, 16.0, max(0.0, harborDist)));
 
-    // 1. Primary surface detail: 4 non-orthogonal, non-commensurate rotated normal-map scales
-    // 1 world unit = 10m -> scales 0.023..0.289 map swell down to capillary ripples
+    // 1. Domain-warped multi-octave directional swell + broad wind-gust macro variation
     vec2 w0 = normalize(uWindDir);
-    vec2 w1 = rotate2D(w0, 0.5585);   // +32 deg
-    vec2 w2 = rotate2D(w0, -0.7156);  // -41 deg
-    vec2 w3 = rotate2D(w0, 1.1345);   // +65 deg
+    vec2 w1 = rotate2D(w0, 0.5759);   // +33 deg
+    vec2 w2 = rotate2D(w0, -0.7505);  // -43 deg
 
-    vec2 uvSwell = rotate2D(xz * 0.023, 0.18) + w0 * (uTime * 0.011);
-    vec2 uvChop = rotate2D(xz * 0.061, -0.89) + w1 * (uTime * 0.019);
-    vec2 uvRipple = rotate2D(xz * 0.137, 1.24) + w2 * (uTime * 0.028);
-    vec2 uvCapillary = rotate2D(xz * 0.289, -2.06) + w3 * (uTime * 0.039);
+    vec2 warp = vec2(
+      valueNoise(xz * 0.014 + w0 * (uTime * 0.024)),
+      valueNoise(xz * 0.014 + vec2(7.3, -4.1) + w0 * (uTime * 0.024))
+    ) - 0.5;
+    float macroGust = mix(0.76, 1.18, valueNoise(xz * 0.008 + w1 * (uTime * 0.012)));
 
-    vec2 n0 = texture2D(uNormalMap, uvSwell).xy * 2.0 - 1.0;
-    vec2 n1 = texture2D(uNormalMap, uvChop).xy * 2.0 - 1.0;
-    vec2 n2 = texture2D(uNormalMap, uvRipple).xy * 2.0 - 1.0;
-    vec2 n3 = texture2D(uNormalMap, uvCapillary).xy * 2.0 - 1.0;
+    vec2 uvSwellA = rotate2D((xz + warp * 14.0) * 0.011, 0.14) + w0 * (uTime * 0.009);
+    vec2 uvSwellB = rotate2D((xz - warp * 9.0) * 0.024, -0.78) + w1 * (uTime * 0.015);
+    vec2 uvChopMid = rotate2D((xz + warp * 4.5) * 0.056, 1.08) + w2 * (uTime * 0.022);
 
-    // Gentle close-up isotropic noise gradient (reduced ~53% to prevent grainy static)
-    vec2 microUv = xz * 0.52 + w0 * (uTime * 0.35);
-    float me = 0.08;
-    vec2 microNoiseGrad = vec2(
-      valueNoise(microUv + vec2(me, 0.0)) - valueNoise(microUv - vec2(me, 0.0)),
-      valueNoise(microUv + vec2(0.0, me)) - valueNoise(microUv - vec2(0.0, me))
-    ) * 0.18;
+    vec2 n0 = texture2D(uNormalMap, uvSwellA).xy * 2.0 - 1.0;
+    vec2 n1 = texture2D(uNormalMap, uvSwellB).xy * 2.0 - 1.0;
+    vec2 n2 = texture2D(uNormalMap, uvChopMid).xy * 2.0 - 1.0;
 
     vec2 combinedSlope =
-      (n0 * 0.28 + n1 * 0.34) * chopFade +
-      (n2 * 0.24 + n3 * 0.11 + microNoiseGrad) * microFade;
+      (n0 * 0.42 + n1 * 0.34) * swellFade +
+      (n2 * 0.24) * nearFade;
 
-    float slopeGain = uChoppiness * berthCalm * 0.52;
+    float slopeGain = uChoppiness * berthCalm * macroGust * 0.40;
     vec3 N = normalize(vec3(-combinedSlope.x * slopeGain, 1.0, -combinedSlope.y * slopeGain));
 
-    // 2. Schlick Fresnel (F0 = 0.025)
+    // 2. Schlick Fresnel (F0 = 0.024) + calm grazing horizon blend
     float NdotV = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = 0.025 + 0.975 * pow(1.0 - NdotV, 5.0);
+    float fresnel = 0.024 + 0.976 * pow(1.0 - NdotV, 5.0);
 
-    // 3. Broken sky + wispy cloud reflection perturbed by every ripple normal
+    // 3. Sky-horizon & soft cloud reflection perturbed smoothly by coastal swells
     vec3 R = reflect(-V, N);
-    R.y = max(R.y, 0.012);
-    float skyElev = smoothstep(0.0, 0.36, R.y);
+    R.y = max(R.y, 0.015);
+    float skyElev = smoothstep(0.0, 0.42, R.y);
     vec3 skyBaseRefl = mix(uSkyHorizon, uSkyZenith, skyElev);
 
-    vec2 cloudCoord = (R.xz / (R.y + 0.18)) * 0.42 + vec2(uTime * 0.008, -uTime * 0.005);
+    vec2 cloudCoord = (R.xz / (R.y + 0.20)) * 0.38 + vec2(uTime * 0.007, -uTime * 0.004);
     float cloudA = valueNoise(cloudCoord);
-    float cloudB = valueNoise(rotate2D(cloudCoord * 2.35, 0.78) + vec2(-uTime * 0.004, 0.007));
-    float wisp = smoothstep(0.44, 0.82, cloudA * 0.65 + cloudB * 0.35);
+    float cloudB = valueNoise(rotate2D(cloudCoord * 2.1, 0.72) + vec2(-uTime * 0.003, 0.006));
+    float wisp = smoothstep(0.46, 0.84, cloudA * 0.65 + cloudB * 0.35);
     vec3 cloudTint = mix(
-      mix(uSkyHorizon * 0.96, uSkyZenith * 0.78, uCloudiness),
+      mix(uSkyHorizon * 0.96, uSkyZenith * 0.80, uCloudiness),
       uSkyHorizon * 0.88,
       uNightMix
     );
-    vec3 reflColor = mix(skyBaseRefl, cloudTint, wisp * mix(0.24, 0.44, uCloudiness) * (1.0 - skyElev * 0.40));
+    vec3 reflColor = mix(skyBaseRefl, cloudTint, wisp * mix(0.20, 0.38, uCloudiness) * (1.0 - skyElev * 0.42));
 
-    // 4. Deep dark Arabian Sea base palette + dark pier contact AO
-    float coastalT = 1.0 - smoothstep(2.0, 42.0, max(0.0, harborDist));
-    vec3 waterBody = mix(uDeepColor, uShallowColor, coastalT * 0.55);
+    // 4. Depth-graded Arabian Sea palette (mid-harbor blue-teal -> shallow olive-teal quay murk)
+    // Fade shallow murk/AO smoothly at upper-left channel/horizon distances so far shorelines blend cleanly
+    float shoreDetailDistFade = 1.0 - smoothstep(260.0, 620.0, dist);
+    float midCoastalT = (1.0 - smoothstep(8.0, 95.0, max(0.0, harborDist))) * shoreDetailDistFade;
+    float quayMurkT = (1.0 - smoothstep(0.0, 22.0, max(0.0, harborDist))) * shoreDetailDistFade;
+    vec3 waterBody = mix(uDeepColor, uShallowColor, midCoastalT * 0.72);
+    waterBody = mix(waterBody, uMurkColor, quayMurkT * 0.65);
 
-    // Contact AO right next to concrete piers, jetties & embankments so structures sit grounded IN water
-    float contactAO = mix(0.56, 1.0, smoothstep(0.0, 8.0, max(0.0, harborDist)));
-    float ndl = max(0.20, dot(N, uSunDir));
-    vec3 diffuseWater = waterBody * (0.36 + 0.38 * ndl) * contactAO;
+    // Softened quay contact darkening (no hard shadow stripe)
+    float contactAO = mix(1.0, mix(0.62, 1.0, smoothstep(0.0, 12.0, max(0.0, harborDist))), shoreDetailDistFade);
+    float ndl = max(0.24, dot(N, uSunDir));
+    vec3 diffuseWater = waterBody * (0.42 + 0.36 * ndl) * contactAO;
 
-    // Subtle localized ripple shading contrast so water facets remain readable in downward aerial view
-    float facetDepth = clamp(dot(combinedSlope, vec2(0.7, 0.7)) * 0.28 + 0.5, 0.0, 1.0);
-    diffuseWater *= mix(0.88, 1.12, facetDepth);
+    // Gentle swell crest-vs-trough shading modulation
+    float swellShade = clamp(dot(combinedSlope, vec2(0.6, 0.6)) * 0.22 + 0.5, 0.0, 1.0);
+    diffuseWater *= mix(0.90, 1.10, swellShade);
 
-    // Blend dark absorptive water body with distorted sky/cloud reflections via Fresnel
-    float reflAO = mix(0.58, 1.0, smoothstep(0.0, 5.5, max(0.0, harborDist)));
-    vec3 color = mix(diffuseWater, reflColor * reflAO, clamp(fresnel * 0.88, 0.0, 0.92));
+    float reflAO = mix(1.0, mix(0.64, 1.0, smoothstep(0.0, 7.5, max(0.0, harborDist))), shoreDetailDistFade);
+    float horizonReflMix = clamp(max(fresnel * 0.86, (1.0 - swellFade) * 0.35), 0.0, 0.92);
+    vec3 color = mix(diffuseWater, reflColor * reflAO, horizonReflMix);
 
-    // 5. Softened shimmering GGX sheen across ripples (avoids harsh isolated white pixel speckles)
+    // 5. Broadened specular roughness lobes for natural solar/lunar sheen track
     vec3 H = normalize(uSunDir + V);
     float NdotH = clamp(dot(N, H), 0.0, 1.0);
     float NdotL = clamp(dot(N, uSunDir), 0.0, 1.0);
-    float sparkle = D_GGX(NdotH, 0.050) * 0.007 + D_GGX(NdotH, 0.095) * 0.009;
-    vec3 specular = uSunColor * sparkle * NdotL * fresnel * 2.6 * uSunGlintScale * reflAO;
+    float sheen = D_GGX(NdotH, 0.14) * 0.012 + D_GGX(NdotH, 0.28) * 0.016;
+    vec3 specular = uSunColor * sheen * NdotL * (0.18 + 0.82 * fresnel) * 1.9 * uSunGlintScale * reflAO;
     color += specular;
 
-    // 6. Tight patchy shoreline foam along exposed harbor walls + storm-only whitecaps
-    float fNoise1 = valueNoise(xz * 1.45 + vec2(uTime * 0.16, -uTime * 0.12));
-    float fNoise2 = valueNoise(rotate2D(xz * 3.25, 0.61) - vec2(uTime * 0.24, uTime * 0.19));
-    float fNoise = fNoise1 * 0.58 + fNoise2 * 0.42;
+    // 6. Feathered low-frequency shoreline breakup + storm-only whitecaps
+    float fMacro = valueNoise(xz * 0.18 + w0 * (uTime * 0.08));
+    float fMed = valueNoise(rotate2D(xz * 0.55, 0.61) - w1 * (uTime * 0.12));
+    float fBlend = fMacro * 0.62 + fMed * 0.38;
 
-    // Suppress shoreline foam inside the narrow protected creek/channel behind DOCK-01..05
-    float inBackCreek = step(-33.5, xz.x) * step(xz.y, -76.0);
-    float inInnerLagoon = step(-24.5, xz.x) * step(-76.0, xz.y) * step(xz.y, 54.0);
+    // Smoothly feather protected creek/channel mask (replaces hard axis-aligned step cuts)
+    float inBackCreek = smoothstep(-38.0, -28.0, xz.x) * (1.0 - smoothstep(-82.0, -70.0, xz.y));
+    float inInnerLagoon =
+      smoothstep(-28.0, -21.0, xz.x) *
+      smoothstep(-80.0, -70.0, xz.y) *
+      (1.0 - smoothstep(48.0, 60.0, xz.y));
     float exposedShoreMask = 1.0 - max(inBackCreek, inInnerLagoon);
 
-    // Narrow 0.6..1.9 unit waterline edge, heavily broken by high-frequency noise
-    float maxFoamWidth = 0.65 + fNoise * 1.25;
-    float shoreBand = (1.0 - smoothstep(0.0, maxFoamWidth, max(0.0, harborDist))) * step(-0.25, harborDist);
-    float shoreLace = shoreBand * smoothstep(0.46, 0.80, fNoise) * exposedShoreMask;
-    float shoreStrength = mix(0.28, 0.52, clamp(uWhitecapAmount * 1.6, 0.0, 1.0));
+    float maxFoamWidth = 0.85 + fBlend * 1.45;
+    float innerFeather = smoothstep(-0.30, 0.35, harborDist);
+    float outerFeather = 1.0 - smoothstep(0.40, maxFoamWidth, max(0.0, harborDist));
+    float shoreLace = innerFeather * outerFeather * smoothstep(0.38, 0.78, fBlend) * exposedShoreMask;
+    float shoreStrength = mix(0.24, 0.46, clamp(uWhitecapAmount * 1.6, 0.0, 1.0));
 
-    // Open-water whitecaps: 0 on calm/clear days, subtle only during squall/monsoon/cyclone
-    float chopPeak = clamp(length(combinedSlope) * 1.35, 0.0, 1.0);
-    float whitecap = smoothstep(0.74, 0.96, chopPeak * 0.68 + fNoise1 * 0.32)
-      * smoothstep(0.48, 0.84, fNoise2)
+    // Open-water whitecaps: 0 on calm/clear days, soft crests only during heavy wind/rain
+    float chopPeak = clamp(length(combinedSlope) * 1.30, 0.0, 1.0);
+    float whitecap = smoothstep(0.76, 0.96, chopPeak * 0.65 + fMacro * 0.35)
+      * smoothstep(0.46, 0.82, fMed)
       * uWhitecapAmount
       * berthCalm;
 
-    float totalFoam = clamp(shoreLace * shoreStrength + whitecap * 0.55, 0.0, 0.72) * microFade;
-    vec3 foamColor = mix(vec3(0.72, 0.79, 0.84), vec3(0.18, 0.25, 0.36), uNightMix);
+    float totalFoam = clamp(shoreLace * shoreStrength + whitecap * 0.50, 0.0, 0.65) * nearFade;
+    vec3 foamColor = mix(vec3(0.74, 0.81, 0.85), vec3(0.18, 0.25, 0.36), uNightMix);
     color = mix(color, foamColor, totalFoam);
 
     // 7. Seamless exponential horizon fog + outer plane edge blend
     float expFog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-    float edgeHorizon = smoothstep(1850.0, 3850.0, dist);
+    float edgeHorizon = smoothstep(1600.0, 3600.0, dist);
     float fogFactor = clamp(max(expFog, edgeHorizon), 0.0, 1.0);
     color = mix(color, uFogColor, fogFactor);
 
@@ -258,11 +282,13 @@ const OCEAN_FRAGMENT = /* glsl */ `
   }
 `;
 
-// Rich deep harbor navy-blue Arabian Sea linear target anchors
-const DAY_DEEP_BASE = new THREE.Color('#082232');
-const DAY_SHALLOW_BASE = new THREE.Color('#0e3444');
+// Depth-graded Arabian Sea linear color anchors
+const DAY_DEEP_BASE = new THREE.Color('#092536');
+const DAY_SHALLOW_BASE = new THREE.Color('#113a48');
+const DAY_MURK_BASE = new THREE.Color('#143635');
 const NIGHT_DEEP_BASE = new THREE.Color('#020b16');
 const NIGHT_SHALLOW_BASE = new THREE.Color('#051828');
+const NIGHT_MURK_BASE = new THREE.Color('#05161c');
 
 /**
  * Single-pass custom GLSL Arabian Sea water shader for JNPA Digital Twin.
@@ -288,8 +314,9 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
       uWindDir: { value: new THREE.Vector2(-0.707, 0.707) },
       uSunDir: { value: new THREE.Vector3(140, 82, -85).normalize() },
       uSunColor: { value: new THREE.Color('#fff0d4') },
-      uDeepColor: { value: new THREE.Color('#082232') },
-      uShallowColor: { value: new THREE.Color('#0e3444') },
+      uDeepColor: { value: new THREE.Color(initialNight ? '#020b16' : '#092536') },
+      uShallowColor: { value: new THREE.Color(initialNight ? '#051828' : '#113a48') },
+      uMurkColor: { value: new THREE.Color(initialNight ? '#05161c' : '#143635') },
       uSkyZenith: { value: new THREE.Color(initialNight ? '#040a18' : '#1c4f8a') },
       uSkyHorizon: { value: new THREE.Color(initialNight ? '#102036' : '#bed6e6') },
       uFogColor: { value: new THREE.Color(initialNight ? '#102036' : '#bed6e6') },
@@ -304,6 +331,7 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
       sunCol: new THREE.Color(),
       deepCol: new THREE.Color(),
       shallowCol: new THREE.Color(),
+      murkCol: new THREE.Color(),
       presetDeep: new THREE.Color(),
       presetShallow: new THREE.Color(),
       skyZenith: new THREE.Color(),
@@ -408,11 +436,13 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
     if (isNight) {
       scratch.deepCol.copy(NIGHT_DEEP_BASE);
       scratch.shallowCol.copy(NIGHT_SHALLOW_BASE);
+      scratch.murkCol.copy(NIGHT_MURK_BASE);
     } else {
       scratch.presetDeep.set(preset.seaDeepDay).multiplyScalar(0.55);
       scratch.presetShallow.set(preset.seaShallowDay).multiplyScalar(0.48);
       scratch.deepCol.copy(DAY_DEEP_BASE).lerp(scratch.presetDeep, 0.35);
       scratch.shallowCol.copy(DAY_SHALLOW_BASE).lerp(scratch.presetShallow, 0.30);
+      scratch.murkCol.copy(DAY_MURK_BASE);
     }
 
     scratch.skyZenith.set(isNight ? preset.skyZenithNight : preset.skyZenithDay);
@@ -422,6 +452,7 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
     (u.uSunColor.value as THREE.Color).lerp(scratch.sunCol, k);
     (u.uDeepColor.value as THREE.Color).lerp(scratch.deepCol, k);
     (u.uShallowColor.value as THREE.Color).lerp(scratch.shallowCol, k);
+    (u.uMurkColor.value as THREE.Color).lerp(scratch.murkCol, k);
     (u.uSkyZenith.value as THREE.Color).lerp(scratch.skyZenith, k);
     (u.uSkyHorizon.value as THREE.Color).lerp(scratch.skyHorizon, k);
     (u.uFogColor.value as THREE.Color).lerp(scratch.fogCol, k);
