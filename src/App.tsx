@@ -1,3 +1,4 @@
+import { SceneErrorBoundary } from './components/ErrorBoundary';
 import { VoiceCopilot } from './components/VoiceCopilot';
 import { PortScene3D } from './components/three/PortScene3D';
 import { TopCommandBar } from './components/hud/TopCommandBar';
@@ -11,24 +12,28 @@ import { IndiaMapOverlay } from './components/hud/IndiaMapOverlay';
 import { CompareModal } from './components/hud/CompareModal';
 import { PortCalloutsOverlay } from './components/hud/PortCalloutsOverlay';
 import { ShipHoverTooltip } from './components/hud/ShipHoverTooltip';
+import { MobileBottomNav } from './components/hud/MobileBottomNav';
 
 export function App() {
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
+    <div className="relative h-dvh w-screen overflow-hidden bg-slate-950 text-slate-100">
       {/* Full-Viewport 3D Photorealistic JNPA Digital Twin */}
-      <div className="absolute inset-0 z-0">
-        <PortScene3D />
+      <div className="absolute inset-0 z-0 touch-none">
+        <SceneErrorBoundary>
+          <PortScene3D />
+        </SceneErrorBoundary>
       </div>
 
       {/* Zero-Lag Floating Telemetry Overlay */}
       <PortCalloutsOverlay />
 
-      {/* Fixed Translucent Dark-Glass Command HUD (zero edge clipping at 1366x768 & 1440x900) */}
+      {/* Responsive Command HUD (3-dock desktop / slide-up sheets on phone & tablet) */}
       <TopCommandBar />
       <ViewportToolbar />
       <LeftFloatingDock />
       <RightFloatingDock />
       <BottomFloatingDock />
+      <MobileBottomNav />
       <EntityInspectorCard />
       <LandUseLegendOverlay />
       <IndiaMapOverlay />

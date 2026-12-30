@@ -19,10 +19,11 @@ FRONTEND_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         "FRONTEND_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
     ).split(",")
     if origin.strip()
 ]
+FRONTEND_ORIGIN_REGEX = os.getenv("FRONTEND_ORIGIN_REGEX", r"https://.*\.(pages|workers)\.dev").strip() or None
 
 groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 
@@ -129,6 +130,7 @@ app = FastAPI(title="Pratyaksh AI Port Copilot API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ORIGINS,
+    allow_origin_regex=FRONTEND_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -325,6 +327,16 @@ def _run_copilot(prompt: str, state: PortState) -> dict[str, Any]:
     except Exception as exc:
         print(f"[Copilot {API_VERSION}] Groq error, falling back to keywords: {exc}")
         return _keyword_fallback(prompt, state)
+
+
+@app.get("/")
+def root():
+    return {
+        "service": "pratyaksh-copilot-api",
+        "status": "ok",
+        "api_version": API_VERSION,
+        "health": "/api/health",
+    }
 
 
 @app.get("/api/health")

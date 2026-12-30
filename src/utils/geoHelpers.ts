@@ -57,27 +57,24 @@ export function buildMergedGeometry(parts: GeometryPart[]): THREE.BufferGeometry
  */
 export function createVolumetricCanopyGeo(variant: 'banyan' | 'neem' | 'shrub'): THREE.BufferGeometry {
   const parts: GeometryPart[] = [];
-  const base = new THREE.DodecahedronGeometry(0.82, 0);
+  const base = new THREE.IcosahedronGeometry(0.84, 0);
 
   if (variant === 'banyan') {
     parts.push(
-      { geo: base, pos: [0, 1.85, 0], rot: [0.12, 0.3, -0.08], scale: [1.34, 0.72, 1.32] },
-      { geo: base, pos: [0.64, 1.66, 0.35], rot: [-0.22, 1.1, 0.14], scale: [0.96, 0.62, 0.90] },
-      { geo: base, pos: [-0.60, 1.62, -0.30], rot: [0.18, 2.3, -0.15], scale: [0.92, 0.58, 0.95] },
-      { geo: base, pos: [0.06, 2.24, -0.15], rot: [0.08, 0.8, 0.12], scale: [1.02, 0.62, 0.98] }
+      { geo: base, pos: [0, 1.85, 0], rot: [0.12, 0.3, -0.08], scale: [1.38, 0.74, 1.36] },
+      { geo: base, pos: [0.62, 1.66, 0.32], rot: [-0.22, 1.1, 0.14], scale: [0.98, 0.64, 0.92] },
+      { geo: base, pos: [-0.54, 1.72, -0.26], rot: [0.18, 2.3, -0.15], scale: [0.98, 0.62, 0.96] }
     );
   } else if (variant === 'neem') {
     parts.push(
-      { geo: base, pos: [0, 1.94, 0], rot: [0.1, 0.4, 0.06], scale: [0.96, 1.04, 0.94] },
-      { geo: base, pos: [0.40, 1.76, -0.24], rot: [-0.15, 1.4, 0.18], scale: [0.78, 0.84, 0.75] },
-      { geo: base, pos: [-0.36, 1.80, 0.28], rot: [0.2, 2.6, -0.12], scale: [0.76, 0.82, 0.78] },
-      { geo: base, pos: [0.04, 2.48, 0.04], rot: [0.06, 0.9, -0.09], scale: [0.68, 0.74, 0.68] }
+      { geo: base, pos: [0, 1.96, 0], rot: [0.1, 0.4, 0.06], scale: [1.0, 1.08, 0.98] },
+      { geo: base, pos: [0.38, 1.76, -0.24], rot: [-0.15, 1.4, 0.18], scale: [0.80, 0.86, 0.78] },
+      { geo: base, pos: [-0.34, 1.88, 0.24], rot: [0.2, 2.6, -0.12], scale: [0.78, 0.86, 0.78] }
     );
   } else {
     parts.push(
-      { geo: base, pos: [0, 0.44, 0], rot: [0.15, 0.5, 0], scale: [0.76, 0.52, 0.74] },
-      { geo: base, pos: [0.36, 0.36, 0.18], rot: [-0.1, 1.6, 0.12], scale: [0.58, 0.44, 0.58] },
-      { geo: base, pos: [-0.33, 0.38, -0.18], rot: [0.14, 2.7, -0.1], scale: [0.56, 0.42, 0.56] }
+      { geo: base, pos: [0, 0.44, 0], rot: [0.15, 0.5, 0], scale: [0.82, 0.56, 0.80] },
+      { geo: base, pos: [0.34, 0.36, 0.16], rot: [-0.1, 1.6, 0.12], scale: [0.62, 0.48, 0.62] }
     );
   }
 

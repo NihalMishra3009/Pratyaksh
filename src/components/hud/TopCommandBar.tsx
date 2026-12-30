@@ -134,79 +134,99 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
   const smallOcc = docks.filter((d) => d.sizeClass === 'SMALL' && d.assignedVesselId).length;
 
   return (
-    <header className="pointer-events-auto fixed top-2 right-3 left-3 z-50 flex h-[46px] items-center justify-between gap-2 rounded-xl border border-white/12 bg-slate-950/82 px-3 text-slate-100 shadow-2xl backdrop-blur-md">
-      <div className="flex shrink-0 items-center gap-2">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/20 text-cyan-300 shadow-inner">
-          <Box className="h-4.5 w-4.5" />
+    <header className="pointer-events-auto fixed top-2 right-2 left-2 z-50 flex h-[44px] items-center justify-between gap-1.5 rounded-xl border border-white/12 bg-slate-950/82 px-2 text-slate-100 shadow-2xl backdrop-blur-md sm:right-3 sm:left-3 sm:h-[46px] sm:gap-2 sm:px-2.5 xl:px-3">
+      <div className="flex min-w-0 shrink items-center gap-1.5 sm:gap-2">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/20 text-cyan-300 shadow-inner xl:h-8 xl:w-8">
+          <Box className="h-4 w-4 xl:h-4.5 xl:w-4.5" />
         </div>
-        <div className="leading-tight">
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="text-sm font-extrabold tracking-wide text-white">PRATYAKSH</span>
-            <span className="rounded border border-cyan-400/30 bg-cyan-500/20 px-1.5 py-0.5 font-mono-tech text-[10px] font-bold text-cyan-300">
+        <div className="min-w-0 leading-tight">
+          <div className="flex items-center gap-1 whitespace-nowrap">
+            <span className="text-[11px] font-extrabold tracking-wide text-white sm:text-xs xl:text-sm">PRATYAKSH</span>
+            <span className="hidden rounded border border-cyan-400/30 bg-cyan-500/20 px-1 py-0.5 font-mono-tech text-[9px] font-bold text-cyan-300 sm:inline-block xl:px-1.5 xl:text-[10px]">
               AI/ML
             </span>
-            <span className="hidden items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-300 sm:inline-flex">
+            <span className="hidden items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300 xl:inline-flex">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
               <span className="hidden 2xl:inline">Simulated Live Ops</span>
-              <span className="2xl:hidden">Live Ops</span>
+              <span className="2xl:hidden">Live</span>
             </span>
           </div>
           <p
-            className="whitespace-nowrap text-[9px] font-semibold tracking-wider text-slate-300/90 uppercase"
+            className="hidden truncate whitespace-nowrap text-[8.5px] font-semibold tracking-wider text-slate-300/90 uppercase sm:block xl:text-[9px]"
             title={`${portInfo.portName} · UN/LOCODE ${portInfo.unlocode} · ${portInfo.country} · ${shipfinderMode === 'live' ? 'Live ShipFinder Sync' : 'Cached ShipFinder Snapshot'
               }${portInfo.timezone ? ` · ${portInfo.timezone}` : ''}`}
           >
-            JNPA GIS DIGITAL TWIN · {portInfo.lat.toFixed(2)}°N{' '}
-            {portInfo.lon.toFixed(2)}°E
+            JNPA TWIN · {portInfo.lat.toFixed(2)}°N {portInfo.lon.toFixed(2)}°E
             <span className="hidden 2xl:inline">
               {' '}· {portInfo.unlocode} · {portInfo.country} ({portInfo.countryCode}) · {portInfo.portName}
             </span>
-
           </p>
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-nowrap items-center gap-1.5 text-[11px] xl:gap-2">
-        <div className="hidden items-center gap-2 whitespace-nowrap lg:flex xl:gap-2.5">
-          <div className="border-r border-white/10 pr-2 xl:pr-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Docks (Big/Small)</div>
+      <div className="flex shrink-0 flex-nowrap items-center gap-1 text-[10.5px] xl:gap-1.5 xl:text-[11px]">
+        <div className="hidden items-center gap-1.5 whitespace-nowrap lg:flex xl:gap-2">
+          <div className="border-r border-white/10 pr-1.5 xl:pr-2">
+            <div className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="hidden 2xl:inline">Docks (Big/Small)</span>
+              <span className="2xl:hidden">Docks</span>
+            </div>
             <div className="font-mono-tech font-bold text-white">
               {docksOccupied}/{docks.length}{' '}
-              <span className="text-[10px] font-normal text-cyan-300">({bigOcc}B/{smallOcc}S)</span>
+              <span className="text-[9.5px] font-normal text-cyan-300">({bigOcc}B/{smallOcc}S)</span>
             </div>
           </div>
 
-          <div className="border-r border-white/10 pr-2 xl:pr-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Open Yard Free</div>
+          <div className="border-r border-white/10 pr-1.5 xl:pr-2">
+            <div className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="hidden 2xl:inline">Open Yard Free</span>
+              <span className="2xl:hidden">Yard Free</span>
+            </div>
             <div className="font-mono-tech font-bold text-cyan-300">
-              {yardFree} TEU <span className="text-[10px] text-slate-400">({yardFreePct}%)</span>
+              {yardFree} <span className="hidden 2xl:inline">TEU </span>
+              <span className="text-[9.5px] text-slate-400">({yardFreePct}%)</span>
             </div>
           </div>
 
-          <div className="border-r border-white/10 pr-2 xl:pr-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Warehouses Free</div>
+          <div className="border-r border-white/10 pr-1.5 xl:pr-2">
+            <div className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="hidden 2xl:inline">Warehouses Free</span>
+              <span className="2xl:hidden">WH Free</span>
+            </div>
             <div className="font-mono-tech font-bold text-sky-300">
-              {whFree} TEU <span className="text-[10px] text-slate-400">({whFreePct}%)</span>
+              {whFree} <span className="hidden 2xl:inline">TEU </span>
+              <span className="text-[9.5px] text-slate-400">({whFreePct}%)</span>
             </div>
           </div>
 
-          <div className="border-r border-white/10 pr-2 xl:pr-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Rail (5 Tracks)</div>
+          <div className="border-r border-white/10 pr-1.5 xl:pr-2">
+            <div className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="hidden 2xl:inline">Rail (5 Tracks)</span>
+              <span className="2xl:hidden">Rail</span>
+            </div>
             <div className="font-mono-tech font-bold text-emerald-300">
-              {railLoadedWagons}/{railTotalWagons} TEU
+              {railLoadedWagons}/{railTotalWagons} <span className="hidden 2xl:inline">TEU</span>
             </div>
           </div>
 
-          <div className="border-r border-white/10 pr-2 xl:pr-2.5">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Trucks / Cranes</div>
+          <div className="border-r border-white/10 pr-1.5 xl:pr-2">
+            <div className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="hidden 2xl:inline">Trucks / Cranes</span>
+              <span className="2xl:hidden">Fleet</span>
+            </div>
             <div className="font-mono-tech font-bold text-cyan-200">
-              Active: {fleetSummary.activeTrucks}/{fleetSummary.totalTrucks} · Idle: {fleetSummary.idleTrucks}{' '}
+              <span className="hidden 2xl:inline">
+                Active: {fleetSummary.activeTrucks}/{fleetSummary.totalTrucks} · Idle: {fleetSummary.idleTrucks}{' '}
+              </span>
+              <span className="2xl:hidden">
+                {fleetSummary.activeTrucks}/{fleetSummary.totalTrucks} ITV{' '}
+              </span>
               <span className="text-emerald-300">({fleetSummary.activeCranes}/{fleetSummary.totalCranes} STS)</span>
             </div>
           </div>
 
-          <div className="hidden border-r border-white/10 pr-2.5 2xl:block">
-            <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">Avg Turnaround</div>
+          <div className="hidden border-r border-white/10 pr-2 2xl:block">
+            <div className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">Avg Turnaround</div>
             <div className="font-mono-tech font-bold text-emerald-300">{formatSeconds(avgTurnaroundSec)}</div>
           </div>
 
@@ -217,13 +237,14 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
           type="button"
           onClick={() => setNightMode(!nightMode)}
           title="Toggle Coastal Day / Night Operations Mode"
-          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition xl:px-2.5 ${nightMode
+          aria-label={nightMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-1 text-[10px] font-semibold transition sm:px-2 sm:text-[10.5px] xl:px-2.5 ${nightMode
               ? 'border-indigo-400/50 bg-indigo-500/25 text-indigo-200 hover:bg-indigo-500/40'
               : 'border-amber-400/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
             }`}
         >
           {nightMode ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-          {nightMode ? 'Night' : 'Day'}
+          <span className="hidden sm:inline">{nightMode ? 'Night' : 'Day'}</span>
         </button>
 
         {/* Indian / Konkan Seasonal Weather Selector */}
@@ -235,15 +256,16 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
               setSpawnOpen(false);
             }}
             title="Select India / JNPA Seasonal Weather Preset"
-            className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-slate-800/80 px-2 py-1 text-[10.5px] font-semibold text-slate-100 transition hover:border-cyan-400/45 hover:bg-slate-800 xl:px-2.5"
+            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/20 bg-slate-800/80 px-1.5 py-1 text-[10px] font-semibold text-slate-100 transition hover:border-cyan-400/45 hover:bg-slate-800 sm:gap-1.5 sm:px-2 sm:text-[10.5px] xl:px-2.5"
           >
             <span className={`h-2 w-2 shrink-0 rounded-full ${imdDotCls}`} />
-            <span>{curWeather.icon} {curWeather.shortLabel}</span>
+            <span>{curWeather.icon}</span>
+            <span className="hidden sm:inline">{curWeather.shortLabel}</span>
             <ChevronDown className="h-3 w-3 text-slate-400" />
           </button>
 
           {weatherOpen && (
-            <div className="pointer-events-auto absolute right-0 z-50 mt-1.5 w-80 rounded-xl border border-white/20 bg-slate-900/95 p-2.5 text-slate-100 shadow-2xl backdrop-blur-xl">
+            <div className="pointer-events-auto fixed top-[50px] right-2 left-2 z-50 mx-auto max-h-[75dvh] max-w-[330px] overflow-y-auto hud-scroll rounded-xl border border-white/20 bg-slate-900/95 p-2.5 text-slate-100 shadow-2xl backdrop-blur-xl sm:absolute sm:top-auto sm:right-0 sm:left-auto sm:mt-1.5 sm:w-80 sm:max-w-none">
               <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5">
                 <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
                   <CloudRain className="h-3.5 w-3.5" />
@@ -318,26 +340,33 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
         <button
           type="button"
           onClick={() => setIndiaMapOpen(true)}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-sky-400/40 bg-sky-500/20 px-2 py-1 text-[10.5px] font-semibold text-sky-200 transition hover:bg-sky-500/35 xl:px-2.5"
+          title="Open India Exim & Mumbai Harbour Map"
+          aria-label="Open India Map"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-sky-400/40 bg-sky-500/20 px-1.5 py-1 text-[10px] font-semibold text-sky-200 transition hover:bg-sky-500/35 xl:px-2 xl:text-[10.5px]"
         >
           <Globe2 className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">🇮🇳 India Map</span>
-          <span className="xl:hidden">🇮🇳 India</span>
+          <span className="hidden 2xl:inline">🇮🇳 India Map</span>
+          <span className="hidden sm:inline 2xl:hidden">India</span>
         </button>
 
         <div className="relative shrink-0">
           <button
             type="button"
-            onClick={() => setSpawnOpen((v) => !v)}
-            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2 py-1 text-[10.5px] font-semibold text-emerald-200 transition hover:bg-emerald-500/35 xl:px-2.5"
+            onClick={() => {
+              setSpawnOpen((v) => !v);
+              setWeatherOpen(false);
+            }}
+            title="Spawn Arriving Vessel"
+            aria-label="Spawn Arriving Vessel"
+            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-1.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/35 xl:px-2 xl:text-[10.5px]"
           >
             <Plus className="h-3.5 w-3.5" />
-            Spawn Ship
-            <ChevronDown className="h-3 w-3" />
+            <span className="hidden sm:inline">Spawn</span>
+            <ChevronDown className="hidden h-3 w-3 sm:inline" />
           </button>
 
           {spawnOpen && (
-            <div className="absolute right-0 mt-1.5 w-64 rounded-xl border border-white/20 bg-slate-900/95 p-3 text-slate-100 shadow-2xl">
+            <div className="fixed top-[50px] right-2 left-2 z-50 mx-auto max-w-[280px] rounded-xl border border-white/20 bg-slate-900/95 p-3 text-slate-100 shadow-2xl sm:absolute sm:top-auto sm:right-0 sm:left-auto sm:mt-1.5 sm:w-64 sm:max-w-none">
               <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
                 <Ship className="h-3.5 w-3.5" />
                 Spawn Arriving Vessel
@@ -400,10 +429,13 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
         <button
           type="button"
           onClick={() => setShowCompareModal(true)}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-2 py-1 text-[10.5px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35 xl:px-2.5"
+          title="Compare Manual Dispatch vs PRATYAKSH AI"
+          aria-label="Compare Manual vs AI"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-1.5 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/35 xl:px-2 xl:text-[10.5px]"
         >
           <GitCompare className="h-3.5 w-3.5" />
-          Compare: Manual vs AI
+          <span className="hidden 2xl:inline">Compare: Manual vs AI</span>
+          <span className="hidden sm:inline 2xl:hidden">Compare AI</span>
         </button>
       </div>
     </header>

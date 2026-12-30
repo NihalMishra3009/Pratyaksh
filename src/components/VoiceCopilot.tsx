@@ -7,12 +7,16 @@ import {
 } from 'react';
 import { usePortStore } from '../store/usePortStore';
 import {
+    hasRemoteCopilotBackend,
+    isBrowserSpeechRecognitionSupported,
     isVoiceMuted,
     sendTextCommand,
     sendVoiceCommand,
     setVoiceMuted,
     speakStatus,
+    startBrowserSpeechRecognition,
     stopSpeaking,
+    type BrowserSpeechRecognitionHandle,
     type CopilotAction,
     type CopilotResponse,
     type PortStatePayload,
@@ -127,19 +131,8 @@ function buildPortStatePayload(): PortStatePayload {
 }
 
 function tryInvokeRebalance(): boolean {
-    const dyn = usePortStore.getState() as unknown as Record<string, unknown>;
-    const fn =
-        dyn.rebalancePort ??
-        dyn.runAiRebalance ??
-        dyn.aiRebalance ??
-        dyn.optimizePort ??
-        dyn.autoAssignNextVessel ??
-        dyn.runAiOptimize;
-    if (typeof fn === 'function') {
-        (fn as () => void)();
-        return true;
-    }
-    return false;
+    usePortStore.getState().approveAiAllocation();
+    return true;
 }
 
 function executeActions(actions: CopilotAction[]): string[] {
@@ -198,7 +191,39 @@ function executeActions(actions: CopilotAction[]): string[] {
 
             case 'rebalance_port': {
                 const ok = tryInvokeRebalance();
-                executed.push(ok ? 'Port Rebalanced' : 'Rebalance (wire fn)');
+                executed.push(ok ? 'Port Rebalanced' : 'Rebalance');
+                break;
+            }
+
+            case 'set_night_mode': {
+                store.setNightMode(action.args.night);
+                executed.push(action.args.night ? 'Night Mode' : 'Day Mode');
+                break;
+            }
+
+            case 'set_weather_mode': {
+                store.setWeatherMode(action.args.mode);
+                executed.push(`Weather: ${action.args.mode.replace(/_/g, ' ')}`);
+                break;
+            }
+
+            case 'set_sim_paused': {
+                if (store.simPaused !== action.args.paused) {
+                    store.toggleSimPause();
+                }
+                executed.push(action.args.paused ? 'Sim Paused' : 'Sim Resumed');
+                break;
+            }
+
+            case 'set_pipe_xray': {
+                store.setPipeXRayActive(action.args.active);
+                executed.push(action.args.active ? 'X-Ray ON' : 'X-Ray OFF');
+                break;
+            }
+
+            case 'set_camera_preset': {
+                store.setCameraPreset(action.args.preset);
+                executed.push(`Cam: ${action.args.preset}`);
                 break;
             }
         }
@@ -252,17 +277,23 @@ const COOLDOWN_MS = {
 
 export function VoiceCopilot() {
     const nightMode = usePortStore((s) => s.nightMode);
+    const fullView = usePortStore((s) => s.fullView);
+    const mobilePanel = usePortStore((s) => s.mobilePanel);
+    const setMobilePanel = usePortStore((s) => s.setMobilePanel);
     const [textInput, setTextInput] = useState('');
     const [showTextFallback, setShowTextFallback] = useState(false);
-    const [isMinimized, setIsMinimized] = useState(false);
+    const [isMinimized, setIsMinimized] = useState(true);
     const [isRecording, setIsRecording] = useState(false);
     const [isBusy, setIsBusy] = useState(false);
     const [muted, setMuted] = useState(() => isVoiceMuted());
     const [autoManage, setAutoManage] = useState(false);
     const [autoAct, setAutoAct] = useState(true);
+    const [isDesktopLayout, setIsDesktopLayout] = useState(() =>
+        typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+    );
     const [lastTranscript, setLastTranscript] = useState('');
     const [lastReply, setLastReply] = useState(
-        'Tap Auto-Manage for autonomous ops, Briefing for voice-over, or Mic for commands.'
+        'Tap Auto-Manage for autonomous ops, Briefing for voice-over, or Speak/Type for commands.'
     );
     const [lastBadges, setLastBadges] = useState<string[]>([]);
     const [lastSource, setLastSource] = useState('');
@@ -270,6 +301,7 @@ export function VoiceCopilot() {
     const [errorMsg, setErrorMsg] = useState('');
 
     const recorderRef = useRef<MediaRecorder | null>(null);
+    const speechRef = useRef<BrowserSpeechRecognitionHandle | null>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const chunksRef = useRef<Blob[]>([]);
 
@@ -291,10 +323,14 @@ export function VoiceCopilot() {
     }, [autoManage]);
 
     useEffect(() => {
+        const onResize = () => setIsDesktopLayout(window.innerWidth >= 1024);
+        window.addEventListener('resize', onResize);
         return () => {
+            window.removeEventListener('resize', onResize);
             if (recorderRef.current && recorderRef.current.state !== 'inactive') {
                 recorderRef.current.stop();
             }
+            speechRef.current?.stop();
             streamRef.current?.getTracks().forEach((t) => t.stop());
             stopSpeaking();
         };
@@ -548,16 +584,57 @@ export function VoiceCopilot() {
         if (recorderRef.current && recorderRef.current.state !== 'inactive') {
             recorderRef.current.stop();
         }
+        if (speechRef.current) {
+            speechRef.current.stop();
+            speechRef.current = null;
+        }
         setIsRecording(false);
     };
 
     const startRecording = async () => {
         if (isBusy) return;
+
+        // Pure-frontend path: use Web Speech API directly when no Whisper backend is configured
+        if (!hasRemoteCopilotBackend()) {
+            if (!isBrowserSpeechRecognitionSupported()) {
+                setShowTextFallback(true);
+                setErrorMsg('Browser speech recognition unavailable here — use Type below.');
+                return;
+            }
+            setErrorMsg('');
+            stopSpeaking();
+            setIsRecording(true);
+            speechRef.current = startBrowserSpeechRecognition({
+                onTranscript: async (transcript) => {
+                    speechRef.current = null;
+                    setIsRecording(false);
+                    setIsBusy(true);
+                    try {
+                        const res = await sendTextCommand(transcript, buildPortStatePayload());
+                        handleResponse(res, transcript);
+                    } finally {
+                        setIsBusy(false);
+                    }
+                },
+                onError: (msg) => {
+                    speechRef.current = null;
+                    setIsRecording(false);
+                    setErrorMsg(msg);
+                },
+                onEnd: () => {
+                    speechRef.current = null;
+                    setIsRecording(false);
+                },
+            });
+            return;
+        }
+
         if (
             typeof MediaRecorder === 'undefined' ||
             !navigator.mediaDevices?.getUserMedia
         ) {
-            setErrorMsg('Microphone recording is not supported in this browser.');
+            setShowTextFallback(true);
+            setErrorMsg('Microphone recording is not supported in this browser — use Type below.');
             return;
         }
 
@@ -601,7 +678,12 @@ export function VoiceCopilot() {
                     const res = await sendVoiceCommand(audioBlob, buildPortStatePayload());
                     handleResponse(res);
                 } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : 'Voice request failed');
+                    setShowTextFallback(true);
+                    setErrorMsg(
+                        err instanceof Error
+                            ? `${err.message} — Type commands work offline.`
+                            : 'Voice backend unreachable — Type commands work offline.'
+                    );
                 } finally {
                     setIsBusy(false);
                 }
@@ -630,7 +712,11 @@ export function VoiceCopilot() {
     const glassFill = nightMode ? 'rgba(5, 12, 22, 0.48)' : 'rgba(6, 15, 26, 0.36)';
     const pillGlassFill = nightMode ? 'rgba(5, 12, 22, 0.50)' : 'rgba(6, 15, 26, 0.38)';
 
-    if (isMinimized) {
+    if (!isDesktopLayout) {
+        if (fullView || mobilePanel !== 'voice') {
+            return null;
+        }
+    } else if (isMinimized) {
         return (
             <button
                 type="button"
@@ -650,8 +736,30 @@ export function VoiceCopilot() {
         );
     }
 
+    const expandedPositionStyle: CSSProperties =
+        isDesktopLayout
+            ? fullView
+                ? { right: 12, bottom: 12 }
+                : { right: 296, bottom: 102 }
+            : {
+                left: 8,
+                right: 8,
+                bottom: 62,
+                width: 'auto',
+                maxWidth: 420,
+                marginLeft: 'auto',
+                maxHeight: 'calc(100dvh - 180px)',
+                overflowY: 'auto',
+            };
+
     return (
-        <div style={{ ...styles.container, backgroundColor: glassFill }}>
+        <div
+            style={{
+                ...styles.container,
+                ...expandedPositionStyle,
+                backgroundColor: glassFill,
+            }}
+        >
             <div style={styles.header}>
                 <div style={styles.titleRow}>
                     <span
@@ -684,7 +792,10 @@ export function VoiceCopilot() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => setIsMinimized(true)}
+                        onClick={() => {
+                            if (isDesktopLayout) setIsMinimized(true);
+                            else setMobilePanel('none');
+                        }}
                         style={styles.miniBtn}
                         title="Minimize (watchdog keeps running)"
                     >
@@ -818,10 +929,12 @@ export function VoiceCopilot() {
             {showTextFallback && (
                 <form onSubmit={handleTextSubmit} style={styles.fallbackForm}>
                     <input
+                        id="voice-agent-command"
+                        name="voice-agent-command"
                         type="text"
                         value={textInput}
                         onChange={(e) => setTextInput(e.target.value)}
-                        placeholder='Backup: "STS-04 down, rail priority"'
+                        placeholder='Try: "STS-04 down, rail priority"'
                         disabled={isBusy || isRecording}
                         style={styles.input}
                     />
@@ -844,15 +957,15 @@ export function VoiceCopilot() {
 const styles: Record<string, CSSProperties> = {
     pill: {
         position: 'fixed',
-        right: 16,
-        bottom: 16,
+        right: 12,
+        bottom: 8,
         zIndex: 60,
         display: 'flex',
         alignItems: 'center',
         gap: 7,
-        padding: '8px 12px',
+        padding: '7px 12px',
         borderRadius: 999,
-        border: '1px solid rgba(186, 222, 250, 0.16)',
+        border: '1px solid rgba(186, 222, 250, 0.20)',
         backgroundColor: 'rgba(6, 15, 26, 0.38)',
         backdropFilter: 'blur(6px)',
         color: '#e0f2fe',

@@ -95,10 +95,10 @@ function CameraRig() {
       ref={controlsRef}
       makeDefault
       enableDamping
-      dampingFactor={0.05}
-      rotateSpeed={0.62}
-      zoomSpeed={0.85}
-      panSpeed={0.78}
+      dampingFactor={0.075}
+      rotateSpeed={0.65}
+      zoomSpeed={0.9}
+      panSpeed={0.82}
       minDistance={6}
       maxDistance={420}
       minPolarAngle={0.02}
@@ -146,7 +146,7 @@ function PerfAndSimDriver() {
     const storeState = usePortStore.getState();
     const clampedDelta = Math.min(rawDelta, 0.05);
     ledgerAccumRef.current += clampedDelta;
-    if (ledgerAccumRef.current >= 0.25) {
+    if (ledgerAccumRef.current >= 0.5) {
       ledgerAccumRef.current = 0;
       storeState.syncLedgerToStore();
     }
@@ -300,7 +300,15 @@ export function PortScene3D() {
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
 
-  const [dpr, setDpr] = useState<[number, number]>([1, 1.5]);
+  const isCompactGpu = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 || (navigator.hardwareConcurrency ?? 8) <= 4),
+    []
+  );
+  const [dpr, setDpr] = useState<[number, number]>(() =>
+    isCompactGpu ? [0.85, 1] : [1, 1.25]
+  );
 
   const selectedSectionId =
     selectedEntity?.kind === 'terminal' ? selectedEntity.id : null;
@@ -415,7 +423,7 @@ export function PortScene3D() {
         far: 4500,
       }}
       gl={{
-        antialias: true,
+        antialias: !isCompactGpu,
         powerPreference: 'high-performance',
         stencil: false,
         alpha: false,
@@ -423,6 +431,11 @@ export function PortScene3D() {
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.05,
         outputColorSpace: THREE.SRGBColorSpace,
+      }}
+      onCreated={({ gl }) => {
+        gl.domElement.addEventListener('webglcontextlost', (e) => {
+          e.preventDefault();
+        });
       }}
       onPointerMissed={() => setSelectedEntity(null)}
       className="h-full w-full"
@@ -481,7 +494,7 @@ export function PortScene3D() {
         intensity={nightMode ? 1.15 : 2.8}
         color={nightMode ? '#8eb8f0' : '#fff4de'}
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={isCompactGpu ? [512, 512] : [1024, 1024]}
         shadow-camera-left={-115}
         shadow-camera-right={105}
         shadow-camera-top={135}
@@ -494,10 +507,10 @@ export function PortScene3D() {
 
       <PerformanceMonitor
         onDecline={() => {
-          setDpr([1, 1]);
+          setDpr(isCompactGpu ? [0.75, 0.85] : [0.85, 1]);
         }}
         onIncline={() => {
-          setDpr([1, 1.5]);
+          setDpr(isCompactGpu ? [0.85, 1] : [1, 1.25]);
         }}
       />
 
@@ -561,8 +574,8 @@ export function PortScene3D() {
       <PortCallouts3D />
       <SelectedContainerHighlighter />
 
-      {/* Lightweight Selective Bloom ONLY for Night / Low-Visibility / Heavy Storm (N8AO removed for max FPS) */}
-      {(lowVisLights || weatherMode === 'SW_MONSOON' || weatherMode === 'CYCLONE_ALERT') && (
+      {/* Lightweight Selective Bloom ONLY for Night / Low-Visibility / Heavy Storm on desktop */}
+      {!isCompactGpu && (lowVisLights || weatherMode === 'SW_MONSOON' || weatherMode === 'CYCLONE_ALERT') && (
         <EffectComposer multisampling={0} enableNormalPass={false} frameBufferType={THREE.HalfFloatType}>
           <Bloom mipmapBlur levels={3} luminanceThreshold={1.1} intensity={nightMode ? 0.58 : 0.35} />
         </EffectComposer>

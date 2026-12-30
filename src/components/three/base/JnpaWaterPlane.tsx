@@ -28,6 +28,7 @@ const HARBOR_SDF_GLSL = /* glsl */ `
 
   // Curved Nhava mangrove peninsula SDF matching sampleNorthBankShoreZ & sampleNorthBankOuterZ
   float nhavaPeninsulaDistance(vec2 xz) {
+    if (xz.y > -75.0) return 999.0;
     float cx = clamp(xz.x, -32.0, 520.0);
     float dx = max(0.0, -32.0 - xz.x);
     float edgeEast = max(0.0, xz.x - 520.0);
@@ -54,8 +55,8 @@ const HARBOR_SDF_GLSL = /* glsl */ `
     // BPCL Liquid / Coastal Feeder Jetty (X = -52..-38, Z = 96..114)
     float dBpcl = sdBox2(xz, vec2(-45.0, 105.0), vec2(7.2, 9.2));
     // BMCT 4th Terminal reclaimed slab (center [-86, 152], rotY = -0.35, lx in [-26..16], lz in [-42..42])
-    float cs = cos(-0.35);
-    float sn = sin(-0.35);
+    const float cs = 0.93937271;
+    const float sn = -0.34289781;
     vec2 bmctCenter = vec2(-86.0 + (-5.0) * cs, 152.0 - (-5.0) * sn);
     float dBmct = sdRotatedBox2(xz, bmctCenter, vec2(21.2, 42.2), -0.35);
     // Curved northern Nhava mangrove peninsula bank (eliminates straight upper-left SDF edge)
@@ -161,27 +162,33 @@ const OCEAN_FRAGMENT = /* glsl */ `
     float nearFade = 1.0 - smoothstep(120.0, 480.0, dist);
     float swellFade = 1.0 - smoothstep(320.0, 1450.0, dist);
 
-    float harborDist = harborEdgeDistance(xz);
-    float berthCalm = mix(0.65, 1.0, smoothstep(0.0, 16.0, max(0.0, harborDist)));
+    float harborDist = dist < 620.0 ? harborEdgeDistance(xz) : 999.0;
+    float berthCalm = dist < 620.0 ? mix(0.65, 1.0, smoothstep(0.0, 16.0, max(0.0, harborDist))) : 1.0;
 
     // 1. Domain-warped multi-octave directional swell + broad wind-gust macro variation
     vec2 w0 = normalize(uWindDir);
     vec2 w1 = rotate2D(w0, 0.5759);   // +33 deg
     vec2 w2 = rotate2D(w0, -0.7505);  // -43 deg
 
-    vec2 warp = vec2(
-      valueNoise(xz * 0.014 + w0 * (uTime * 0.024)),
-      valueNoise(xz * 0.014 + vec2(7.3, -4.1) + w0 * (uTime * 0.024))
-    ) - 0.5;
-    float macroGust = mix(0.76, 1.18, valueNoise(xz * 0.008 + w1 * (uTime * 0.012)));
+    vec2 warp = dist < 620.0
+      ? vec2(
+          valueNoise(xz * 0.014 + w0 * (uTime * 0.024)),
+          valueNoise(xz * 0.014 + vec2(7.3, -4.1) + w0 * (uTime * 0.024))
+        ) - 0.5
+      : vec2(0.0);
+    float macroGust = dist < 900.0
+      ? mix(0.76, 1.18, valueNoise(xz * 0.008 + w1 * (uTime * 0.012)))
+      : 1.0;
 
     vec2 uvSwellA = rotate2D((xz + warp * 14.0) * 0.011, 0.14) + w0 * (uTime * 0.009);
     vec2 uvSwellB = rotate2D((xz - warp * 9.0) * 0.024, -0.78) + w1 * (uTime * 0.015);
-    vec2 uvChopMid = rotate2D((xz + warp * 4.5) * 0.056, 1.08) + w2 * (uTime * 0.022);
-
     vec2 n0 = texture2D(uNormalMap, uvSwellA).xy * 2.0 - 1.0;
     vec2 n1 = texture2D(uNormalMap, uvSwellB).xy * 2.0 - 1.0;
-    vec2 n2 = texture2D(uNormalMap, uvChopMid).xy * 2.0 - 1.0;
+    vec2 n2 = vec2(0.0);
+    if (nearFade > 0.005) {
+      vec2 uvChopMid = rotate2D((xz + warp * 4.5) * 0.056, 1.08) + w2 * (uTime * 0.022);
+      n2 = texture2D(uNormalMap, uvChopMid).xy * 2.0 - 1.0;
+    }
 
     vec2 combinedSlope =
       (n0 * 0.42 + n1 * 0.34) * swellFade +
@@ -240,35 +247,37 @@ const OCEAN_FRAGMENT = /* glsl */ `
     vec3 specular = uSunColor * sheen * NdotL * (0.18 + 0.82 * fresnel) * 1.9 * uSunGlintScale * reflAO;
     color += specular;
 
-    // 6. Feathered low-frequency shoreline breakup + storm-only whitecaps
-    float fMacro = valueNoise(xz * 0.18 + w0 * (uTime * 0.08));
-    float fMed = valueNoise(rotate2D(xz * 0.55, 0.61) - w1 * (uTime * 0.12));
-    float fBlend = fMacro * 0.62 + fMed * 0.38;
+    // 6. Feathered low-frequency shoreline breakup + storm-only whitecaps (skipped beyond nearFade)
+    if (nearFade > 0.005) {
+      float fMacro = valueNoise(xz * 0.18 + w0 * (uTime * 0.08));
+      float fMed = valueNoise(rotate2D(xz * 0.55, 0.61) - w1 * (uTime * 0.12));
+      float fBlend = fMacro * 0.62 + fMed * 0.38;
 
-    // Smoothly feather protected creek/channel mask (replaces hard axis-aligned step cuts)
-    float inBackCreek = smoothstep(-38.0, -28.0, xz.x) * (1.0 - smoothstep(-82.0, -70.0, xz.y));
-    float inInnerLagoon =
-      smoothstep(-28.0, -21.0, xz.x) *
-      smoothstep(-80.0, -70.0, xz.y) *
-      (1.0 - smoothstep(48.0, 60.0, xz.y));
-    float exposedShoreMask = 1.0 - max(inBackCreek, inInnerLagoon);
+      // Smoothly feather protected creek/channel mask (replaces hard axis-aligned step cuts)
+      float inBackCreek = smoothstep(-38.0, -28.0, xz.x) * (1.0 - smoothstep(-82.0, -70.0, xz.y));
+      float inInnerLagoon =
+        smoothstep(-28.0, -21.0, xz.x) *
+        smoothstep(-80.0, -70.0, xz.y) *
+        (1.0 - smoothstep(48.0, 60.0, xz.y));
+      float exposedShoreMask = 1.0 - max(inBackCreek, inInnerLagoon);
 
-    float maxFoamWidth = 0.85 + fBlend * 1.45;
-    float innerFeather = smoothstep(-0.30, 0.35, harborDist);
-    float outerFeather = 1.0 - smoothstep(0.40, maxFoamWidth, max(0.0, harborDist));
-    float shoreLace = innerFeather * outerFeather * smoothstep(0.38, 0.78, fBlend) * exposedShoreMask;
-    float shoreStrength = mix(0.24, 0.46, clamp(uWhitecapAmount * 1.6, 0.0, 1.0));
+      float maxFoamWidth = 0.85 + fBlend * 1.45;
+      float innerFeather = smoothstep(-0.30, 0.35, harborDist);
+      float outerFeather = 1.0 - smoothstep(0.40, maxFoamWidth, max(0.0, harborDist));
+      float shoreLace = innerFeather * outerFeather * smoothstep(0.38, 0.78, fBlend) * exposedShoreMask;
+      float shoreStrength = mix(0.24, 0.46, clamp(uWhitecapAmount * 1.6, 0.0, 1.0));
 
-    // Open-water whitecaps: 0 on calm/clear days, soft crests only during heavy wind/rain
-    float chopPeak = clamp(length(combinedSlope) * 1.30, 0.0, 1.0);
-    float whitecap = smoothstep(0.76, 0.96, chopPeak * 0.65 + fMacro * 0.35)
-      * smoothstep(0.46, 0.82, fMed)
-      * uWhitecapAmount
-      * berthCalm;
+      // Open-water whitecaps: 0 on calm/clear days, soft crests only during heavy wind/rain
+      float chopPeak = clamp(length(combinedSlope) * 1.30, 0.0, 1.0);
+      float whitecap = smoothstep(0.76, 0.96, chopPeak * 0.65 + fMacro * 0.35)
+        * smoothstep(0.46, 0.82, fMed)
+        * uWhitecapAmount
+        * berthCalm;
 
-    float totalFoam = clamp(shoreLace * shoreStrength + whitecap * 0.50, 0.0, 0.65) * nearFade;
-    vec3 foamColor = mix(vec3(0.74, 0.81, 0.85), vec3(0.18, 0.25, 0.36), uNightMix);
-    color = mix(color, foamColor, totalFoam);
+      float totalFoam = clamp(shoreLace * shoreStrength + whitecap * 0.50, 0.0, 0.65) * nearFade;
+      vec3 foamColor = mix(vec3(0.74, 0.81, 0.85), vec3(0.18, 0.25, 0.36), uNightMix);
+      color = mix(color, foamColor, totalFoam);
+    }
 
     // 7. Seamless exponential horizon fog + outer plane edge blend
     float expFog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
@@ -297,7 +306,7 @@ const NIGHT_MURK_BASE = new THREE.Color('#05161c');
  */
 export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
   const normalMap = useMemo(() => getOceanWaveNormalMap(), []);
-  const geometry = useMemo(() => new THREE.PlaneGeometry(8000, 8000, 96, 96), []);
+  const geometry = useMemo(() => new THREE.PlaneGeometry(8000, 8000, 64, 64), []);
   const materialRef = useRef<THREE.ShaderMaterial>(null);
 
   const oceanUniforms = useMemo(() => {

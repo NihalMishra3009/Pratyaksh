@@ -62,8 +62,8 @@ function CompareModalInner() {
   ];
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl rounded-2xl border border-white/20 bg-slate-900/90 p-5 text-slate-100 shadow-2xl backdrop-blur-xl">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 backdrop-blur-sm sm:p-4">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto hud-scroll rounded-2xl border border-white/20 bg-slate-900/90 p-4 text-slate-100 shadow-2xl backdrop-blur-xl sm:p-5">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-cyan-300" />
@@ -85,8 +85,8 @@ function CompareModalInner() {
           </button>
         </div>
 
-        <div className="mt-4 overflow-hidden rounded-xl border border-white/10">
-          <table className="w-full text-left text-xs">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-white/10">
+          <table className="w-full min-w-[460px] text-left text-xs">
             <thead className="bg-slate-800/80 text-[10px] font-bold tracking-wider text-slate-300 uppercase">
               <tr>
                 <th className="px-3.5 py-2.5">Operational Metric</th>

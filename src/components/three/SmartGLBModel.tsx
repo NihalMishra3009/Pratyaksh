@@ -11,12 +11,19 @@ export type KnownModelFile =
   | 'itv_truck.glb'
   | 'locomotive.glb';
 
+declare const __AVAILABLE_DROPIN_ASSETS__: string[] | undefined;
+
 const assetAvailabilityCache = new Map<string, Promise<boolean>>();
 
 /**
- * Checks whether a public static asset actually exists (avoiding Vite's index.html 200 fallback).
+ * Checks whether a public static asset actually exists (avoiding Vite's index.html 200 fallback
+ * and skipping unnecessary HEAD requests when build-time asset scan found none).
  */
 export function checkPublicAssetExists(url: string): Promise<boolean> {
+  if (typeof __AVAILABLE_DROPIN_ASSETS__ !== 'undefined') {
+    return Promise.resolve(__AVAILABLE_DROPIN_ASSETS__.includes(url));
+  }
+
   const existing = assetAvailabilityCache.get(url);
   if (existing) return existing;
 

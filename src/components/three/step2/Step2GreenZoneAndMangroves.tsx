@@ -785,22 +785,22 @@ export function Step2GreenZoneAndMangroves() {
       const groundY = Math.max(0.56, 0.42 + Math.max(0, h));
       const wy = groundY - 0.16;
       const pick = hash2(wx * 0.37, wz * 0.53);
-      if (pick < 0.43 && bList.length < 440) {
+      if (pick < 0.43 && bList.length < 340) {
         bList.push({
           pos: [wx, wy, wz],
-          sXZ: 0.76 + hash2(i, 9.1) * 0.72,
-          sY: 0.80 + hash2(i, 14.3) * 0.68,
+          sXZ: 0.82 + hash2(i, 9.1) * 0.74,
+          sY: 0.84 + hash2(i, 14.3) * 0.68,
           rotY: hash2(i, 3.1) * Math.PI * 2,
           tiltX: (hash2(i, 17.1) - 0.5) * 0.11,
           tiltZ: (hash2(i, 19.3) - 0.5) * 0.11,
           col: banyanPalette[i % banyanPalette.length],
         });
-      } else if (pick < 0.86 && nList.length < 380) {
+      } else if (pick < 0.86 && nList.length < 300) {
         const isBlossom = i % 17 === 0;
         nList.push({
           pos: [wx, wy, wz],
-          sXZ: 0.74 + hash2(i, 11.2) * 0.68,
-          sY: 0.82 + hash2(i, 6.4) * 0.72,
+          sXZ: 0.80 + hash2(i, 11.2) * 0.70,
+          sY: 0.84 + hash2(i, 6.4) * 0.72,
           rotY: hash2(i, 7.2) * Math.PI * 2,
           tiltX: (hash2(i, 21.7) - 0.5) * 0.11,
           tiltZ: (hash2(i, 23.1) - 0.5) * 0.11,
@@ -857,7 +857,7 @@ export function Step2GreenZoneAndMangroves() {
       const nearBuffer = (wx >= 99 && wx <= 162 && wz >= -12 && wz <= 14) || Math.hypot(wx - POND_CENTER_X, wz - POND_CENTER_Z) < 10.5;
       if (h < 0.04 && !nearBuffer) continue;
       if (!isClearHillFeature(wx, wz)) continue;
-      if (shList.length >= 780) break;
+      if (shList.length >= 520) break;
       shList.push({
         pos: [wx, Math.max(0.54, 0.42 + Math.max(0, h) - 0.14), wz],
         s: 0.78 + hash2(i, 4.4) * 0.74,
@@ -877,7 +877,7 @@ export function Step2GreenZoneAndMangroves() {
       const wz = isPondReed ? POND_CENTER_Z + Math.sin(ang) * (pondR * 0.78) : -14 + v * 144;
       const h = isPondReed ? 0.12 : Math.max(0, sampleGreenZoneHillWorldHeight(wx, wz));
       if (!isPondReed && (h < 0.03 || !isClearHillFeature(wx, wz))) continue;
-      if (tfList.length >= 850) break;
+      if (tfList.length >= 520) break;
       tfList.push({
         pos: [wx, isPondReed ? 0.52 : 0.42 + h - 0.06, wz],
         s: 0.82 + hash2(i, 12.1) * 0.65,
@@ -945,19 +945,19 @@ export function Step2GreenZoneAndMangroves() {
       const groundY = onNorthPeninsula ? sampleNorthPeninsulaWorldY(wx, wz) - 0.14 : 0.24;
 
       // Dense Rhizophora mangrove clusters along the tidal edge (shoreDist < 14) + south coves
-      if ((!onNorthPeninsula || shoreDist < 14.0) && mangList.length < 560) {
+      if ((!onNorthPeninsula || shoreDist < 14.0) && mangList.length < 400) {
         if (clump > 0.30 || shoreDist < 6.5) {
           mangList.push({
             pos: [wx, groundY, wz],
-            sXZ: 0.74 + hash2(i, 5.1) * 0.78,
-            sY: 0.76 + hash2(i, 9.7) * 0.80,
+            sXZ: 0.80 + hash2(i, 5.1) * 0.80,
+            sY: 0.80 + hash2(i, 9.7) * 0.80,
             rotY: hash2(i, 2.3) * Math.PI * 2,
             tiltX: (hash2(i, 17.1) - 0.5) * 0.14,
             tiltZ: (hash2(i, 19.3) - 0.5) * 0.14,
             col: mangPalette[Math.floor(detailVar * 97) % mangPalette.length],
           });
         }
-        if (reedList.length < 280 && shoreDist < 8.5 && i % 2 === 0) {
+        if (reedList.length < 180 && shoreDist < 8.5 && i % 2 === 0) {
           reedList.push({
             pos: [wx + (hash2(i, 21.1) - 0.5) * 1.4, groundY + 0.04, wz + (hash2(i, 23.7) - 0.5) * 1.4],
             s: 0.75 + hash2(i, 13.3) * 0.62,
@@ -971,10 +971,10 @@ export function Step2GreenZoneAndMangroves() {
       if (onNorthPeninsula && shoreDist >= 7.5) {
         if (clump < 0.29) {
           // Occasional low coastal shrub inside small clearings
-          if (penShrubList.length < 480 && detailVar > 0.45) {
+          if (penShrubList.length < 300 && detailVar > 0.45) {
             penShrubList.push({
               pos: [wx, groundY - 0.08, wz],
-              s: 0.72 + hash2(i, 31.4) * 0.70,
+              s: 0.78 + hash2(i, 31.4) * 0.74,
               rotY: hash2(i, 29.1) * Math.PI * 2,
               col: penShrubPalette[i % penShrubPalette.length],
             });
@@ -982,21 +982,21 @@ export function Step2GreenZoneAndMangroves() {
           continue;
         }
 
-        if (detailVar < 0.48 && penBanyanList.length < 360) {
+        if (detailVar < 0.48 && penBanyanList.length < 240) {
           penBanyanList.push({
             pos: [wx, groundY, wz],
-            sXZ: 0.76 + hash2(i, 41.2) * 0.78,
-            sY: 0.78 + hash2(i, 43.8) * 0.76,
+            sXZ: 0.82 + hash2(i, 41.2) * 0.80,
+            sY: 0.82 + hash2(i, 43.8) * 0.78,
             rotY: hash2(i, 47.1) * Math.PI * 2,
             tiltX: (hash2(i, 51.3) - 0.5) * 0.13,
             tiltZ: (hash2(i, 53.9) - 0.5) * 0.13,
             col: penBanyanPalette[i % penBanyanPalette.length],
           });
-        } else if (penNeemList.length < 420) {
+        } else if (penNeemList.length < 280) {
           penNeemList.push({
             pos: [wx, groundY, wz],
-            sXZ: 0.74 + hash2(i, 61.7) * 0.76,
-            sY: 0.80 + hash2(i, 67.2) * 0.80,
+            sXZ: 0.80 + hash2(i, 61.7) * 0.78,
+            sY: 0.84 + hash2(i, 67.2) * 0.80,
             rotY: hash2(i, 71.4) * Math.PI * 2,
             tiltX: (hash2(i, 73.1) - 0.5) * 0.14,
             tiltZ: (hash2(i, 79.8) - 0.5) * 0.14,
@@ -1005,7 +1005,7 @@ export function Step2GreenZoneAndMangroves() {
         }
 
         // Dense understory coastal shrubs around tree bases and outer headland edges
-        if (penShrubList.length < 480 && detailVar > 0.32) {
+        if (penShrubList.length < 300 && detailVar > 0.32) {
           penShrubList.push({
             pos: [wx + (hash2(i, 83.2) - 0.5) * 1.6, groundY - 0.08, wz + (hash2(i, 89.4) - 0.5) * 1.6],
             s: 0.74 + hash2(i, 91.7) * 0.72,
@@ -1510,7 +1510,7 @@ export function Step2GreenZoneAndMangroves() {
         geometry={banyanCrownGeo}
         material={forestMats.crownMat}
         args={[undefined, undefined, banyans.length]}
-        castShadow
+        castShadow={false}
         receiveShadow={false}
         raycast={NO_OP_RAYCAST}
       />
@@ -1530,7 +1530,7 @@ export function Step2GreenZoneAndMangroves() {
         geometry={neemCrownGeo}
         material={forestMats.crownMat}
         args={[undefined, undefined, neems.length]}
-        castShadow
+        castShadow={false}
         receiveShadow={false}
         raycast={NO_OP_RAYCAST}
       />

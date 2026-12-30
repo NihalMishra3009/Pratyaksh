@@ -5,10 +5,11 @@
   body,
   #root {
     width: 100vw;
-    height: 100vh;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background-color: #0b1322;
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -39,4 +40,12 @@
 /* Crisp text legibility over translucent glass on bright Day water/sky */
 .hud-glass-text {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

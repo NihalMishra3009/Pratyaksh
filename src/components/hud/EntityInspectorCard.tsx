@@ -34,8 +34,11 @@ export function EntityInspectorCard() {
 function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof usePortStore.getState>['selectedEntity']> }) {
   const state = usePortStore();
   const [, setLivePulse] = useState(0);
-  const cardLeftClass = state.fullView ? 'left-3' : 'left-3 lg:left-[292px]';
-  const cardBoxClass = 'box-border max-w-[min(320px,calc(100vw-24px))] overflow-hidden';
+  const cardLeftClass = state.fullView
+    ? 'left-2 right-2 sm:right-auto sm:left-3'
+    : 'left-2 right-2 sm:right-auto sm:left-3 lg:left-[292px]';
+  const cardBoxClass =
+    'box-border w-auto sm:w-80 max-w-[calc(100vw-16px)] sm:max-w-[320px] max-h-[calc(100dvh-188px)] overflow-y-auto hud-scroll';
 
   useEffect(() => {
     if (
@@ -62,7 +65,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     const focusZ = liveTruck ? liveTruck.z : c.worldPos?.[2] ?? 0;
 
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -177,7 +180,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
         : null;
 
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -317,7 +320,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
             : 'border-slate-500/40 bg-slate-700/40 text-slate-300';
 
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-slate-700/50 bg-slate-950/85 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-slate-700/50 bg-slate-950/85 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -449,7 +452,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
       : { position: [102, 24, 68] as [number, number, number], target: [70, 2, 14] as [number, number, number] };
 
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-emerald-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-emerald-400/50 bg-slate-950/90 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -586,7 +589,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     const filledCells = Math.round((w.occupied / w.totalCapacity) * totalCells);
 
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/88 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-cyan-400/50 bg-slate-950/88 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
@@ -687,7 +690,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
   if (sel.kind === 'tankFarm') {
     const snap = tankFarmSim.getSnapshot();
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-[340px] max-w-[min(340px,calc(100vw-24px))] box-border max-h-[calc(100vh-200px)] overflow-y-auto rounded-xl border border-amber-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-amber-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md sm:w-[340px] sm:max-w-[340px]`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-white">
@@ -866,7 +869,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     const anyPolOpen = snap.tanks.some((t) => (t.id === 'T-01' || t.id === 'T-02' || t.id === 'T-03') && t.movOpen);
 
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-sky-400/60 bg-slate-950/94 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-sky-400/60 bg-slate-950/94 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
@@ -983,7 +986,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
           : 'bg-emerald-400';
 
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-amber-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-amber-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-xs font-bold text-white">
@@ -1096,7 +1099,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
     const tl = tankFarmSim.getTankerById(sel.id);
     if (!tl) return null;
     return (
-      <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-orange-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+      <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-orange-400/50 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-white">
@@ -1423,7 +1426,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
   }
 
   return (
-    <div className={`pointer-events-auto fixed top-[122px] ${cardLeftClass} z-30 w-80 ${cardBoxClass} rounded-xl border border-cyan-400/40 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
+    <div className={`pointer-events-auto fixed top-[116px] sm:top-[122px] ${cardLeftClass} z-30 ${cardBoxClass} rounded-xl border border-cyan-400/40 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="break-words text-xs font-bold leading-snug text-white">{title}</div>

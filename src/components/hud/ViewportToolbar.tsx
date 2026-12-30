@@ -50,12 +50,12 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
 
   return (
     <div
-      className={`pointer-events-none fixed top-[56px] z-50 flex flex-col items-center gap-1 transition-all duration-300 ease-out ${
-        fullView ? 'right-3 left-3' : 'right-3 left-3 lg:right-[296px] lg:left-[292px]'
+      className={`pointer-events-none fixed top-[50px] z-50 flex flex-col items-center gap-1 transition-all duration-300 ease-out sm:top-[56px] ${
+        fullView ? 'right-2 left-2 sm:right-3 sm:left-3' : 'right-2 left-2 sm:right-3 sm:left-3 lg:right-[296px] lg:left-[292px]'
       }`}
     >
       {/* Row 1: Toggles & Live Telemetry */}
-      <div className="pointer-events-auto relative flex flex-wrap items-center justify-center gap-1 rounded-xl border border-white/12 bg-slate-950/82 px-2 py-1 shadow-lg backdrop-blur-md">
+      <div className="pointer-events-auto relative flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-white/12 bg-slate-950/82 px-1.5 py-0.5 shadow-lg backdrop-blur-md sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-2 sm:py-1">
         <button
           type="button"
           onClick={() => setFullView(!fullView)}
@@ -124,7 +124,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
         </button>
 
         {layersOpen && (
-          <div className="absolute top-full right-0 mt-1.5 flex w-64 flex-wrap gap-1 rounded-xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl backdrop-blur-md">
+          <div className="fixed top-[84px] right-2 z-50 flex max-w-[calc(100vw-16px)] flex-wrap gap-1 rounded-xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl backdrop-blur-md sm:absolute sm:top-full sm:right-0 sm:mt-1.5 sm:w-64">
             {layerItems.map((item) => {
               const checked = layers[item.key];
               return (
@@ -160,7 +160,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
       </div>
 
       {/* Row 2: Camera Presets */}
-      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-xl border border-white/12 bg-slate-950/82 px-2 py-1 shadow-lg backdrop-blur-md">
+      <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-white/12 bg-slate-950/82 px-1.5 py-0.5 shadow-lg backdrop-blur-md sm:flex-wrap sm:justify-center sm:px-2 sm:py-1">
         {MAIN_PRESETS.map((id) => {
           const active = cameraPreset === id;
           return (
