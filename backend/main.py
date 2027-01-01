@@ -8,13 +8,26 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from groq import Groq
 
+from pydantic import BaseModel, Field
+
 from schemas import CopilotRequest, PortState
+from shipfinder_service import (
+    ensure_data_files,
+    get_shipfinder_status,
+    search_vessels_live,
+    sync_port_info,
+    sync_vessels_multi,
+    sync_vessels_nearby,
+    test_vessel_position,
+)
 
 load_dotenv()
 
 API_VERSION = "batch-v2"
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+SHIPFINDER_API_KEY = os.getenv("SHIPFINDER_API_KEY", "").strip()
+ensure_data_files()
 FRONTEND_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
@@ -410,3 +423,50 @@ async def voice_command(
 
     result = _run_copilot(transcript, state_obj)
     return {"transcript": transcript, **result}
+
+
+class VesselPositionTestRequest(BaseModel):
+    mmsi: str = Field("413149000", min_length=1, max_length=20)
+
+
+class VesselsMultiSyncRequest(BaseModel):
+    mmsis: list[str] = Field(..., min_length=1, max_length=25)
+
+
+class VesselSearchRequest(BaseModel):
+    keywords: str = Field(..., min_length=1, max_length=80)
+    max: int = Field(5, ge=1, le=20)
+
+
+class VesselsNearbyRequest(BaseModel):
+    mmsi: str = Field("419001421", min_length=1, max_length=20)
+
+
+@app.get("/api/shipfinder/status")
+def shipfinder_status():
+    return get_shipfinder_status(SHIPFINDER_API_KEY)
+
+
+@app.post("/api/shipfinder/sync-port")
+def shipfinder_sync_port(force: bool = True, keywords: str = "INNSA"):
+    return sync_port_info(SHIPFINDER_API_KEY, keywords=keywords, force=force)
+
+
+@app.post("/api/shipfinder/sync-vessels")
+def shipfinder_sync_vessels(req: VesselsMultiSyncRequest, force: bool = True):
+    return sync_vessels_multi(SHIPFINDER_API_KEY, req.mmsis, force=force)
+
+
+@app.post("/api/shipfinder/search")
+def shipfinder_search(req: VesselSearchRequest, force: bool = True):
+    return search_vessels_live(SHIPFINDER_API_KEY, req.keywords, req.max, force=force)
+
+
+@app.post("/api/shipfinder/nearby")
+def shipfinder_nearby(req: VesselsNearbyRequest, force: bool = True):
+    return sync_vessels_nearby(SHIPFINDER_API_KEY, req.mmsi, force=force)
+
+
+@app.post("/api/shipfinder/test-vessel-position")
+def shipfinder_test_vessel_position(req: VesselPositionTestRequest):
+    return test_vessel_position(SHIPFINDER_API_KEY, req.mmsi)

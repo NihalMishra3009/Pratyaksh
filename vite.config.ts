@@ -70,6 +70,11 @@ export default defineConfig({
   define: {
     __AVAILABLE_DROPIN_ASSETS__: JSON.stringify(getDropInAssetsManifest()),
   },
+  server: {
+    watch: {
+      ignored: ['**/backend/**', '**/data/**', '**/*.json', '**/src/data/shipfinderSeed.json'],
+    },
+  },
   build: {
     chunkSizeWarningLimit: 900,
     rolldownOptions: {

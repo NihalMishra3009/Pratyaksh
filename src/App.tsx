@@ -1,46 +1,131 @@
-import { SceneErrorBoundary } from './components/ErrorBoundary';
-import { VoiceCopilot } from './components/VoiceCopilot';
-import { PortScene3D } from './components/three/PortScene3D';
-import { TopCommandBar } from './components/hud/TopCommandBar';
-import { ViewportToolbar } from './components/hud/ViewportToolbar';
-import { LeftFloatingDock } from './components/hud/LeftFloatingDock';
-import { RightFloatingDock } from './components/hud/RightFloatingDock';
-import { BottomFloatingDock } from './components/hud/BottomFloatingDock';
-import { EntityInspectorCard } from './components/hud/EntityInspectorCard';
-import { LandUseLegendOverlay } from './components/hud/LandUseLegendOverlay';
-import { IndiaMapOverlay } from './components/hud/IndiaMapOverlay';
-import { CompareModal } from './components/hud/CompareModal';
-import { PortCalloutsOverlay } from './components/hud/PortCalloutsOverlay';
-import { ShipHoverTooltip } from './components/hud/ShipHoverTooltip';
-import { MobileBottomNav } from './components/hud/MobileBottomNav';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { LandingPage } from './components/LandingPage';
+import { SignInPage } from './components/SignInPage';
+import {
+  clearSession,
+  ensureGuestSession,
+  saveSession,
+  type PratyakshSession,
+} from './utils/session';
+
+const DashboardView = React.lazy(() => import('./components/DashboardView'));
+
+type RoutePath = '/' | '/sign-in' | '/dashboard';
+
+function normalizePath(rawPath: string): RoutePath {
+  const clean = rawPath.replace(/\/+$/, '') || '/';
+  if (clean === '/sign-in') return '/sign-in';
+  if (clean === '/dashboard') return '/dashboard';
+  return '/';
+}
 
 export function App() {
+  const [route, setRoute] = useState<RoutePath>(() =>
+    normalizePath(window.location.pathname)
+  );
+  const [transitionActive, setTransitionActive] = useState(false);
+
+  // Auto-initialize Judge / Guest session if someone lands directly on /dashboard
+  useEffect(() => {
+    if (route === '/dashboard') {
+      ensureGuestSession();
+    }
+  }, [route]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = normalizePath(window.location.pathname);
+      if (next === '/dashboard') {
+        ensureGuestSession();
+      }
+      setRoute(next);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback((nextPath: RoutePath) => {
+    if (nextPath === '/dashboard') {
+      ensureGuestSession();
+      setTransitionActive(true);
+      window.history.pushState({}, '', nextPath);
+      setRoute(nextPath);
+      setTimeout(() => {
+        setTransitionActive(false);
+      }, 420);
+      return;
+    }
+
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setRoute(nextPath);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleCompleteSignIn = useCallback(
+    (session: PratyakshSession) => {
+      saveSession(session);
+      navigate('/dashboard');
+    },
+    [navigate]
+  );
+
+  const handleLaunchGuest = useCallback(() => {
+    saveSession({
+      email: 'judge.guest@jnpa.gov.in',
+      role: 'Judge / Guest',
+      mode: 'guest',
+      signedInAt: new Date().toISOString(),
+    });
+    navigate('/dashboard');
+  }, [navigate]);
+
+  const handleSignOut = useCallback(() => {
+    clearSession();
+    navigate('/');
+  }, [navigate]);
+
   return (
-    <div className="relative h-dvh w-screen overflow-hidden bg-slate-950 text-slate-100">
-      {/* Full-Viewport 3D Photorealistic JNPA Digital Twin */}
-      <div className="absolute inset-0 z-0 touch-none">
-        <SceneErrorBoundary>
-          <PortScene3D />
-        </SceneErrorBoundary>
-      </div>
+    <>
+      {route === '/' && (
+        <LandingPage
+          onNavigateSignIn={() => navigate('/sign-in')}
+          onLaunchDemo={handleLaunchGuest}
+        />
+      )}
 
-      {/* Zero-Lag Floating Telemetry Overlay */}
-      <PortCalloutsOverlay />
+      {route === '/sign-in' && (
+        <SignInPage
+          onBackHome={() => navigate('/')}
+          onCompleteSignIn={handleCompleteSignIn}
+          onContinueGuest={handleLaunchGuest}
+        />
+      )}
 
-      {/* Responsive Command HUD (3-dock desktop / slide-up sheets on phone & tablet) */}
-      <TopCommandBar />
-      <ViewportToolbar />
-      <LeftFloatingDock />
-      <RightFloatingDock />
-      <BottomFloatingDock />
-      <MobileBottomNav />
-      <EntityInspectorCard />
-      <LandUseLegendOverlay />
-      <IndiaMapOverlay />
-      <CompareModal />
-      <ShipHoverTooltip />
-      <VoiceCopilot />
-    </div>
+      {route === '/dashboard' && (
+        <Suspense
+          fallback={
+            <div className="flex h-screen w-screen items-center justify-center bg-[#070D17] text-xs font-medium tracking-wider text-slate-300 uppercase">
+              Initializing JNPA 3D Digital Twin&hellip;
+            </div>
+          }
+        >
+          <DashboardView
+            onReturnHome={() => navigate('/')}
+            onSignOut={handleSignOut}
+          />
+        </Suspense>
+      )}
+
+      {/* Smooth ~400ms #070D17 transition fade when entering /dashboard */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-[100] bg-[#070D17] transition-opacity duration-400 ${
+          transitionActive ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+    </>
   );
 }
 

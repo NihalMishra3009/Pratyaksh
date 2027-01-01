@@ -89,10 +89,10 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
   const mobileOpen = mobilePanel === 'storage' && !fullView;
 
   return (
-    <aside
-      className={`fixed z-40 flex flex-col gap-1.5 overflow-y-auto hud-scroll rounded-xl bg-slate-950/88 p-1.5 backdrop-blur-md transition-all duration-300 ease-out lg:top-[58px] lg:right-3 lg:bottom-[48px] lg:left-auto lg:max-h-none lg:w-[276px] lg:rounded-none lg:bg-transparent lg:p-0 lg:pl-0.5 lg:backdrop-blur-none ${
+    <div
+      className={`fixed z-40 flex flex-col gap-1.5 overflow-y-auto hud-scroll rounded-xl bg-slate-950/88 p-1.5 backdrop-blur-md transition-all duration-300 ease-out lg:static lg:z-auto lg:w-full lg:max-h-none lg:overflow-visible lg:rounded-none lg:bg-transparent lg:p-0 lg:backdrop-blur-none ${
         fullView
-          ? 'pointer-events-none translate-y-6 opacity-0 lg:translate-y-0 lg:translate-x-[310px]'
+          ? 'pointer-events-none translate-y-6 opacity-0 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100'
           : mobileOpen
             ? 'pointer-events-auto right-2 bottom-[62px] left-2 max-h-[62dvh] translate-y-0 opacity-100 sm:left-auto sm:right-3 sm:w-[340px]'
             : 'pointer-events-none right-2 bottom-[62px] left-2 max-h-[62dvh] translate-y-6 opacity-0 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100'
@@ -354,6 +354,6 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
           />
         </div>
       </section>
-    </aside>
+    </div>
   );
 });

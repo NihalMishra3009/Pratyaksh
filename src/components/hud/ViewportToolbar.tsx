@@ -49,78 +49,85 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
   ];
 
   return (
-    <div
-      className={`pointer-events-none fixed top-[50px] z-50 flex flex-col items-center gap-1 transition-all duration-300 ease-out sm:top-[56px] ${
-        fullView ? 'right-2 left-2 sm:right-3 sm:left-3' : 'right-2 left-2 sm:right-3 sm:left-3 lg:right-[296px] lg:left-[292px]'
-      }`}
-    >
-      {/* Row 1: Toggles & Live Telemetry */}
-      <div className="pointer-events-auto relative flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-white/12 bg-slate-950/82 px-1.5 py-0.5 shadow-lg backdrop-blur-md sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-2 sm:py-1">
+    <div className="pointer-events-none relative flex w-full flex-col items-center">
+      {/* Quiet top-left unobtrusive FPS telemetry badge */}
+      <button
+        type="button"
+        onClick={() => setShowPerfPill(!showPerfPill)}
+        title="Toggle Live FPS & Draw Call Telemetry"
+        className={`pointer-events-auto absolute top-0 left-0 hidden cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-slate-950/65 px-2 py-1 font-mono-tech text-[9.5px] font-semibold backdrop-blur-sm transition sm:inline-flex ${
+          showPerfPill ? 'text-emerald-300' : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <Gauge className="h-3 w-3" />
+        <span ref={(el) => registerPerfDom(el)} className={showPerfPill ? 'inline whitespace-nowrap' : 'hidden'}>
+          60 FPS · -- draws
+        </span>
+      </button>
+
+      {/* Single Sleek Merged Floating Control Bar */}
+      <div className="pointer-events-auto relative flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-white/12 bg-slate-950/82 px-1.5 py-0.5 shadow-lg backdrop-blur-md sm:max-w-[calc(100%-170px)] sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-2 sm:py-1">
+        {MAIN_PRESETS.map((id) => {
+          const active = cameraPreset === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setCameraPreset(id)}
+              className={`cursor-pointer whitespace-nowrap rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
+                active ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              {CAMERA_PRESETS[id].label}
+            </button>
+          );
+        })}
+
+        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-white/15" />
+
         <button
           type="button"
           onClick={() => setFullView(!fullView)}
-          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
             fullView ? 'bg-cyan-500 text-slate-950 shadow' : 'text-slate-200 hover:bg-white/10'
           }`}
         >
-          {fullView ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          {fullView ? 'Exit Full' : 'Full View'}
+          {fullView ? <Minimize2 className="h-2.5 w-2.5" /> : <Maximize2 className="h-2.5 w-2.5" />}
+          {fullView ? 'Exit' : 'Full'}
         </button>
-
-        <div className="h-3.5 w-px shrink-0 bg-white/15" />
 
         <button
           type="button"
           onClick={() => toggleLayer('zoningMap')}
-          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
             layers.zoningMap
               ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
               : 'text-slate-300 hover:bg-white/10'
           }`}
         >
-          <MapIcon className="h-3 w-3" />
-          Zones 1–8
+          <MapIcon className="h-2.5 w-2.5" />
+          Zones
         </button>
-
-        <div className="h-3.5 w-px shrink-0 bg-white/15" />
 
         <button
           type="button"
           onClick={() => toggleLayer('labels')}
-          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
             layers.labels ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-400 hover:bg-white/10'
           }`}
         >
-          <Tag className="h-3 w-3" />
+          <Tag className="h-2.5 w-2.5" />
           Labels
         </button>
-
-        <div className="h-3.5 w-px shrink-0 bg-white/15" />
 
         <button
           type="button"
           onClick={() => setLayersOpen((v) => !v)}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 transition hover:bg-white/10"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-300 transition hover:bg-white/10"
         >
-          <Layers className="h-3 w-3 text-cyan-300" />
+          <Layers className="h-2.5 w-2.5 text-cyan-300" />
           Layers
-          <ChevronDown className="h-3 w-3" />
-        </button>
-
-        <div className="h-3.5 w-px shrink-0 bg-white/15" />
-
-        <button
-          type="button"
-          onClick={() => setShowPerfPill(!showPerfPill)}
-          title="Toggle Live FPS & Draw Call Telemetry"
-          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-0.5 font-mono-tech text-[10px] font-semibold transition ${
-            showPerfPill ? 'bg-emerald-500/15 text-emerald-300' : 'text-slate-400 hover:bg-white/10'
-          }`}
-        >
-          <Gauge className="h-3 w-3" />
-          <span ref={(el) => registerPerfDom(el)} className={showPerfPill ? 'inline whitespace-nowrap' : 'hidden'}>
-            60 FPS · -- draws
-          </span>
+          <ChevronDown className="h-2.5 w-2.5" />
         </button>
 
         {layersOpen && (
@@ -157,25 +164,6 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
             </button>
           </div>
         )}
-      </div>
-
-      {/* Row 2: Camera Presets */}
-      <div className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-white/12 bg-slate-950/82 px-1.5 py-0.5 shadow-lg backdrop-blur-md sm:flex-wrap sm:justify-center sm:px-2 sm:py-1">
-        {MAIN_PRESETS.map((id) => {
-          const active = cameraPreset === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setCameraPreset(id)}
-              className={`cursor-pointer whitespace-nowrap rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
-                active ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              {CAMERA_PRESETS[id].label}
-            </button>
-          );
-        })}
       </div>
     </div>
   );

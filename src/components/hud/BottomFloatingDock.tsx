@@ -195,7 +195,7 @@ export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
 
   return (
     <section
-      className={`fixed right-2 bottom-[62px] left-2 z-40 max-h-[62dvh] overflow-y-auto hud-scroll rounded-xl border border-white/12 bg-slate-950/90 px-2.5 py-2 text-slate-100 shadow-2xl backdrop-blur-md transition-all duration-300 ease-out lg:right-[296px] lg:bottom-2 lg:left-[292px] lg:max-h-none lg:overflow-visible lg:bg-slate-950/84 lg:py-1.5 ${
+      className={`fixed right-2 bottom-[62px] left-2 z-40 max-h-[62dvh] overflow-y-auto hud-scroll rounded-xl border border-white/12 bg-slate-950/90 px-2.5 py-2 text-slate-100 shadow-2xl backdrop-blur-md transition-all duration-300 ease-out lg:static lg:w-full lg:shrink-0 lg:max-h-none lg:overflow-visible lg:bg-slate-950/86 lg:py-1.5 ${
         fullView
           ? 'pointer-events-none translate-y-24 opacity-0'
           : mobileOpen

@@ -147,7 +147,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
 
   return (
     <aside
-      className={`fixed z-40 flex flex-col gap-2 overflow-y-auto hud-scroll rounded-xl bg-slate-950/88 p-1.5 backdrop-blur-md transition-all duration-300 ease-out lg:top-[58px] lg:right-auto lg:bottom-2 lg:left-3 lg:max-h-none lg:w-[272px] lg:overflow-hidden lg:bg-transparent lg:p-0 lg:backdrop-blur-none ${
+      className={`fixed z-40 flex flex-col gap-1.5 overflow-y-auto hud-scroll rounded-xl bg-slate-950/88 p-1.5 backdrop-blur-md transition-all duration-300 ease-out lg:static lg:h-full lg:w-full lg:max-h-none lg:overflow-hidden lg:bg-transparent lg:p-0 lg:backdrop-blur-none ${
         fullView
           ? 'pointer-events-none translate-y-6 opacity-0 lg:translate-y-0 lg:-translate-x-[310px]'
           : mobileOpen
@@ -226,30 +226,34 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         </div>
 
         <div className="mb-1.5 shrink-0 rounded-lg border border-[rgba(186,222,250,0.16)] bg-[rgba(8,20,34,0.26)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-          <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center justify-between gap-1.5">
             <span
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tech text-[8px] font-bold uppercase ${shipfinder.mode === 'live'
+              className={`min-w-0 truncate inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tech text-[7.5px] font-bold uppercase ${shipfinder.mode === 'live'
                   ? 'border border-emerald-400/40 bg-emerald-500/25 text-emerald-100'
                   : 'border border-cyan-300/40 bg-cyan-500/20 text-cyan-100'
                 }`}
             >
               {shipfinder.mode === 'live' ? (
-                <Radio className="h-2.5 w-2.5 text-emerald-300" />
+                <Radio className="h-2.5 w-2.5 shrink-0 text-emerald-300" />
               ) : (
-                <Database className="h-2.5 w-2.5 text-cyan-200" />
+                <Database className="h-2.5 w-2.5 shrink-0 text-cyan-200" />
               )}
-              {shipfinder.mode === 'live' ? 'Live ShipFinder Sync' : 'Cached ShipFinder Snapshot'}
+              <span className="truncate">
+                {shipfinder.mode === 'live' ? 'Live AIS Sync' : 'Cached AIS'}
+              </span>
             </span>
-            <span className="font-mono-tech text-[8px] font-medium text-slate-200">
-              {shipfinder.portInfo.unlocode} · {shipfinder.portInfo.countryCode} · {shipfinder.callsUsedSession} call
-              {shipfinder.callsUsedSession === 1 ? '' : 's'}
+            <span className="shrink-0 font-mono-tech text-[8px] font-medium text-slate-200">
+              {shipfinder.portInfo.unlocode} · {shipfinder.portInfo.countryCode} · {shipfinder.callsUsedSession}c
             </span>
           </div>
 
           <div className="mt-1 flex items-center justify-between gap-1.5">
             <div className="min-w-0 text-[8.5px] leading-tight text-slate-100">
-              <div className="truncate font-medium" title={shipfinder.statusMessage}>
-                {shipfinder.statusMessage}
+              <div
+                className={`truncate font-medium ${shipfinder.lastError ? 'text-rose-300' : ''}`}
+                title={shipfinder.lastError || shipfinder.statusMessage}
+              >
+                {shipfinder.lastError ? `Error: ${shipfinder.lastError}` : shipfinder.statusMessage}
               </div>
               <div className="font-mono-tech text-[8px] text-slate-200">
                 Synced:{' '}
@@ -257,7 +261,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                   ? shipfinder.lastSyncedAt.replace('T', ' ').slice(0, 19)
                   : 'Seed'}
                 {' · '}
-                Est. left: ~{Math.max(0, SHIPFINDER_CONFIG.starterCallBudgetHint - shipfinder.callsUsedTotal)}
+                Left: {Math.max(0, SHIPFINDER_CONFIG.starterCallBudgetHint - shipfinder.callsUsedTotal)}/{SHIPFINDER_CONFIG.starterCallBudgetHint}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -265,24 +269,20 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                 type="button"
                 disabled={shipfinder.syncing}
                 onClick={() => void syncPortMetadata()}
-                title="Refresh INNSA PortInfo (at most 1 controlled API call, cached fallback)"
+                title="Refresh INNSA PortInfo via live ShipFinder call (Unmetered)"
                 className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md border border-[rgba(148,197,235,0.25)] bg-slate-900/75 px-1.5 py-1 text-[8px] font-semibold text-slate-100 transition hover:border-cyan-400/50 hover:bg-slate-800/90 hover:text-cyan-200 disabled:cursor-wait disabled:opacity-60"
               >
-                Port Info
+                {shipfinder.syncing ? 'Calling...' : 'Port Info'}
               </button>
               <button
                 type="button"
                 disabled={shipfinder.syncing}
                 onClick={() => void syncShipFinder()}
-                title={
-                  SHIPFINDER_CONFIG.hasApiKey
-                    ? 'Make at most 1 controlled ShipFinder API call and update local cache'
-                    : 'No API key in .env.local — verifies fallback to cached ShipFinder snapshot (0 calls)'
-                }
+                title="Force 1 live AIS/VesselPositionMulti call via backend (counts against 50-call limit)"
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-cyan-300/50 bg-cyan-600/80 px-1.5 py-1 text-[8.5px] font-bold text-white transition hover:bg-cyan-500/90 disabled:cursor-wait disabled:opacity-60"
               >
                 <RefreshCw className={`h-2.5 w-2.5 ${shipfinder.syncing ? 'animate-spin' : ''}`} />
-                {shipfinder.syncing ? 'Syncing...' : 'Sync (1 Call)'}
+                {shipfinder.syncing ? 'Calling...' : 'Sync (1 Call)'}
               </button>
             </div>
           </div>
@@ -317,10 +317,10 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
               type="button"
               disabled={!searchQuery.trim() || searchStatus.syncing}
               onClick={() => void searchVesselsLive(searchQuery)}
-              title="Execute at most 1 live AIS/VesselSearch call (uses cache if already queried)"
+              title="Force live AIS/VesselSearch call via backend (Unmetered)"
               className="shrink-0 cursor-pointer rounded-md border border-cyan-300/50 bg-cyan-600/80 px-1.5 py-1 text-[8px] font-bold text-white transition hover:bg-cyan-500/90 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              {searchStatus.syncing ? 'Searching...' : 'Search Live (1 Call)'}
+              {searchStatus.syncing ? 'Calling...' : 'Search Live'}
             </button>
           </div>
 
@@ -467,15 +467,18 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                     type="button"
                     disabled={nearbyStatus.syncing}
                     onClick={() => void syncVesselsNearby(nearbyRadiusNm, effectiveAnchorMmsi)}
-                    title={`Execute at most 1 controlled AIS/VesselsNearby call (10 NM around MMSI ${effectiveAnchorMmsi})`}
+                    title={`Force live AIS/VesselsNearby call (Unmetered, 10 NM around MMSI ${effectiveAnchorMmsi})`}
                     className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-cyan-300/50 bg-cyan-600/80 px-1.5 py-0.5 text-[8px] font-bold text-white transition hover:bg-cyan-500/90 disabled:cursor-wait disabled:opacity-60"
                   >
                     <RefreshCw className={`h-2.5 w-2.5 ${nearbyStatus.syncing ? 'animate-spin' : ''}`} />
-                    {nearbyStatus.syncing ? 'Scanning...' : 'Scan Nearby (1 Call)'}
+                    {nearbyStatus.syncing ? 'Calling...' : 'Scan Nearby'}
                   </button>
                 </div>
-                <div className="truncate text-[8px] text-slate-300" title={nearbyStatus.message}>
-                  {nearbyStatus.message}
+                <div
+                  className={`truncate text-[8px] ${nearbyStatus.error ? 'text-rose-300' : 'text-slate-300'}`}
+                  title={nearbyStatus.error || nearbyStatus.message}
+                >
+                  {nearbyStatus.error ? `Error: ${nearbyStatus.error}` : nearbyStatus.message}
                 </div>
               </div>
 

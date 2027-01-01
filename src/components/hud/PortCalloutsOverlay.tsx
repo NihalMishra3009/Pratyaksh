@@ -89,7 +89,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         ref={(el) => registerCalloutDom('dock01', el)}
         onClick={() => setSelectedEntity({ kind: 'dock', id: 'DOCK-01' })}
         style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/65 bg-white/92 px-2.5 py-1 text-[10.5px] font-semibold text-slate-900 shadow-lg hover:bg-white"
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
       >
         <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
         DOCK-01 · {v1 ? `${Math.round(v1.unloadedPct)}%` : 'FREE'}
@@ -100,7 +100,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         ref={(el) => registerCalloutDom('dock02', el)}
         onClick={() => setSelectedEntity({ kind: 'dock', id: 'DOCK-02' })}
         style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/65 bg-white/92 px-2.5 py-1 text-[10.5px] font-semibold text-slate-900 shadow-lg hover:bg-white"
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
       >
         <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-sky-500" />
         DOCK-02 · {v2 ? `${Math.round(v2.unloadedPct)}%` : 'FREE'}
@@ -111,7 +111,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         ref={(el) => registerCalloutDom('openYard', el)}
         onClick={() => setSelectedEntity({ kind: 'block', id: 'BLOCK-B' })}
         style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/65 bg-white/92 px-2.5 py-1 text-[10.5px] font-semibold text-slate-900 shadow-lg hover:bg-white"
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
       >
         <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-cyan-500" />
         OPEN YARD · <span className="font-mono-tech font-bold">{yardFreePct}% FREE</span>
@@ -122,7 +122,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         ref={(el) => registerCalloutDom('wh01', el)}
         onClick={() => setSelectedEntity({ kind: 'warehouse', id: 'WH-01' })}
         style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/65 bg-white/92 px-2.5 py-1 text-[10.5px] font-semibold text-slate-900 shadow-lg hover:bg-white"
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
       >
         <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-sky-400" />
         WH-01 · <span className="font-mono-tech font-bold">{wh1FreePct}% FREE</span>
@@ -133,7 +133,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         ref={(el) => registerCalloutDom('wh02', el)}
         onClick={() => setSelectedEntity({ kind: 'warehouse', id: 'WH-02' })}
         style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/65 bg-white/92 px-2.5 py-1 text-[10.5px] font-semibold text-slate-900 shadow-lg hover:bg-white"
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
       >
         <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-violet-400" />
         WH-02 · <span className="font-mono-tech font-bold">{wh2FreePct}% FREE</span>
@@ -144,7 +144,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         ref={(el) => registerCalloutDom('rail', el)}
         onClick={() => setSelectedEntity({ kind: 'rail', id: 'RAIL-01' })}
         style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/65 bg-white/92 px-2.5 py-1 text-[10.5px] font-semibold text-slate-900 shadow-lg hover:bg-white"
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
       >
         <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
         RAIL · <span className="font-mono-tech font-bold">{railLoadedWagons}/{railTotalWagons}</span>
