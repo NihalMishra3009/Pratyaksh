@@ -1,12 +1,14 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
+import { Eye, EyeOff, X } from 'lucide-react';
 import { HelmIcon, PratyakshLogo } from './brand/PratyakshLogo';
 import { HarborSilhouette } from './brand/HarborSilhouette';
 import {
-  ROLE_EMAIL_MAP,
-  type PratyakshRole,
-  type PratyakshSession,
-} from '../utils/session';
+  AUTH_ROLES,
+  authenticateRole,
+  getRoleDefinition,
+  type RoleKey,
+} from '../utils/authRoles';
+import type { PratyakshSession } from '../utils/session';
 
 interface SignInPageProps {
   onBackHome: () => void;
@@ -14,16 +16,16 @@ interface SignInPageProps {
   onContinueGuest: () => void;
 }
 
-const ROLES: PratyakshRole[] = ['Ops Manager', 'Marine & AIS', 'Yard & Rail'];
-
 export const SignInPage: React.FC<SignInPageProps> = ({
   onBackHome,
   onCompleteSignIn,
   onContinueGuest,
 }) => {
-  const [selectedRole, setSelectedRole] = useState<PratyakshRole>('Ops Manager');
-  const [email, setEmail] = useState('');
-  const [emailError, setEmailError] = useState('');
+  const [selectedRoleKey, setSelectedRoleKey] = useState<RoleKey>('manager');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [accessModalOpen, setAccessModalOpen] = useState(false);
 
   useEffect(() => {
@@ -37,30 +39,33 @@ export const SignInPage: React.FC<SignInPageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [accessModalOpen]);
 
-  const rolePlaceholder = ROLE_EMAIL_MAP[selectedRole];
+  const activeRole = getRoleDefinition(selectedRoleKey);
+  const rolePlaceholder = `${activeRole.id} or ${activeRole.email}`;
+
+  const handleSelectRole = (key: RoleKey) => {
+    setSelectedRoleKey(key);
+    if (authError) setAuthError('');
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = email.trim();
-    if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      setEmailError('Enter a valid work email or leave blank for role demo access.');
+    const result = authenticateRole(selectedRoleKey, identifier, password);
+    if (!result.ok) {
+      setAuthError(result.error);
       return;
     }
-    setEmailError('');
-    onCompleteSignIn({
-      email: trimmed || rolePlaceholder,
-      role: selectedRole,
-      mode: 'operator',
-      signedInAt: new Date().toISOString(),
-    });
-  };
 
-  const handleGoogleDemo = () => {
+    const now = new Date().toISOString();
+    setAuthError('');
     onCompleteSignIn({
-      email: rolePlaceholder,
-      role: selectedRole,
+      role: result.role.key,
+      roleTitle: result.role.title,
+      zone: result.role.zone,
+      operatorId: result.role.id,
+      email: result.role.email,
+      loggedInAt: now,
       mode: 'operator',
-      signedInAt: new Date().toISOString(),
+      signedInAt: now,
     });
   };
 
@@ -113,106 +118,106 @@ export const SignInPage: React.FC<SignInPageProps> = ({
               Authorized JNPA &middot; INNSA personnel only
             </p>
 
-            {/* 3-Option Segmented Role Selector */}
+            {/* 5-Role Balanced Selector Grid */}
             <div
               role="group"
               aria-label="Select operator role"
-              className="mt-5 grid grid-cols-3 rounded-[9px] border border-[#E3DED4] overflow-hidden text-[12px]"
+              className="mt-5 grid grid-cols-2 gap-2"
             >
-              {ROLES.map((role, idx) => {
-                const active = selectedRole === role;
+              {AUTH_ROLES.map((role, idx) => {
+                const active = selectedRoleKey === role.key;
                 return (
                   <button
-                    key={role}
+                    key={role.key}
                     type="button"
-                    onClick={() => setSelectedRole(role)}
-                    className={`cursor-pointer py-2 px-1.5 flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F25A1C] ${
-                      idx > 0 ? 'border-l border-[#E3DED4]' : ''
+                    onClick={() => handleSelectRole(role.key)}
+                    className={`cursor-pointer rounded-[9px] border px-2.5 py-2 flex items-center justify-center gap-1.5 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F25A1C] ${
+                      idx === 0 ? 'col-span-2' : ''
                     } ${
                       active
-                        ? 'bg-[#FCF6F0] font-bold text-[#11151C]'
-                        : 'bg-white font-medium text-[#5C626B] hover:bg-[#FAF8F4]'
+                        ? 'border-[#F25A1C] bg-[#FCF6F0] font-bold text-[#11151C]'
+                        : 'border-[#E3DED4] bg-white font-medium text-[#5C626B] hover:bg-[#FAF8F4]'
                     }`}
                   >
                     {active && <span className="h-1.5 w-1.5 rounded-full bg-[#F25A1C] shrink-0" />}
-                    <span className="truncate">{role}</span>
+                    <span className="truncate">{role.tabLabel}</span>
                   </button>
                 );
               })}
             </div>
+            <p className="mt-2 text-center text-[11.5px] font-medium text-[#6A7078]">
+              Manages: <span className="font-semibold text-[#11151C]">{activeRole.zone}</span>
+            </p>
 
-            {/* Google SSO Button */}
-            <div className="mt-4 relative">
-              <span className="pointer-events-none absolute -top-2.5 right-2 bg-[#F3EFE8] border border-[#E5DFD5] text-[#666A70] text-[10px] font-medium px-2 py-0.5 rounded-[5px]">
-                Last used
-              </span>
-              <button
-                type="button"
-                onClick={handleGoogleDemo}
-                className="cursor-pointer w-full h-11 rounded-[9px] border border-[#DDD8CE] bg-white hover:bg-[#FAF8F4] flex items-center justify-center gap-2.5 text-[13px] font-semibold text-[#1A1D22] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F25A1C]"
-              >
-                <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                  />
-                </svg>
-                Continue with Google
-              </button>
-            </div>
-
-            {/* OR Divider */}
-            <div className="my-4 flex items-center gap-3">
-              <div className="h-px flex-1 bg-[#E7E2D8]" />
-              <span className="text-[10.5px] font-medium uppercase tracking-wider text-[#8C9199]">
-                OR
-              </span>
-              <div className="h-px flex-1 bg-[#E7E2D8]" />
-            </div>
-
-            {/* Work Email Form */}
-            <form onSubmit={handleSubmit} className="space-y-3">
+            {/* Operator ID / Work Email & Password Form */}
+            <form onSubmit={handleSubmit} className="mt-4 space-y-3">
               <div>
                 <label
-                  htmlFor="work-email"
+                  htmlFor="operator-identifier"
                   className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#4C5460] mb-1.5"
                 >
-                  WORK EMAIL
+                  OPERATOR ID OR WORK EMAIL
                 </label>
                 <input
-                  id="work-email"
+                  id="operator-identifier"
                   type="text"
-                  inputMode="email"
-                  value={email}
+                  autoComplete="username"
+                  value={identifier}
                   onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (emailError) setEmailError('');
+                    setIdentifier(e.target.value);
+                    if (authError) setAuthError('');
                   }}
                   placeholder={rolePlaceholder}
                   className="w-full h-11 rounded-[9px] border border-[#DDD8CE] bg-white px-3.5 text-[13px] text-[#0E1117] placeholder-[#8C9199] focus:outline-none focus:border-[#F25A1C] focus:ring-2 focus:ring-[#F25A1C]/15 transition"
                 />
-                {emailError && (
-                  <p className="mt-1 text-[11px] text-[#DC4E14]">{emailError}</p>
-                )}
               </div>
+
+              <div>
+                <label
+                  htmlFor="operator-password"
+                  className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#4C5460] mb-1.5"
+                >
+                  PASSWORD
+                </label>
+                <div className="relative">
+                  <input
+                    id="operator-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (authError) setAuthError('');
+                    }}
+                    placeholder="Enter role password"
+                    className="w-full h-11 rounded-[9px] border border-[#DDD8CE] bg-white pl-3.5 pr-10 text-[13px] text-[#0E1117] placeholder-[#8C9199] focus:outline-none focus:border-[#F25A1C] focus:ring-2 focus:ring-[#F25A1C]/15 transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="cursor-pointer absolute inset-y-0 right-0 flex items-center px-3 text-[#6A7078] hover:text-[#0E1117] focus-visible:outline-none focus-visible:text-[#F25A1C]"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {authError && (
+                <p role="alert" className="text-[11.5px] font-medium text-[#DC4E14]">
+                  {authError}
+                </p>
+              )}
 
               <button
                 type="submit"
                 className="cursor-pointer w-full h-11 rounded-[9px] bg-[#0D1014] hover:bg-[#1E232B] text-white text-[12px] font-bold tracking-[0.08em] uppercase transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F25A1C]"
               >
-                CONTINUE &#9656;
+                SIGN IN &#9656;
               </button>
             </form>
 

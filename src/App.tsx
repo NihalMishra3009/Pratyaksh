@@ -3,6 +3,7 @@ import { LandingPage } from './components/LandingPage';
 import { SignInPage } from './components/SignInPage';
 import {
   clearSession,
+  createGuestSession,
   ensureGuestSession,
   saveSession,
   type PratyakshSession,
@@ -72,12 +73,7 @@ export function App() {
   );
 
   const handleLaunchGuest = useCallback(() => {
-    saveSession({
-      email: 'judge.guest@jnpa.gov.in',
-      role: 'Judge / Guest',
-      mode: 'guest',
-      signedInAt: new Date().toISOString(),
-    });
+    saveSession(createGuestSession());
     navigate('/dashboard');
   }, [navigate]);
 

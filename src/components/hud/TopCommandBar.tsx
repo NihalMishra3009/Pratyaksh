@@ -156,7 +156,7 @@ export const TopCommandBar = React.memo(function TopCommandBar({
           }}
           title={
             activeSession
-              ? `Active Role: ${activeSession.role} (${activeSession.email}) · Return to Home`
+              ? `Active Role: ${activeSession.roleTitle} (${activeSession.zone}) · Return to Home`
               : 'Return to Home'
           }
           className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#F25A1C]/40 bg-[#F25A1C]/10 transition hover:border-[#F25A1C]/80 hover:bg-[#F25A1C]/20"
@@ -169,6 +169,22 @@ export const TopCommandBar = React.memo(function TopCommandBar({
             <span className="hidden rounded border border-cyan-400/30 bg-cyan-500/20 px-1 py-0.5 font-mono-tech text-[9px] font-bold text-cyan-300 sm:inline-block">
               AI/ML
             </span>
+            {activeSession && (
+              <span
+                title={`${activeSession.roleTitle} · ${activeSession.zone} (${activeSession.operatorId})`}
+                className="hidden items-center gap-1 rounded-full border border-[#F25A1C]/40 bg-[#F25A1C]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[#FF9B6B] sm:inline-flex"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#F25A1C]" />
+                {activeSession.role === 'manager' ? (
+                  <>
+                    <span className="hidden 2xl:inline">{activeSession.roleTitle}</span>
+                    <span className="2xl:hidden">Ops Manager</span>
+                  </>
+                ) : (
+                  activeSession.roleTitle
+                )}
+              </span>
+            )}
             <span className="hidden items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300 2xl:inline-flex">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
               Simulated Live Ops
@@ -451,7 +467,7 @@ export const TopCommandBar = React.memo(function TopCommandBar({
           }}
           title={
             activeSession
-              ? `Signed in as ${activeSession.role} · Sign Out to Home`
+              ? `Signed in as ${activeSession.roleTitle} · Sign Out to Home`
               : 'Sign Out to Home'
           }
           aria-label="Sign Out"
