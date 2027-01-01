@@ -24,6 +24,9 @@ import { WEATHER_PRESETS } from '../../simulation/weatherConfig';
 
 export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
   const {
+    fullView,
+    mobilePanel,
+    setMobilePanel,
     nightMode,
     vessels,
     docks,
@@ -63,6 +66,9 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
     syncVesselsNearby,
   } = usePortStore(
     useShallow((s) => ({
+      fullView: s.fullView,
+      mobilePanel: s.mobilePanel,
+      setMobilePanel: s.setMobilePanel,
       nightMode: s.nightMode,
       vessels: s.vessels,
       docks: s.docks,
@@ -137,8 +143,31 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
     ? 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(5,12,22,0.48)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[6px]'
     : 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(6,15,26,0.36)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_8px_24px_rgba(2,6,23,0.28)] backdrop-blur-[6px]';
 
+  const mobileOpen = mobilePanel === 'ships' && !fullView;
+
   return (
-    <aside className="flex h-full w-full flex-col gap-1.5 overflow-hidden rounded-xl">
+    <aside
+      className={`fixed z-40 flex flex-col gap-1.5 overflow-y-auto hud-scroll rounded-xl bg-slate-950/88 p-1.5 backdrop-blur-md transition-all duration-300 ease-out lg:static lg:h-full lg:w-full lg:max-h-none lg:overflow-hidden lg:bg-transparent lg:p-0 lg:backdrop-blur-none ${
+        fullView
+          ? 'pointer-events-none translate-y-6 opacity-0 lg:translate-y-0 lg:-translate-x-[310px]'
+          : mobileOpen
+            ? 'pointer-events-auto right-2 bottom-[62px] left-2 max-h-[62dvh] translate-y-0 opacity-100 sm:right-auto sm:left-3 sm:w-[340px]'
+            : 'pointer-events-none right-2 bottom-[62px] left-2 max-h-[62dvh] translate-y-6 opacity-0 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100'
+      }`}
+    >
+      <div className="flex items-center justify-between rounded-xl border border-white/15 bg-slate-950/92 px-3 py-1.5 lg:hidden">
+        <span className="text-[10.5px] font-bold tracking-wider text-cyan-200 uppercase">
+          Pipeline & Vessels ({vessels.length})
+        </span>
+        <button
+          type="button"
+          onClick={() => setMobilePanel('none')}
+          aria-label="Close ships panel"
+          className="cursor-pointer rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
       <section className={`shrink-0 ${outerPanelCls}`}>
         <div className="mb-1 flex items-center justify-between">
           <h2 className="text-[10px] font-bold tracking-wider text-cyan-200 uppercase">
@@ -264,6 +293,8 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
             <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-1.5 h-3 w-3 -translate-y-1/2 text-slate-300" />
               <input
+                id="vessel-search-input"
+                name="vessel-search"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => filterVesselsLocal(e.target.value)}

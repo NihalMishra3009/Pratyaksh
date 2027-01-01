@@ -916,6 +916,7 @@ export interface PortStoreState {
   showDataAudit: boolean;
   showPerfPill: boolean;
   showCompareModal: boolean;
+  mobilePanel: 'none' | 'ships' | 'storage' | 'ops' | 'voice';
   selectedEntity: SelectedEntity;
   selectedContainer: ContainerManifest | null;
   validationAlert: ValidationAlert | null;
@@ -1010,6 +1011,8 @@ export interface PortStoreState {
   setShowDataAudit: (v: boolean) => void;
   setShowPerfPill: (v: boolean) => void;
   setShowCompareModal: (v: boolean) => void;
+  setMobilePanel: (panel: 'none' | 'ships' | 'storage' | 'ops' | 'voice') => void;
+  toggleMobilePanel: (panel: 'ships' | 'storage' | 'ops' | 'voice') => void;
   setSelectedEntity: (entity: SelectedEntity) => void;
   selectContainer: (manifest: ContainerManifest | null) => void;
   setHoveredShip: (hovered: { shipId: string; x: number; y: number } | null) => void;
@@ -1075,8 +1078,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   pipeXRayFilter: 'ALL',
   indiaMapOpen: false,
   showDataAudit: false,
-  showPerfPill: true,
+  showPerfPill: typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   showCompareModal: false,
+  mobilePanel: 'none',
   selectedEntity: null,
   selectedContainer: null,
   validationAlert: null,
@@ -1284,6 +1288,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   setShowDataAudit: (v) => set({ showDataAudit: v }),
   setShowPerfPill: (v) => set({ showPerfPill: v }),
   setShowCompareModal: (v) => set({ showCompareModal: v }),
+  setMobilePanel: (panel) => set({ mobilePanel: panel }),
+  toggleMobilePanel: (panel) =>
+    set((s) => ({ mobilePanel: s.mobilePanel === panel ? 'none' : panel })),
   setSelectedEntity: (entity) =>
     set((s) => {
       const nextState = {
@@ -1858,7 +1865,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   syncLedgerToStore: () => {
     ensureLedgerInitialized();
+    const stateNow = get();
     const snapChanged = ledgerVersions.snapshot !== lastLedgerSnapshotSync;
+    if (stateNow.simPaused && !snapChanged) return;
     lastLedgerSnapshotSync = ledgerVersions.snapshot;
 
     set((s) => {

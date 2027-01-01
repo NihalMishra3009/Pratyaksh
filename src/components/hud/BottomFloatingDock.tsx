@@ -30,6 +30,8 @@ function describeLocation(c: ContainerEntity): string {
 export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
   const {
     fullView,
+    mobilePanel,
+    setMobilePanel,
     lifecycle,
     lifecycleMovesPerMin,
     eventStream,
@@ -53,6 +55,8 @@ export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
   } = usePortStore(
     useShallow((s) => ({
       fullView: s.fullView,
+      mobilePanel: s.mobilePanel,
+      setMobilePanel: s.setMobilePanel,
       lifecycle: s.lifecycle,
       lifecycleMovesPerMin: s.lifecycleMovesPerMin,
       eventStream: s.eventStream,
@@ -187,14 +191,31 @@ export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
     }
   };
 
+  const mobileOpen = mobilePanel === 'ops' && !fullView;
+
   return (
     <section
-      className={`pointer-events-auto relative z-40 hidden w-full shrink-0 rounded-xl border border-white/12 bg-slate-950/86 px-2.5 py-1.5 text-slate-100 shadow-2xl backdrop-blur-md transition-all duration-300 ease-out lg:block ${
+      className={`fixed right-2 bottom-[62px] left-2 z-40 max-h-[62dvh] overflow-y-auto hud-scroll rounded-xl border border-white/12 bg-slate-950/90 px-2.5 py-2 text-slate-100 shadow-2xl backdrop-blur-md transition-all duration-300 ease-out lg:static lg:w-full lg:shrink-0 lg:max-h-none lg:overflow-visible lg:bg-slate-950/86 lg:py-1.5 ${
         fullView
           ? 'pointer-events-none translate-y-24 opacity-0'
-          : 'pointer-events-auto translate-y-0 opacity-100'
+          : mobileOpen
+            ? 'pointer-events-auto translate-y-0 opacity-100'
+            : 'pointer-events-none translate-y-24 opacity-0 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100'
       }`}
     >
+      <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1 lg:hidden">
+        <span className="text-[10.5px] font-bold tracking-wider text-cyan-200 uppercase">
+          Lifecycle, Events & Speed
+        </span>
+        <button
+          type="button"
+          onClick={() => setMobilePanel('none')}
+          aria-label="Close operations panel"
+          className="cursor-pointer rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
       {/* Compact IMD Alert Ribbon during Coastal Fog, SW Monsoon, or Cyclone */}
       {showImdRibbon && (
         <div className={`mb-1.5 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-[9.5px] ${IMD_BADGE_STYLES[wxPreset.imdAlert]}`}>
@@ -279,8 +300,8 @@ export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
         </div>
       )}
 
-      <div className="grid grid-cols-12 items-center gap-3">
-        <div className="col-span-5 border-r border-white/10 pr-3">
+      <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-12 lg:gap-3">
+        <div className="border-b border-white/10 pb-2 lg:col-span-5 lg:border-r lg:border-b-0 lg:pr-3 lg:pb-0">
           <div className="mb-1 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[9.5px] font-bold tracking-wider text-cyan-300 uppercase">
               <Container className="h-3 w-3" />
@@ -305,14 +326,14 @@ export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
                   }`}
                 >
                   <div className="font-mono-tech text-[11px] font-bold text-white">{item.count}</div>
-                  <div className="truncate text-[8px] font-medium text-slate-300">{item.stage}</div>
+                  <div className="truncate text-[7.5px] font-medium text-slate-300">{item.stage}</div>
                 </button>
               );
             })}
           </div>
         </div>
 
-        <div className="col-span-4 border-r border-white/10 pr-3">
+        <div className="border-b border-white/10 pb-2 lg:col-span-4 lg:border-r lg:border-b-0 lg:pr-3 lg:pb-0">
           <div className="mb-1 flex items-center justify-between gap-1">
             <span className="flex items-center gap-1.5 text-[9.5px] font-bold tracking-wider text-emerald-300 uppercase">
               <Radio className="h-3 w-3" />
@@ -350,7 +371,7 @@ export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
           </div>
         </div>
 
-        <div className="col-span-3">
+        <div className="lg:col-span-3">
           <div className="mb-1 flex items-center justify-between text-[9px] font-bold tracking-wider text-amber-200 uppercase">
             <span className="flex items-center gap-1">
               <Gauge className="h-3 w-3" />

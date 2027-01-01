@@ -119,10 +119,19 @@ export function WeatherEffects3D() {
     const flashLight = flashLightRef.current;
     const boltGrp = boltGroupRef.current;
 
-    if (!weatherLayerOn) {
-      if (rainMesh) rainMesh.count = 0;
-      if (rippleMesh) rippleMesh.count = 0;
-      if (mistMesh) mistMesh.count = 0;
+    if (!weatherLayerOn || (preset.rainIntensity <= 0.01 && !preset.mistActive && preset.lightningGapSec <= 0)) {
+      if (rainMesh) {
+        rainMesh.visible = false;
+        rainMesh.count = 0;
+      }
+      if (rippleMesh) {
+        rippleMesh.visible = false;
+        rippleMesh.count = 0;
+      }
+      if (mistMesh) {
+        mistMesh.visible = false;
+        mistMesh.count = 0;
+      }
       if (flashLight) flashLight.intensity = 0;
       if (boltGrp) boltGrp.visible = false;
       return;

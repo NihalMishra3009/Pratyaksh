@@ -46,12 +46,59 @@ function shipfinderDevSeedPlugin(): Plugin {
   }
 }
 
+function getDropInAssetsManifest(): string[] {
+  const results: string[] = [];
+  const checkDirs: { dir: string; prefix: string; exts: string[] }[] = [
+    { dir: path.resolve(process.cwd(), 'public/assets/models'), prefix: '/assets/models', exts: ['.glb', '.gltf'] },
+    { dir: path.resolve(process.cwd(), 'public/assets/hdri'), prefix: '/assets/hdri', exts: ['.hdr', '.exr'] },
+  ];
+  for (const item of checkDirs) {
+    if (!fs.existsSync(item.dir)) continue;
+    for (const entry of fs.readdirSync(item.dir)) {
+      const lower = entry.toLowerCase();
+      if (item.exts.some((ext) => lower.endsWith(ext))) {
+        results.push(`${item.prefix}/${entry}`);
+      }
+    }
+  }
+  return results;
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), shipfinderDevSeedPlugin()],
+  define: {
+    __AVAILABLE_DROPIN_ASSETS__: JSON.stringify(getDropInAssetsManifest()),
+  },
   server: {
     watch: {
       ignored: ['**/backend/**', '**/data/**', '**/*.json', '**/src/data/shipfinderSeed.json'],
+    },
+  },
+  build: {
+    chunkSizeWarningLimit: 900,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'three-core',
+              test: /node_modules[\\/]three[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'three-ecosystem',
+              test: /node_modules[\\/](@react-three|postprocessing|three-stdlib|maath|troika|suspend-react)/,
+              priority: 20,
+            },
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](react|react-dom|scheduler|zustand|lucide-react)/,
+              priority: 10,
+            },
+          ],
+        },
+      },
     },
   },
 })

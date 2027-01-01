@@ -21,8 +21,8 @@ export const IndiaMapOverlay = React.memo(function IndiaMapOverlay() {
   };
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-md">
-      <div className="w-full max-w-2xl rounded-2xl border border-cyan-400/40 bg-slate-900/95 p-4 text-slate-100 shadow-2xl">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 backdrop-blur-md sm:p-4">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto hud-scroll rounded-2xl border border-cyan-400/40 bg-slate-900/95 p-3.5 text-slate-100 shadow-2xl sm:p-4">
         <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
           <div className="flex items-center gap-2">
             <Globe2 className="h-4.5 w-4.5 text-cyan-400" />

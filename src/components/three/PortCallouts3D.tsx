@@ -38,10 +38,15 @@ export function PortCallouts3D() {
   useFrame(() => {
     let placedCount = 0;
 
-    const minX = 305;
-    const maxX = Math.max(minX + 120, size.width - 315);
-    const minY = 128;
-    const maxY = Math.max(minY + 120, size.height - 108);
+    const isDesktop = size.width >= 1024;
+    const minX = isDesktop ? 305 : 14;
+    const maxX = isDesktop
+      ? Math.max(minX + 120, size.width - 315)
+      : Math.max(minX + 60, size.width - 135);
+    const minY = isDesktop ? 128 : 112;
+    const maxY = isDesktop
+      ? Math.max(minY + 120, size.height - 108)
+      : Math.max(minY + 80, size.height - 82);
     const badgeW = 148;
     const badgeH = 28;
     const showLabels = usePortStore.getState().layers.labels;

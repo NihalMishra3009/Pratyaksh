@@ -6,6 +6,7 @@ import { registerCalloutDom } from '../three/PortCallouts3D';
 export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
   const {
     fullView,
+    mobilePanel,
     showCallouts,
     showLabels,
     trains,
@@ -19,6 +20,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
   } = usePortStore(
     useShallow((s) => ({
       fullView: s.fullView,
+      mobilePanel: s.mobilePanel,
       showCallouts: s.layers.callouts,
       showLabels: s.layers.labels,
       trains: s.trains,
@@ -38,7 +40,7 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
   const yardOccupied = Math.max(40, Math.min(yardTotal, yardOccupiedRaw + congestionAdjust));
   const yardFreePct = Math.round(((yardTotal - yardOccupied) / yardTotal) * 100);
 
-  const hidden = fullView || (!showCallouts && !showLabels);
+  const hidden = fullView || mobilePanel !== 'none' || (!showCallouts && !showLabels);
   const v1 = vessels.find((v) => v.dockId === 'DOCK-01');
   const v2 = vessels.find((v) => v.dockId === 'DOCK-02');
   const wh1 = warehouses.find((w) => w.id === 'WH-01')!;

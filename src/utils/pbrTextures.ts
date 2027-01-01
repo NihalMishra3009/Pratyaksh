@@ -23,6 +23,8 @@ export type ContainerBrand =
 const textureCache = new Map<string, THREE.CanvasTexture>();
 const pbrSetCache = new Map<string, PbrTextureSet>();
 
+const IS_MOBILE_VIEWPORT = typeof window !== 'undefined' && window.innerWidth < 768;
+
 function configureTexture(
   canvas: HTMLCanvasElement,
   {
@@ -30,11 +32,11 @@ function configureTexture(
     repeatX = 1,
     repeatY = 1,
     clamp = false,
-    anisotropy = 4,
+    anisotropy = IS_MOBILE_VIEWPORT ? 1 : 4,
   }: { srgb?: boolean; repeatX?: number; repeatY?: number; clamp?: boolean; anisotropy?: number } = {}
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = anisotropy;
+  tex.anisotropy = IS_MOBILE_VIEWPORT ? 1 : anisotropy;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;

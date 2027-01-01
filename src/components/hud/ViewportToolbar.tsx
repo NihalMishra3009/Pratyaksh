@@ -55,7 +55,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
         type="button"
         onClick={() => setShowPerfPill(!showPerfPill)}
         title="Toggle Live FPS & Draw Call Telemetry"
-        className={`pointer-events-auto absolute top-0 left-0 inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-slate-950/65 px-2 py-1 font-mono-tech text-[9.5px] font-semibold backdrop-blur-sm transition ${
+        className={`pointer-events-auto absolute top-0 left-0 hidden cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-slate-950/65 px-2 py-1 font-mono-tech text-[9.5px] font-semibold backdrop-blur-sm transition sm:inline-flex ${
           showPerfPill ? 'text-emerald-300' : 'text-slate-400 hover:text-slate-200'
         }`}
       >
@@ -66,7 +66,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
       </button>
 
       {/* Single Sleek Merged Floating Control Bar */}
-      <div className="pointer-events-auto relative flex max-w-[calc(100%-170px)] flex-wrap items-center justify-center gap-1 rounded-xl border border-white/12 bg-slate-950/82 px-2 py-1 shadow-lg backdrop-blur-md">
+      <div className="pointer-events-auto relative flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-white/12 bg-slate-950/82 px-1.5 py-0.5 shadow-lg backdrop-blur-md sm:max-w-[calc(100%-170px)] sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-2 sm:py-1">
         {MAIN_PRESETS.map((id) => {
           const active = cameraPreset === id;
           return (
@@ -131,7 +131,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar() {
         </button>
 
         {layersOpen && (
-          <div className="absolute top-full right-0 z-50 mt-1.5 flex w-64 flex-wrap gap-1 rounded-xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl backdrop-blur-md">
+          <div className="fixed top-[84px] right-2 z-50 flex max-w-[calc(100vw-16px)] flex-wrap gap-1 rounded-xl border border-white/15 bg-slate-900/95 p-2 shadow-2xl backdrop-blur-md sm:absolute sm:top-full sm:right-0 sm:mt-1.5 sm:w-64">
             {layerItems.map((item) => {
               const checked = layers[item.key];
               return (

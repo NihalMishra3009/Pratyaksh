@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sliders, Train, Warehouse } from 'lucide-react';
+import { Sliders, Train, Warehouse, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePortStore } from '../../store/usePortStore';
 import { liveTrainLocos } from '../three/step3/step3Sync';
@@ -39,6 +39,9 @@ function ToggleRow({
 
 export const RightFloatingDock = React.memo(function RightFloatingDock() {
   const {
+    fullView,
+    mobilePanel,
+    setMobilePanel,
     nightMode,
     blocks,
     warehouses,
@@ -53,6 +56,9 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
     toggleWhatIf,
   } = usePortStore(
     useShallow((s) => ({
+      fullView: s.fullView,
+      mobilePanel: s.mobilePanel,
+      setMobilePanel: s.setMobilePanel,
       nightMode: s.nightMode,
       blocks: s.blocks,
       warehouses: s.warehouses,
@@ -80,8 +86,31 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
     ? 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(5,12,22,0.48)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(2,6,23,0.38)] backdrop-blur-[6px]'
     : 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(6,15,26,0.36)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_8px_24px_rgba(2,6,23,0.28)] backdrop-blur-[6px]';
 
+  const mobileOpen = mobilePanel === 'storage' && !fullView;
+
   return (
-    <div className="flex w-full flex-col gap-1.5">
+    <div
+      className={`fixed z-40 flex flex-col gap-1.5 overflow-y-auto hud-scroll rounded-xl bg-slate-950/88 p-1.5 backdrop-blur-md transition-all duration-300 ease-out lg:static lg:z-auto lg:w-full lg:max-h-none lg:overflow-visible lg:rounded-none lg:bg-transparent lg:p-0 lg:backdrop-blur-none ${
+        fullView
+          ? 'pointer-events-none translate-y-6 opacity-0 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100'
+          : mobileOpen
+            ? 'pointer-events-auto right-2 bottom-[62px] left-2 max-h-[62dvh] translate-y-0 opacity-100 sm:left-auto sm:right-3 sm:w-[340px]'
+            : 'pointer-events-none right-2 bottom-[62px] left-2 max-h-[62dvh] translate-y-6 opacity-0 lg:pointer-events-auto lg:translate-y-0 lg:opacity-100'
+      }`}
+    >
+      <div className="flex items-center justify-between rounded-xl border border-white/15 bg-slate-950/92 px-3 py-1.5 lg:hidden">
+        <span className="text-[10.5px] font-bold tracking-wider text-cyan-200 uppercase">
+          Storage, Rail & Sandbox
+        </span>
+        <button
+          type="button"
+          onClick={() => setMobilePanel('none')}
+          aria-label="Close storage panel"
+          className="cursor-pointer rounded p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
       <section className={outerPanelCls}>
         <div className="mb-1.5 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-cyan-200 uppercase">

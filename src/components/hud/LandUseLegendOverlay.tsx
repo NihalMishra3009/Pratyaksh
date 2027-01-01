@@ -18,12 +18,12 @@ export const LandUseLegendOverlay = React.memo(function LandUseLegendOverlay() {
   if (!showZoning || fullView) return null;
 
   return (
-    <div className="pointer-events-auto fixed top-[122px] right-3 z-30 max-h-[calc(100vh-205px)] w-60 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-cyan-400/40 bg-slate-950/90 p-2.5 text-slate-100 shadow-2xl backdrop-blur-md lg:right-[296px]">
+    <div className="pointer-events-auto fixed top-[116px] right-2 left-2 z-30 max-h-[calc(100dvh-195px)] w-auto overflow-y-auto hud-scroll rounded-xl border border-cyan-400/40 bg-slate-950/90 p-2.5 text-slate-100 shadow-2xl backdrop-blur-md sm:top-[122px] sm:right-3 sm:left-auto sm:w-64 lg:right-[296px]">
       <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 truncate text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
+          <div className="flex items-center gap-1.5 text-[9.5px] font-bold tracking-wider text-cyan-300 uppercase">
             <Map className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">JNPA MASTER PLAN (ZONES 1–8)</span>
+            <span>JNPA MASTER PLAN (ZONES 1–8)</span>
           </div>
           <div className="truncate font-mono-tech text-[9px] text-slate-400">Official Total Area: 3,402.95 ha</div>
         </div>

@@ -455,7 +455,7 @@ export function sampleMainlandHillHeight(wx: number, wz: number): number {
 function createGreenKonkanHillGeometry(): THREE.BufferGeometry {
   const width = 134;
   const depth = 152;
-  const segs = 84;
+  const segs = 64;
   const geo = new THREE.PlaneGeometry(width, depth, segs, segs);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1107,8 +1107,8 @@ export function JnpaBaseMap({
 
     // Corridor-carved Konkan Green Zone Hill + East foothills + rugged Sahyadri Deccan-trap range
     const greenHillGeoBuilt = createGreenKonkanHillGeometry();
-    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#223420', '#2d4026', '#3c4932'], 0, [285, 110], false, 64, 64);
-    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 6.0, 11.3, ['#2d3b27', '#3a4930', '#48543a'], 0, undefined, false, 64, 44);
+    const eastFoothill = createIrregularRidgeGeometry(180, 320, 14.5, 8.2, ['#223420', '#2d4026', '#3c4932'], 0, [285, 110], false, 48, 48);
+    const mangroveRidge = createIrregularRidgeGeometry(340, 115, 6.0, 11.3, ['#2d3b27', '#3a4930', '#48543a'], 0, undefined, false, 48, 32);
     // Mask mangroveRidge strictly inside peninsula shoreline so no straight ridge edge ever pokes into the creek/sea
     const mrPos = mangroveRidge.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < mrPos.count; i++) {
@@ -1122,9 +1122,9 @@ export function JnpaBaseMap({
       }
     }
     mangroveRidge.computeVertexNormals();
-    const sahyadriNorth = createIrregularRidgeGeometry(1400, 280, 58, 9.1, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 144, 44);
-    const sahyadriEast = createIrregularRidgeGeometry(340, 1850, 54, 13.7, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 48, 168);
-    const sahyadriSouth = createIrregularRidgeGeometry(1350, 260, 48, 17.4, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 132, 40);
+    const sahyadriNorth = createIrregularRidgeGeometry(1400, 280, 58, 9.1, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 96, 32);
+    const sahyadriEast = createIrregularRidgeGeometry(340, 1850, 54, 13.7, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 36, 112);
+    const sahyadriSouth = createIrregularRidgeGeometry(1350, 260, 48, 17.4, ['#243522', '#3a4a2e', '#6d6553'], 0, undefined, true, 96, 30);
 
     const hills = buildMergedGeometry([
       { geo: eastFoothill, pos: [285, 0.32, 110] },

@@ -46,7 +46,7 @@ export const ShipHoverTooltip = React.memo(function ShipHoverTooltip() {
   return (
     <div
       style={{ left, top }}
-      className="pointer-events-none fixed z-50 w-[272px] rounded-xl border border-cyan-400/35 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md"
+      className="pointer-events-none fixed z-50 hidden w-[272px] rounded-xl border border-cyan-400/35 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md md:block"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5">

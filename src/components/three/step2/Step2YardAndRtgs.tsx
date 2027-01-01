@@ -360,7 +360,7 @@ function ContainerBrandBatch({
       ref={meshRef}
       geometry={sharedBoxGeo}
       args={[undefined, undefined, 1500]}
-      castShadow
+      castShadow={false}
       receiveShadow
       frustumCulled={false}
       onClick={(e) => {
@@ -390,9 +390,9 @@ function ContainerBrandBatch({
     >
       <meshStandardMaterial
         map={pbr.map}
-        bumpMap={pbr.bumpMap}
+        bumpMap={typeof window !== 'undefined' && window.innerWidth < 768 ? undefined : pbr.bumpMap}
         bumpScale={0.14}
-        roughnessMap={pbr.roughnessMap}
+        roughnessMap={typeof window !== 'undefined' && window.innerWidth < 768 ? undefined : pbr.roughnessMap}
         roughness={0.62}
         metalness={0.24}
       />
@@ -1175,7 +1175,6 @@ export function Step2YardAndRtgs({
           ref={rtgCargoRef}
           geometry={rtgGeos.spreaderBox}
           args={[undefined, undefined, rtgPositions.length]}
-          castShadow
         >
           <meshStandardMaterial bumpMap={cargoPbrBase.bumpMap} bumpScale={0.14} roughness={0.62} />
         </instancedMesh>
@@ -1243,7 +1242,6 @@ export function Step2YardAndRtgs({
           ref={reachCargoRef}
           geometry={rtgGeos.spreaderBox}
           args={[undefined, undefined, reachStackers.length]}
-          castShadow
         >
           <meshStandardMaterial bumpMap={cargoPbrBase.bumpMap} bumpScale={0.14} roughness={0.62} />
         </instancedMesh>
