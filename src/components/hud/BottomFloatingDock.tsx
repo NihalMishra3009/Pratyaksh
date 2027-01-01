@@ -189,7 +189,7 @@ export const BottomFloatingDock = React.memo(function BottomFloatingDock() {
 
   return (
     <section
-      className={`fixed right-[296px] bottom-2 left-[292px] z-40 hidden rounded-xl border border-white/12 bg-slate-950/84 px-2.5 py-1.5 text-slate-100 shadow-2xl backdrop-blur-md transition-all duration-300 ease-out lg:block ${
+      className={`pointer-events-auto relative z-40 hidden w-full shrink-0 rounded-xl border border-white/12 bg-slate-950/86 px-2.5 py-1.5 text-slate-100 shadow-2xl backdrop-blur-md transition-all duration-300 ease-out lg:block ${
         fullView
           ? 'pointer-events-none translate-y-24 opacity-0'
           : 'pointer-events-auto translate-y-0 opacity-100'

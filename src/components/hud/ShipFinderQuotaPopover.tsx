@@ -76,6 +76,9 @@ export const ShipFinderQuotaPopover = React.memo(function ShipFinderQuotaPopover
       if (!resp.ok) return;
       const json = (await resp.json()) as ShipFinderStatusResponse;
       setStatusData(json);
+      if (json.usage && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('shipfinder:usage-updated', { detail: json.usage }));
+      }
       setLastResult((prev) => {
         if (prev) return prev;
         const cached = json.cache?.vessel_position || json.cache?.port_info;

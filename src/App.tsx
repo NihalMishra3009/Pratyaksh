@@ -2,6 +2,7 @@ import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { LandingPage } from './components/LandingPage';
 import { SignInPage } from './components/SignInPage';
 import {
+  clearSession,
   ensureGuestSession,
   saveSession,
   type PratyakshSession,
@@ -80,6 +81,11 @@ export function App() {
     navigate('/dashboard');
   }, [navigate]);
 
+  const handleSignOut = useCallback(() => {
+    clearSession();
+    navigate('/');
+  }, [navigate]);
+
   return (
     <>
       {route === '/' && (
@@ -105,7 +111,10 @@ export function App() {
             </div>
           }
         >
-          <DashboardView onReturnHome={() => navigate('/')} />
+          <DashboardView
+            onReturnHome={() => navigate('/')}
+            onSignOut={handleSignOut}
+          />
         </Suspense>
       )}
 

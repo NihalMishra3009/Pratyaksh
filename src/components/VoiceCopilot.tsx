@@ -250,7 +250,7 @@ const COOLDOWN_MS = {
     dispatch: 15_000,
 };
 
-export function VoiceCopilot() {
+export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
     const nightMode = usePortStore((s) => s.nightMode);
     const [textInput, setTextInput] = useState('');
     const [showTextFallback, setShowTextFallback] = useState(false);
@@ -262,7 +262,7 @@ export function VoiceCopilot() {
     const [autoAct, setAutoAct] = useState(true);
     const [lastTranscript, setLastTranscript] = useState('');
     const [lastReply, setLastReply] = useState(
-        'Tap Auto-Manage for autonomous ops, Briefing for voice-over, or Mic for commands.'
+        'Tap Auto-Manage for autonomous ops, Briefing for voice-over, or Speak for voice commands.'
     );
     const [lastBadges, setLastBadges] = useState<string[]>([]);
     const [lastSource, setLastSource] = useState('');
@@ -285,6 +285,20 @@ export function VoiceCopilot() {
     useEffect(() => {
         autoActRef.current = autoAct;
     }, [autoAct]);
+
+    useEffect(() => {
+        return () => {
+            stopSpeaking();
+            if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+                try {
+                    recorderRef.current.stop();
+                } catch {
+                    // ignore
+                }
+            }
+            streamRef.current?.getTracks().forEach((t) => t.stop());
+        };
+    }, []);
 
     useEffect(() => {
         autoManageRef.current = autoManage;
@@ -635,7 +649,13 @@ export function VoiceCopilot() {
             <button
                 type="button"
                 onClick={() => setIsMinimized(false)}
-                style={{ ...styles.pill, backgroundColor: pillGlassFill }}
+                style={{
+                    ...styles.pill,
+                    ...(docked
+                        ? { position: 'relative', right: 'auto', bottom: 'auto', width: '100%', justifyContent: 'center' }
+                        : {}),
+                    backgroundColor: pillGlassFill,
+                }}
                 title="Expand Pratyaksh Voice Agent"
             >
                 <span
@@ -651,7 +671,15 @@ export function VoiceCopilot() {
     }
 
     return (
-        <div style={{ ...styles.container, backgroundColor: glassFill }}>
+        <div
+            style={{
+                ...styles.container,
+                ...(docked
+                    ? { position: 'relative', right: 'auto', bottom: 'auto', width: '100%', maxWidth: '100%', padding: 10 }
+                    : {}),
+                backgroundColor: glassFill,
+            }}
+        >
             <div style={styles.header}>
                 <div style={styles.titleRow}>
                     <span

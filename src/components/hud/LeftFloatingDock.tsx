@@ -24,7 +24,6 @@ import { WEATHER_PRESETS } from '../../simulation/weatherConfig';
 
 export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
   const {
-    fullView,
     nightMode,
     vessels,
     docks,
@@ -64,7 +63,6 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
     syncVesselsNearby,
   } = usePortStore(
     useShallow((s) => ({
-      fullView: s.fullView,
       nightMode: s.nightMode,
       vessels: s.vessels,
       docks: s.docks,
@@ -140,12 +138,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
     : 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(6,15,26,0.36)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_8px_24px_rgba(2,6,23,0.28)] backdrop-blur-[6px]';
 
   return (
-    <aside
-      className={`fixed top-[58px] bottom-2 left-3 z-40 flex w-[272px] flex-col gap-2 overflow-hidden rounded-xl transition-all duration-300 ease-out ${fullView
-          ? 'pointer-events-none -translate-x-[310px] opacity-0'
-          : 'pointer-events-auto translate-x-0 opacity-100'
-        }`}
-    >
+    <aside className="flex h-full w-full flex-col gap-1.5 overflow-hidden rounded-xl">
       <section className={`shrink-0 ${outerPanelCls}`}>
         <div className="mb-1 flex items-center justify-between">
           <h2 className="text-[10px] font-bold tracking-wider text-cyan-200 uppercase">
@@ -204,23 +197,24 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
         </div>
 
         <div className="mb-1.5 shrink-0 rounded-lg border border-[rgba(186,222,250,0.16)] bg-[rgba(8,20,34,0.26)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-          <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center justify-between gap-1.5">
             <span
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tech text-[8px] font-bold uppercase ${shipfinder.mode === 'live'
+              className={`min-w-0 truncate inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tech text-[7.5px] font-bold uppercase ${shipfinder.mode === 'live'
                   ? 'border border-emerald-400/40 bg-emerald-500/25 text-emerald-100'
                   : 'border border-cyan-300/40 bg-cyan-500/20 text-cyan-100'
                 }`}
             >
               {shipfinder.mode === 'live' ? (
-                <Radio className="h-2.5 w-2.5 text-emerald-300" />
+                <Radio className="h-2.5 w-2.5 shrink-0 text-emerald-300" />
               ) : (
-                <Database className="h-2.5 w-2.5 text-cyan-200" />
+                <Database className="h-2.5 w-2.5 shrink-0 text-cyan-200" />
               )}
-              {shipfinder.mode === 'live' ? 'Live ShipFinder Sync' : 'Cached ShipFinder Snapshot'}
+              <span className="truncate">
+                {shipfinder.mode === 'live' ? 'Live AIS Sync' : 'Cached AIS'}
+              </span>
             </span>
-            <span className="font-mono-tech text-[8px] font-medium text-slate-200">
-              {shipfinder.portInfo.unlocode} · {shipfinder.portInfo.countryCode} · {shipfinder.callsUsedSession} call
-              {shipfinder.callsUsedSession === 1 ? '' : 's'}
+            <span className="shrink-0 font-mono-tech text-[8px] font-medium text-slate-200">
+              {shipfinder.portInfo.unlocode} · {shipfinder.portInfo.countryCode} · {shipfinder.callsUsedSession}c
             </span>
           </div>
 
@@ -238,7 +232,7 @@ export const LeftFloatingDock = React.memo(function LeftFloatingDock() {
                   ? shipfinder.lastSyncedAt.replace('T', ' ').slice(0, 19)
                   : 'Seed'}
                 {' · '}
-                Est. left: ~{Math.max(0, SHIPFINDER_CONFIG.starterCallBudgetHint - shipfinder.callsUsedTotal)}
+                Left: {Math.max(0, SHIPFINDER_CONFIG.starterCallBudgetHint - shipfinder.callsUsedTotal)}/{SHIPFINDER_CONFIG.starterCallBudgetHint}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">

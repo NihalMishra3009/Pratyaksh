@@ -2567,3 +2567,17 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     }));
   },
 }));
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('shipfinder:usage-updated', (e: Event) => {
+    const usage = (e as CustomEvent<{ vessel_position_used?: number }>).detail;
+    if (usage && typeof usage.vessel_position_used === 'number') {
+      usePortStore.setState((s) => ({
+        shipfinder: {
+          ...s.shipfinder,
+          callsUsedTotal: usage.vessel_position_used!,
+        },
+      }));
+    }
+  });
+}

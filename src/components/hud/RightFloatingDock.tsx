@@ -39,7 +39,6 @@ function ToggleRow({
 
 export const RightFloatingDock = React.memo(function RightFloatingDock() {
   const {
-    fullView,
     nightMode,
     blocks,
     warehouses,
@@ -54,7 +53,6 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
     toggleWhatIf,
   } = usePortStore(
     useShallow((s) => ({
-      fullView: s.fullView,
       nightMode: s.nightMode,
       blocks: s.blocks,
       warehouses: s.warehouses,
@@ -83,13 +81,7 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
     : 'hud-glass-text rounded-xl border border-[rgba(186,222,250,0.16)] bg-[rgba(6,15,26,0.36)] p-2 text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_8px_24px_rgba(2,6,23,0.28)] backdrop-blur-[6px]';
 
   return (
-    <aside
-      className={`fixed top-[58px] right-3 bottom-2 z-40 flex w-[276px] flex-col gap-1.5 overflow-y-auto hud-scroll pl-0.5 transition-all duration-300 ease-out ${
-        fullView
-          ? 'pointer-events-none translate-x-[310px] opacity-0'
-          : 'pointer-events-auto translate-x-0 opacity-100'
-      }`}
-    >
+    <div className="flex w-full flex-col gap-1.5">
       <section className={outerPanelCls}>
         <div className="mb-1.5 flex items-center justify-between">
           <h2 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-cyan-200 uppercase">
@@ -333,6 +325,6 @@ export const RightFloatingDock = React.memo(function RightFloatingDock() {
           />
         </div>
       </section>
-    </aside>
+    </div>
   );
 });
