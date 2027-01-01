@@ -2278,19 +2278,44 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       },
     }));
 
-    const result = await syncShipFinderOnce();
+    const result = await syncShipFinderOnce(true);
     const latest = get();
     const normalized = normalizeShipFinderToPortState(
       result.snapshot,
-      INITIAL_DOCKS,
+      latest.docks,
       latest.cranes,
       latest.vessels
     );
 
+    // Merge ShipFinder AIS metadata in-place onto existing vessels so docked ships,
+    // berth assignments, cranes, and CONTAINER LIFECYCLE MONITOR never reset.
+    const liveByMmsi = new Map(
+      normalized.vessels.filter((v) => v.mmsi).map((v) => [v.mmsi!, v])
+    );
+
     set((s) => ({
-      docks: normalized.docks,
-      vessels: normalized.vessels.length > 0 ? normalized.vessels : s.vessels,
-      cranes: normalized.cranes,
+      vessels: s.vessels.map((existing) => {
+        const liveMatch = existing.mmsi ? liveByMmsi.get(existing.mmsi) : undefined;
+        if (!liveMatch) return existing;
+        return {
+          ...existing,
+          lat: liveMatch.lat,
+          lon: liveMatch.lon,
+          speedKnots: liveMatch.speedKnots,
+          courseDeg: liveMatch.courseDeg,
+          destination: liveMatch.destination,
+          portCallTimestamp: liveMatch.portCallTimestamp,
+          imo: liveMatch.imo || existing.imo,
+          callSign: liveMatch.callSign || existing.callSign,
+          flag: liveMatch.flag || existing.flag,
+          flagCode: liveMatch.flagCode || existing.flagCode,
+          dwt: liveMatch.dwt ?? existing.dwt,
+          grossTonnage: liveMatch.grossTonnage ?? existing.grossTonnage,
+          builtYear: liveMatch.builtYear ?? existing.builtYear,
+          draftM: liveMatch.draftM ?? existing.draftM,
+          dataSource: result.mode,
+        };
+      }),
       shipfinder: {
         mode: result.mode,
         syncing: false,
@@ -2308,9 +2333,10 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
           id: `SF-${Date.now()}`,
           time: formatClockTime(),
           tag: 'DOCK',
-          message:
-            result.mode === 'live'
-              ? `Live ShipFinder Sync (${result.endpoint}): ${normalized.vessels.length} vessels refreshed (1 API call).`
+          message: result.error
+            ? `ShipFinder Sync failed: ${result.error}`
+            : result.mode === 'live'
+              ? `Live ShipFinder Sync (${result.endpoint}): ${normalized.vessels.length} vessels refreshed (${result.latencyMs ?? 0} ms).`
               : `${result.statusMessage}`,
         },
         ...s.eventStream.slice(0, 9),
@@ -2331,7 +2357,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       },
     }));
 
-    const result = await syncPortMetadataOnce();
+    const result = await syncPortMetadataOnce(true);
     const latest = get();
     const normalized = normalizeShipFinderToPortState(
       result.snapshot,
@@ -2358,7 +2384,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
           id: `SF-PORT-${Date.now()}`,
           time: formatClockTime(),
           tag: 'DOCK',
-          message: `${result.statusMessage}`,
+          message: result.error
+            ? `PortInfo sync failed: ${result.error}`
+            : `Live PortInfo (${normalized.portInfo.unlocode}) synced (${result.latencyMs ?? 0} ms, Unmetered).`,
         },
         ...s.eventStream.slice(0, 9),
       ],
@@ -2414,7 +2442,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       },
     }));
 
-    const res = await searchVesselsOnce(trimmed, 5);
+    const res = await searchVesselsOnce(trimmed, 5, true);
     const normKey = trimmed.toLowerCase();
 
     set((s) => ({
@@ -2441,7 +2469,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
           id: `SF-SRC-${Date.now()}`,
           time: formatClockTime(),
           tag: 'DOCK',
-          message: res.statusMessage,
+          message: res.error
+            ? `VesselSearch failed: ${res.error}`
+            : `Live VesselSearch: ${res.results.length} results (${res.latencyMs ?? 0} ms, Unmetered).`,
         },
         ...s.eventStream.slice(0, 9),
       ],
@@ -2497,12 +2527,15 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       },
     });
 
-    const res = await syncVesselsNearbyOnce({
-      targetMmsi: resolvedMmsi,
-      anchorLat,
-      anchorLon,
-      radiusNm: effectiveRadius,
-    });
+    const res = await syncVesselsNearbyOnce(
+      {
+        targetMmsi: resolvedMmsi,
+        anchorLat,
+        anchorLon,
+        radiusNm: effectiveRadius,
+      },
+      true
+    );
 
     set((s) => ({
       nearbyVessels: res.nearbyVessels,
@@ -2525,7 +2558,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
           id: `SF-NBY-${Date.now()}`,
           time: formatClockTime(),
           tag: 'DOCK',
-          message: res.statusMessage,
+          message: res.error
+            ? `Scan Nearby failed: ${res.error}`
+            : `Live Nearby fetched: ${res.nearbyVessels.length} vessels (${res.latencyMs ?? 0} ms)`,
         },
         ...s.eventStream.slice(0, 9),
       ],

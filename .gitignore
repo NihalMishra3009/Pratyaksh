@@ -33,3 +33,4 @@ __pycache__/
 *.pyc
 .env
 backend/.env
+backend/data/*.json

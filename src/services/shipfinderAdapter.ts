@@ -366,6 +366,7 @@ export interface ShipFinderSyncResult {
   endpoint: string;
   callsUsedSession: number;
   callsUsedTotal: number;
+  latencyMs?: number;
   statusMessage: string;
   error: string | null;
 }
@@ -375,6 +376,7 @@ export interface VesselSearchSyncResult {
   fromCache: boolean;
   callsUsedSession: number;
   callsUsedTotal: number;
+  latencyMs?: number;
   statusMessage: string;
   error: string | null;
 }
@@ -384,8 +386,20 @@ export interface VesselsNearbySyncResult {
   nearbyMeta: NearbyMeta;
   callsUsedSession: number;
   callsUsedTotal: number;
+  latencyMs?: number;
   statusMessage: string;
   error: string | null;
+}
+
+const BACKEND_API_BASE = (
+  (import.meta.env as Record<string, string | undefined>).VITE_API_BASE_URL ??
+  'http://127.0.0.1:8000'
+).replace(/\/$/, '');
+
+function notifyUsageUpdated(usage: unknown): void {
+  if (typeof window !== 'undefined' && usage) {
+    window.dispatchEvent(new CustomEvent('shipfinder:usage-updated', { detail: usage }));
+  }
 }
 
 interface StoredMeta {
@@ -1106,17 +1120,11 @@ function saveSnapshotToStorage(snapshot: ShipFinderSnapshot): void {
   }
 }
 
-async function saveSnapshotToDevSeedFile(snapshot: ShipFinderSnapshot): Promise<void> {
-  if (!import.meta.env.DEV) return;
-  try {
-    await fetch('/__shipfinder/save-seed', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(snapshot),
-    });
-  } catch {
-    // Best-effort dev helper only; localStorage already holds the snapshot
-  }
+async function saveSnapshotToDevSeedFile(_snapshot: ShipFinderSnapshot): Promise<void> {
+  // Intentionally disabled during runtime sync: writing src/data/shipfinderSeed.json
+  // triggers Vite HMR re-evaluation of shipfinderAdapter -> usePortStore -> <Canvas>,
+  // causing a 3D blackout and simulation reset. Live data persists in localStorage
+  // and backend/data/shipfinder_cache.json.
 }
 
 /**
@@ -1148,7 +1156,7 @@ export function loadInitialShipFinderSnapshot(): {
  * triggered by the user. Always falls back to localStorage / shipfinderSeed.json
  * if no API key is configured, quota/auth fails, or network/CORS fails.
  */
-export async function syncShipFinderOnce(): Promise<ShipFinderSyncResult> {
+export async function syncShipFinderOnce(force = true): Promise<ShipFinderSyncResult> {
   const fallbackInfo = loadInitialShipFinderSnapshot();
   const meta = fallbackInfo.meta;
 
@@ -1164,92 +1172,64 @@ export async function syncShipFinderOnce(): Promise<ShipFinderSyncResult> {
     };
   }
 
-  if (!SHIPFINDER_CONFIG.hasApiKey) {
-    const reason = 'No VITE_SHIPFINDER_API_KEY set in .env.local — using Cached ShipFinder Snapshot.';
-    console.info(`[ShipFinder] ${reason}`);
-    return {
-      snapshot: fallbackInfo.snapshot,
-      mode: fallbackInfo.snapshot.source,
-      endpoint: fallbackInfo.snapshot.endpoint,
-      callsUsedSession: sessionCallsCount,
-      callsUsedTotal: meta.callsUsedTotal,
-      statusMessage: reason,
-      error: null,
-    };
-  }
-
   syncInFlight = true;
   const endpointName = 'AIS/VesselPositionMulti';
-  const url = `${SHIPFINDER_CONFIG.baseUrl}/${endpointName}?key=${encodeURIComponent(
-    SHIPFINDER_CONFIG.apiKey
-  )}&mmsis=${encodeURIComponent(SHIPFINDER_CONFIG.trackedMmsis.join(','))}`;
+  const url = `${BACKEND_API_BASE}/api/shipfinder/sync-vessels?force=${force ? 'true' : 'false'}`;
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 9000);
+  const timeoutId = setTimeout(() => controller.abort(), 14000);
 
   try {
-    sessionCallsCount += 1;
-    const nextTotal = meta.callsUsedTotal + 1;
-    const nextMeta: StoredMeta = {
-      callsUsedTotal: nextTotal,
-      lastSyncedAt: new Date().toISOString(),
-    };
-    writeStoredMeta(nextMeta);
-
     const response = await fetch(url, {
-      method: 'GET',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mmsis: SHIPFINDER_CONFIG.trackedMmsis }),
       signal: controller.signal,
     });
 
+    const body = (await response.json().catch(() => ({}))) as {
+      detail?: string;
+      source?: 'live' | 'cached';
+      latency_ms?: number;
+      last_synced?: string;
+      rows?: (VesselPositionSingle | Record<string, unknown>)[];
+      usage?: { vessel_position_used?: number };
+    };
+
     if (!response.ok) {
-      const errLabel =
-        response.status === 401 || response.status === 403
-          ? `Auth error (${response.status})`
-          : response.status === 429
-            ? 'Quota / rate limit reached (429)'
-            : `HTTP ${response.status}`;
-      throw new Error(errLabel);
+      throw new Error(body.detail || `HTTP ${response.status}`);
     }
 
-    const payload = (await response.json()) as VesselPositionMulti | VesselPositionSingle[];
-    if (!Array.isArray(payload)) {
-      const apiStatus = payload.status ?? payload.code;
-      if (apiStatus !== undefined && apiStatus !== 0 && apiStatus !== 200) {
-        throw new Error(payload.msg || payload.message || `ShipFinder error code ${apiStatus}`);
-      }
-    }
-
-    const seed = seedSnapshotJson as ShipFinderSnapshot;
-    const rawArray = Array.isArray(payload)
-      ? payload
-      : Array.isArray(payload.data)
-        ? payload.data
-        : Array.isArray(payload.vessels)
-          ? payload.vessels
-          : [];
-
+    const rawArray = Array.isArray(body.rows) ? body.rows : [];
     if (rawArray.length === 0) {
       throw new Error('ShipFinder returned 0 vessel records for tracked MMSIs');
     }
 
-    // Merge live positions over seed slot metadata so berth hints & cargo routing remain rich
+    sessionCallsCount += 1;
+    const nextTotal = body.usage?.vessel_position_used ?? meta.callsUsedTotal + 1;
+    const syncedAt = body.last_synced || new Date().toISOString();
+    writeStoredMeta({ callsUsedTotal: nextTotal, lastSyncedAt: syncedAt });
+    notifyUsageUpdated(body.usage);
+
+    const seed = seedSnapshotJson as ShipFinderSnapshot;
     const seedByMmsi = new Map(seed.vessels.map((v) => [v.mmsi, v]));
     const normalizedVessels = rawArray.map((item, idx) => {
       const itemMmsi = cleanString((item as VesselPositionSingle).mmsi);
       const baseMatch = seedByMmsi.get(itemMmsi) ?? seed.vessels[idx];
-      return toSeedRecord(item, idx, baseMatch);
+      return toSeedRecord(item as VesselPositionSingle, idx, baseMatch);
     });
 
     const portInfo = resolvePortInfo(fallbackInfo.snapshot);
+    const liveMode: ShipFinderDataSource = body.source === 'cached' ? 'cache' : 'live';
     const liveSnapshot: ShipFinderSnapshot = {
       ...fallbackInfo.snapshot,
       schemaVersion: 2,
-      source: 'live',
+      source: liveMode,
       endpoint: endpointName,
       portCode: portInfo.portCode,
       portName: portInfo.portName,
       portInfo,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt: syncedAt,
       callsUsed: nextTotal,
       note: `Live ShipFinder Sync (${normalizedVessels.length} vessels via ${endpointName})`,
       vessels: normalizedVessels,
@@ -1258,36 +1238,32 @@ export async function syncShipFinderOnce(): Promise<ShipFinderSyncResult> {
     saveSnapshotToStorage(liveSnapshot);
     void saveSnapshotToDevSeedFile(liveSnapshot);
 
-    console.info(
-      `[ShipFinder] Live ShipFinder Sync complete (${normalizedVessels.length} vessels, 1 call used; total recorded: ${nextTotal}).`
-    );
-
+    const latencyMs = typeof body.latency_ms === 'number' ? body.latency_ms : undefined;
     return {
       snapshot: liveSnapshot,
-      mode: 'live',
+      mode: liveMode,
       endpoint: endpointName,
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: nextTotal,
-      statusMessage: `Live ShipFinder Sync · ${normalizedVessels.length} vessels updated (1 call used)`,
+      latencyMs,
+      statusMessage: `Live ShipFinder Sync · ${normalizedVessels.length} vessels (${latencyMs ?? 0} ms)`,
       error: null,
     };
   } catch (err) {
     const message =
       err instanceof Error
         ? err.name === 'AbortError'
-          ? 'Request timed out (9s)'
+          ? 'Request timed out (14s)'
           : err.message
-        : 'Unknown network/CORS error';
+        : 'Unknown network/backend error';
     const updatedMeta = readStoredMeta();
-    console.warn(`[ShipFinder] Sync fell back to cached snapshot: ${message}`);
-
     return {
       snapshot: fallbackInfo.snapshot,
       mode: fallbackInfo.snapshot.source,
       endpoint: fallbackInfo.snapshot.endpoint,
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: updatedMeta.callsUsedTotal,
-      statusMessage: `Fallback to Cached Snapshot (${message})`,
+      statusMessage: `Live Sync Error: ${message}`,
       error: message,
     };
   } finally {
@@ -1297,11 +1273,10 @@ export async function syncShipFinderOnce(): Promise<ShipFinderSyncResult> {
 }
 
 /**
- * Performs AT MOST ONE controlled ShipFinder Voyage/PortInfo call to refresh
- * cached INNSA port metadata, merging into localStorage + dev seed JSON and
- * immediately falling back to cached snapshot on missing key or any error.
+ * Performs AT MOST ONE controlled ShipFinder Voyage/PortInfo call (Unmetered)
+ * via the FastAPI backend with force=true when manually triggered.
  */
-export async function syncPortMetadataOnce(): Promise<ShipFinderSyncResult> {
+export async function syncPortMetadataOnce(force = true): Promise<ShipFinderSyncResult> {
   const fallbackInfo = loadInitialShipFinderSnapshot();
   const meta = fallbackInfo.meta;
 
@@ -1312,62 +1287,34 @@ export async function syncPortMetadataOnce(): Promise<ShipFinderSyncResult> {
       endpoint: fallbackInfo.snapshot.endpoint,
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: meta.callsUsedTotal,
-      statusMessage: 'Sync already in progress — waiting for single controlled call.',
-      error: null,
-    };
-  }
-
-  if (!SHIPFINDER_CONFIG.hasApiKey) {
-    const reason = 'No VITE_SHIPFINDER_API_KEY set — using cached INNSA Port Info.';
-    console.info(`[ShipFinder] ${reason}`);
-    return {
-      snapshot: fallbackInfo.snapshot,
-      mode: fallbackInfo.snapshot.source,
-      endpoint: fallbackInfo.snapshot.endpoint,
-      callsUsedSession: sessionCallsCount,
-      callsUsedTotal: meta.callsUsedTotal,
-      statusMessage: reason,
+      statusMessage: 'Sync already in progress — waiting for current call.',
       error: null,
     };
   }
 
   syncInFlight = true;
   const endpointName = 'Voyage/PortInfo';
-  const url = `${SHIPFINDER_CONFIG.baseUrl}/${endpointName}?key=${encodeURIComponent(
-    SHIPFINDER_CONFIG.apiKey
-  )}&keywords=${encodeURIComponent(SHIPFINDER_CONFIG.portCode)}&max=3`;
+  const url = `${BACKEND_API_BASE}/api/shipfinder/sync-port?force=${force ? 'true' : 'false'}&keywords=${encodeURIComponent(SHIPFINDER_CONFIG.portCode)}`;
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 9000);
+  const timeoutId = setTimeout(() => controller.abort(), 14000);
 
   try {
-    sessionCallsCount += 1;
-    const nextTotal = meta.callsUsedTotal + 1;
-    writeStoredMeta({
-      callsUsedTotal: nextTotal,
-      lastSyncedAt: new Date().toISOString(),
-    });
+    const response = await fetch(url, { method: 'POST', signal: controller.signal });
+    const body = (await response.json().catch(() => ({}))) as {
+      detail?: string;
+      source?: 'live' | 'cached';
+      latency_ms?: number;
+      last_synced?: string;
+      data?: { ports?: Record<string, unknown>[] };
+      usage?: { vessel_position_used?: number };
+    };
 
-    const response = await fetch(url, { method: 'GET', signal: controller.signal });
     if (!response.ok) {
-      throw new Error(
-        response.status === 401 || response.status === 403
-          ? `Auth error (${response.status})`
-          : response.status === 429
-            ? 'Quota / rate limit reached (429)'
-            : `HTTP ${response.status}`
-      );
+      throw new Error(body.detail || `HTTP ${response.status}`);
     }
 
-    const payload = (await response.json()) as ShipFinderPortInfoResponse | ShipFinderPortInfoRecord[];
-    if (!Array.isArray(payload)) {
-      const apiStatus = payload.status ?? payload.code;
-      if (apiStatus !== undefined && apiStatus !== 0 && apiStatus !== 200) {
-        throw new Error(payload.msg || payload.message || `ShipFinder error code ${apiStatus}`);
-      }
-    }
-
-    const rows = Array.isArray(payload) ? payload : payload.data ?? [];
+    const rows = Array.isArray(body.data?.ports) ? body.data.ports : [];
     if (rows.length === 0) {
       throw new Error(`No PortInfo match returned for ${SHIPFINDER_CONFIG.portCode}`);
     }
@@ -1375,64 +1322,69 @@ export async function syncPortMetadataOnce(): Promise<ShipFinderSyncResult> {
     const match =
       rows.find(
         (r) =>
-          cleanString(r.unlocode ?? r.locode ?? r.portCode ?? r.port_code).toUpperCase() ===
-          SHIPFINDER_CONFIG.portCode
+          cleanString(r.unlocode ?? r.port_id).toUpperCase() === SHIPFINDER_CONFIG.portCode
       ) ?? rows[0];
 
     const basePort = resolvePortInfo(fallbackInfo.snapshot);
     const mergedPortInfo: ShipFinderPortInfo = {
-      portCode: cleanString(match.portCode ?? match.port_code, basePort.portCode),
-      unlocode: cleanString(match.unlocode ?? match.locode ?? match.portCode ?? match.port_code, basePort.unlocode),
-      portName: cleanString(match.portName ?? match.port_name ?? match.name, basePort.portName),
-      country: cleanString(match.country ?? match.countryName ?? match.country_name, basePort.country),
-      countryCode: cleanString(match.countryCode ?? match.country_code, basePort.countryCode),
+      portCode: cleanString(match.unlocode ?? match.port_id, basePort.portCode),
+      unlocode: cleanString(match.unlocode ?? match.port_id, basePort.unlocode),
+      portName: cleanString(match.name, basePort.portName),
+      country: cleanString(match.country, basePort.country),
+      countryCode: cleanString(match.countryCode, basePort.countryCode),
       lat: toFiniteNumber(match.lat, basePort.lat),
-      lon: toFiniteNumber(match.lon ?? match.lng, basePort.lon),
+      lon: toFiniteNumber(match.lon, basePort.lon),
       timezone: cleanString(match.timezone, basePort.timezone ?? ''),
     };
 
+    const syncedAt = body.last_synced || new Date().toISOString();
+    const nextTotal = body.usage?.vessel_position_used ?? meta.callsUsedTotal;
+    writeStoredMeta({ callsUsedTotal: nextTotal, lastSyncedAt: syncedAt });
+    notifyUsageUpdated(body.usage);
+
+    const liveMode: ShipFinderDataSource = body.source === 'cached' ? 'cache' : 'live';
     const updatedSnapshot: ShipFinderSnapshot = {
       ...fallbackInfo.snapshot,
       schemaVersion: 2,
-      source: 'live',
+      source: liveMode,
       endpoint: endpointName,
       portCode: mergedPortInfo.portCode,
       portName: mergedPortInfo.portName,
       portInfo: mergedPortInfo,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt: syncedAt,
       callsUsed: nextTotal,
-      note: `Merged ${endpointName} (${mergedPortInfo.unlocode}) into cached snapshot`,
+      note: `Live ${endpointName} (${mergedPortInfo.unlocode})`,
     };
 
     saveSnapshotToStorage(updatedSnapshot);
     void saveSnapshotToDevSeedFile(updatedSnapshot);
 
+    const latencyMs = typeof body.latency_ms === 'number' ? body.latency_ms : undefined;
     return {
       snapshot: updatedSnapshot,
-      mode: 'live',
+      mode: liveMode,
       endpoint: endpointName,
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: nextTotal,
-      statusMessage: `Synced ${mergedPortInfo.unlocode} Port Info (1 call used)`,
+      latencyMs,
+      statusMessage: `Live ${mergedPortInfo.unlocode} Port Info (${latencyMs ?? 0} ms, Unmetered)`,
       error: null,
     };
   } catch (err) {
     const message =
       err instanceof Error
         ? err.name === 'AbortError'
-          ? 'Request timed out (9s)'
+          ? 'Request timed out (14s)'
           : err.message
-        : 'Unknown network/CORS error';
+        : 'Unknown network/backend error';
     const updatedMeta = readStoredMeta();
-    console.warn(`[ShipFinder] PortInfo sync fell back to cached snapshot: ${message}`);
-
     return {
       snapshot: fallbackInfo.snapshot,
       mode: fallbackInfo.snapshot.source,
       endpoint: fallbackInfo.snapshot.endpoint,
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: updatedMeta.callsUsedTotal,
-      statusMessage: `Fallback to Cached INNSA Port Info (${message})`,
+      statusMessage: `PortInfo Error: ${message}`,
       error: message,
     };
   } finally {
@@ -1569,8 +1521,12 @@ function normalizeRawToNearbyItem(
   const lastAisTime = formatUnixSecondsOrIso(rec.last_time ?? rec.updateTime ?? rec.utc);
 
   const rawDist = toFiniteNumber(rec.distanceNm ?? rec.distance, -1);
+  const sameCoords =
+    Math.abs(lat - anchorLat) < 1e-5 && Math.abs(lon - anchorLon) < 1e-5;
   const distanceNm =
-    rawDist >= 0 ? Number(rawDist.toFixed(2)) : haversineDistanceNm(anchorLat, anchorLon, lat, lon);
+    rawDist > 0 || (rawDist === 0 && sameCoords)
+      ? Number(rawDist.toFixed(2))
+      : haversineDistanceNm(anchorLat, anchorLon, lat, lon);
 
   return {
     mmsi,
@@ -1607,14 +1563,17 @@ export function resolveInitialNearbyAndCache(): {
   const nearbyVesselsRaw = snapshot.nearbyVessels ?? seedSnap.nearbyVessels ?? [];
   const nearbyVessels = nearbyVesselsRaw.map((v) => {
     const flagResolved = inferFlagFromMmsi(v.mmsi, v.flag, v.flagCode);
+    const sameCoords =
+      Math.abs(v.lat - portInfo.lat) < 1e-5 && Math.abs(v.lon - portInfo.lon) < 1e-5;
+    const computedDist =
+      typeof v.distanceNm === 'number' && (v.distanceNm > 0 || (v.distanceNm === 0 && sameCoords))
+        ? v.distanceNm
+        : haversineDistanceNm(portInfo.lat, portInfo.lon, v.lat, v.lon);
     return {
       ...v,
       flagCode: v.flagCode || flagResolved.flagCode,
       flag: v.flag || flagResolved.flag,
-      distanceNm:
-        typeof v.distanceNm === 'number'
-          ? v.distanceNm
-          : haversineDistanceNm(portInfo.lat, portInfo.lon, v.lat, v.lon),
+      distanceNm: computedDist,
     };
   });
 
@@ -1724,14 +1683,14 @@ export function filterVesselsOffline(
  */
 export async function searchVesselsOnce(
   keywords: string,
-  max = 5
+  max = 5,
+  force = true
 ): Promise<VesselSearchSyncResult> {
   const normKey = keywords.trim().toLowerCase();
   const fallbackInfo = loadInitialShipFinderSnapshot();
   const meta = fallbackInfo.meta;
   const seedSnap = seedSnapshotJson as ShipFinderSnapshot;
   const searchCache = fallbackInfo.snapshot.vesselSearchCache ?? seedSnap.vesselSearchCache ?? {};
-  const nearbyList = fallbackInfo.snapshot.nearbyVessels ?? seedSnap.nearbyVessels ?? [];
 
   if (!normKey) {
     return {
@@ -1744,121 +1703,64 @@ export async function searchVesselsOnce(
     };
   }
 
-  const cachedHit = searchCache[normKey];
-  if (Array.isArray(cachedHit) && cachedHit.length > 0) {
-    const sorted = dedupeAndSortSearchItems(cachedHit.map((item) => ({ ...item, source: 'cached' })));
-    console.info(`[ShipFinder] Cache hit for "${normKey}" (${sorted.length} results, 0 API calls used).`);
+  if (!force) {
+    const cachedHit = searchCache[normKey];
+    if (Array.isArray(cachedHit) && cachedHit.length > 0) {
+      const sorted = dedupeAndSortSearchItems(cachedHit.map((item) => ({ ...item, source: 'cached' })));
+      return {
+        results: sorted.slice(0, max),
+        fromCache: true,
+        callsUsedSession: sessionCallsCount,
+        callsUsedTotal: meta.callsUsedTotal,
+        statusMessage: `Loaded "${keywords.trim()}" from cache (0 API calls used)`,
+        error: null,
+      };
+    }
+  }
+
+  if (syncInFlight) {
     return {
-      results: sorted.slice(0, max),
-      fromCache: true,
+      results: [],
+      fromCache: false,
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: meta.callsUsedTotal,
-      statusMessage: `Loaded "${keywords.trim()}" from cache (0 API calls used)`,
+      statusMessage: 'Sync already in progress — please wait.',
       error: null,
     };
   }
 
-  const buildLocalFallback = (reason: string, errorMsg: string | null): VesselSearchSyncResult => {
-    const localSeedVessels: VesselEntity[] = (fallbackInfo.snapshot.vessels ?? []).map((rec, i) => ({
-      id: `SEED-${i}`,
-      name: rec.vesselName,
-      sizeClass: rec.length >= 190 ? 'BIG' : 'SMALL',
-      cargoCategory: rec.cargoCategory ?? 'General Dry',
-      dockId: rec.preferredDockId ?? null,
-      berthLabel: rec.destination,
-      x: 0,
-      z: 0,
-      rotY: 0,
-      eta: rec.eta,
-      teu: rec.teu ?? 60,
-      priority: rec.priority ?? 'Standard',
-      unloadedPct: rec.unloadedPct ?? 0,
-      exportLoadedPct: 0,
-      remainingTime: '',
-      status: rec.eta === 'Berthed' ? 'BERTHED' : 'ARRIVING',
-      cameraPose: { position: [0, 20, 20], target: [0, 0, 0] },
-      mmsi: rec.mmsi,
-      imo: rec.imo ?? '',
-      vesselType: rec.vesselType,
-      flag: rec.flag ?? '',
-      flagCode: rec.flagCode,
-      callSign: rec.callSign,
-      lat: rec.lat,
-      lon: rec.lon,
-      speedKnots: rec.speed,
-      courseDeg: rec.course,
-      portCallTimestamp: rec.berthTimestamp,
-    }));
-
-    const localResults = filterVesselsOffline(normKey, localSeedVessels, nearbyList, searchCache).slice(0, max);
-    return {
-      results: localResults,
-      fromCache: true,
-      callsUsedSession: sessionCallsCount,
-      callsUsedTotal: readStoredMeta().callsUsedTotal,
-      statusMessage: reason,
-      error: errorMsg,
-    };
-  };
-
-  if (syncInFlight) {
-    return buildLocalFallback('Sync in progress — showing cached matches (0 calls used).', null);
-  }
-
-  if (!SHIPFINDER_CONFIG.hasApiKey) {
-    return buildLocalFallback(
-      'No VITE_SHIPFINDER_API_KEY set — showing cached search matches (0 API calls used).',
-      null
-    );
-  }
-
   syncInFlight = true;
-  const endpointName = 'AIS/VesselSearch';
-  const url = `${SHIPFINDER_CONFIG.baseUrl}/${endpointName}?key=${encodeURIComponent(
-    SHIPFINDER_CONFIG.apiKey
-  )}&keywords=${encodeURIComponent(keywords.trim())}&max=${max}`;
-
+  const url = `${BACKEND_API_BASE}/api/shipfinder/search?force=${force ? 'true' : 'false'}`;
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 9000);
+  const timeoutId = setTimeout(() => controller.abort(), 14000);
 
   try {
-    sessionCallsCount += 1;
-    const nextTotal = meta.callsUsedTotal + 1;
-    writeStoredMeta({
-      callsUsedTotal: nextTotal,
-      lastSyncedAt: new Date().toISOString(),
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keywords: keywords.trim(), max }),
+      signal: controller.signal,
     });
+    const body = (await response.json().catch(() => ({}))) as {
+      detail?: string;
+      source?: 'live' | 'cached';
+      latency_ms?: number;
+      last_synced?: string;
+      rows?: VesselPositionSingle[];
+      usage?: { vessel_position_used?: number };
+    };
 
-    const response = await fetch(url, { method: 'GET', signal: controller.signal });
     if (!response.ok) {
-      throw new Error(
-        response.status === 401 || response.status === 403
-          ? `Auth error (${response.status})`
-          : response.status === 429
-            ? 'Quota / rate limit reached (429)'
-            : `HTTP ${response.status}`
-      );
+      throw new Error(body.detail || `HTTP ${response.status}`);
     }
 
-    const payload = (await response.json()) as VesselSearchResponse | VesselPositionSingle[];
-    if (!Array.isArray(payload)) {
-      const apiStatus = payload.status ?? payload.code;
-      if (apiStatus !== undefined && apiStatus !== 0 && apiStatus !== 200) {
-        throw new Error(payload.msg || payload.message || `ShipFinder error code ${apiStatus}`);
-      }
-    }
-
-    const rawRows = Array.isArray(payload)
-      ? payload
-      : Array.isArray(payload.data)
-        ? payload.data
-        : Array.isArray(payload.vessels)
-          ? payload.vessels
-          : [];
-
+    const rawRows = Array.isArray(body.rows) ? body.rows : [];
     const normalized = dedupeAndSortSearchItems(
       rawRows.map((row) => normalizeRawToSearchItem(row, 'live'))
     ).slice(0, max);
+
+    const nextTotal = body.usage?.vessel_position_used ?? meta.callsUsedTotal;
+    notifyUsageUpdated(body.usage);
 
     const nextCache = {
       ...searchCache,
@@ -1868,7 +1770,7 @@ export async function searchVesselsOnce(
     const updatedSnapshot: ShipFinderSnapshot = {
       ...fallbackInfo.snapshot,
       schemaVersion: 2,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt: body.last_synced || new Date().toISOString(),
       callsUsed: nextTotal,
       vesselSearchCache: nextCache,
     };
@@ -1876,23 +1778,31 @@ export async function searchVesselsOnce(
     saveSnapshotToStorage(updatedSnapshot);
     void saveSnapshotToDevSeedFile(updatedSnapshot);
 
+    const latencyMs = typeof body.latency_ms === 'number' ? body.latency_ms : undefined;
     return {
       results: normalized,
-      fromCache: false,
+      fromCache: body.source === 'cached',
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: nextTotal,
-      statusMessage: `Live VesselSearch: ${normalized.length} result${normalized.length === 1 ? '' : 's'} (1 call used)`,
+      latencyMs,
+      statusMessage: `Live VesselSearch: ${normalized.length} result${normalized.length === 1 ? '' : 's'} (${latencyMs ?? 0} ms, Unmetered)`,
       error: null,
     };
   } catch (err) {
     const message =
       err instanceof Error
         ? err.name === 'AbortError'
-          ? 'Request timed out (9s)'
+          ? 'Request timed out (14s)'
           : err.message
-        : 'Unknown network/CORS error';
-    console.warn(`[ShipFinder] VesselSearch fell back to cached data: ${message}`);
-    return buildLocalFallback(`Fallback to cached search (${message})`, message);
+        : 'Unknown network/backend error';
+    return {
+      results: [],
+      fromCache: false,
+      callsUsedSession: sessionCallsCount,
+      callsUsedTotal: readStoredMeta().callsUsedTotal,
+      statusMessage: `Search Error: ${message}`,
+      error: message,
+    };
   } finally {
     clearTimeout(timeoutId);
     syncInFlight = false;
@@ -1916,7 +1826,8 @@ export interface SyncVesselsNearbyOptions {
  * preserves `vessels` & `portInfo`, and falls back immediately to shipfinderSeed.json.
  */
 export async function syncVesselsNearbyOnce(
-  options: SyncVesselsNearbyOptions = {}
+  options: SyncVesselsNearbyOptions = {},
+  force = true
 ): Promise<VesselsNearbySyncResult> {
   const fallbackInfo = loadInitialShipFinderSnapshot();
   const meta = fallbackInfo.meta;
@@ -1965,72 +1876,45 @@ export async function syncVesselsNearbyOnce(
       nearbyMeta: { ...fallbackMeta, anchorMmsi: targetMmsi, anchorName, radiusNm, source: 'cached' },
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: meta.callsUsedTotal,
-      statusMessage: 'Sync in progress — showing cached nearby vessels (0 calls used).',
-      error: null,
-    };
-  }
-
-  if (!SHIPFINDER_CONFIG.hasApiKey) {
-    const filtered = fallbackNearby.filter((v) => v.distanceNm <= radiusNm);
-    return {
-      nearbyVessels: filtered,
-      nearbyMeta: { ...fallbackMeta, anchorMmsi: targetMmsi, anchorName, radiusNm, source: 'cached' },
-      callsUsedSession: sessionCallsCount,
-      callsUsedTotal: meta.callsUsedTotal,
-      statusMessage: `Cached Nearby (anchor ${targetMmsi}, filter ≤${radiusNm} NM, 0 calls used).`,
+      statusMessage: 'Sync in progress — please wait.',
       error: null,
     };
   }
 
   syncInFlight = true;
-  const params = NEARBY_QUERY_PARAMS.buildParams(SHIPFINDER_CONFIG.apiKey, targetMmsi);
-  const url = `${SHIPFINDER_CONFIG.baseUrl}/${NEARBY_QUERY_PARAMS.endpoint}?${params.toString()}`;
+  const url = `${BACKEND_API_BASE}/api/shipfinder/nearby?force=${force ? 'true' : 'false'}`;
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 9000);
+  const timeoutId = setTimeout(() => controller.abort(), 14000);
 
   try {
-    sessionCallsCount += 1;
-    const nextTotal = meta.callsUsedTotal + 1;
-    const syncedAt = new Date().toISOString();
-    writeStoredMeta({
-      callsUsedTotal: nextTotal,
-      lastSyncedAt: syncedAt,
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mmsi: targetMmsi }),
+      signal: controller.signal,
     });
+    const body = (await response.json().catch(() => ({}))) as {
+      detail?: string;
+      source?: 'live' | 'cached';
+      latency_ms?: number;
+      last_synced?: string;
+      rows?: VesselsNearbyRecord[];
+      usage?: { vessel_position_used?: number };
+    };
 
-    const response = await fetch(url, { method: 'GET', signal: controller.signal });
     if (!response.ok) {
-      throw new Error(
-        response.status === 401 || response.status === 403
-          ? `Auth error (${response.status})`
-          : response.status === 429
-            ? 'Quota / rate limit reached (429)'
-            : `HTTP ${response.status}`
-      );
+      throw new Error(body.detail || `HTTP ${response.status}`);
     }
 
-    const payload = (await response.json()) as VesselsNearbyResponse | VesselsNearbyRecord[];
-    let rawRows: VesselsNearbyRecord[] = [];
-    if (Array.isArray(payload)) {
-      rawRows = payload;
-    } else {
-      const apiStatus = payload.status;
-      if (apiStatus !== undefined && apiStatus !== 0 && apiStatus !== 200) {
-        throw new Error(payload.msg || payload.message || `ShipFinder error status ${apiStatus}`);
-      }
-      if (apiStatus === 0 && !Array.isArray(payload.data)) {
-        throw new Error('ShipFinder VesselsNearby status 0 missing data array');
-      }
-      rawRows = Array.isArray(payload.data)
-        ? payload.data
-        : Array.isArray(payload.vessels)
-          ? payload.vessels
-          : [];
-    }
-
+    const rawRows = Array.isArray(body.rows) ? body.rows : [];
     if (rawRows.length === 0) {
       throw new Error(`No vessels returned within 10 NM of MMSI ${targetMmsi}`);
     }
+
+    const syncedAt = body.last_synced || new Date().toISOString();
+    const nextTotal = body.usage?.vessel_position_used ?? meta.callsUsedTotal;
+    notifyUsageUpdated(body.usage);
 
     // If the API returns the anchor vessel itself in data, prefer its live coordinates as Haversine center
     const anchorRow = rawRows.find((r) => cleanString(r.mmsi) === targetMmsi);
@@ -2050,6 +1934,7 @@ export async function syncVesselsNearbyOnce(
       (a, b) => a.distanceNm - b.distanceNm
     );
 
+    const liveSource: 'cached' | 'live' = body.source === 'cached' ? 'cached' : 'live';
     const nearbyMeta: NearbyMeta = {
       anchorMmsi: targetMmsi,
       anchorName,
@@ -2057,10 +1942,9 @@ export async function syncVesselsNearbyOnce(
       centerLon,
       radiusNm,
       lastSyncedAt: syncedAt,
-      source: 'live',
+      source: liveSource,
     };
 
-    // Preserve existing vessels and portInfo when saving merged nearby snapshot
     const updatedSnapshot: ShipFinderSnapshot = {
       ...fallbackInfo.snapshot,
       schemaVersion: 2,
@@ -2074,29 +1958,30 @@ export async function syncVesselsNearbyOnce(
     saveSnapshotToStorage(updatedSnapshot);
     void saveSnapshotToDevSeedFile(updatedSnapshot);
 
+    const latencyMs = typeof body.latency_ms === 'number' ? body.latency_ms : undefined;
     return {
       nearbyVessels,
       nearbyMeta,
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: nextTotal,
-      statusMessage: `Live Nearby (10 NM around ${targetMmsi}): ${nearbyVessels.length} vessels (1 call used)`,
+      latencyMs,
+      statusMessage: `Live Nearby fetched: ${nearbyVessels.length} vessels (${latencyMs ?? 0} ms, Unmetered)`,
       error: null,
     };
   } catch (err) {
     const message =
       err instanceof Error
         ? err.name === 'AbortError'
-          ? 'Request timed out (9s)'
+          ? 'Request timed out (14s)'
           : err.message
-        : 'Unknown network/CORS error';
-    console.warn(`[ShipFinder] VesselsNearby fell back to cached snapshot: ${message}`);
+        : 'Unknown network/backend error';
 
     return {
       nearbyVessels: fallbackNearby.filter((v) => v.distanceNm <= radiusNm),
       nearbyMeta: { ...fallbackMeta, anchorMmsi: targetMmsi, anchorName, radiusNm, source: 'cached' },
       callsUsedSession: sessionCallsCount,
       callsUsedTotal: readStoredMeta().callsUsedTotal,
-      statusMessage: `Fallback to Cached Nearby (${message})`,
+      statusMessage: `Scan Nearby Error: ${message}`,
       error: message,
     };
   } finally {

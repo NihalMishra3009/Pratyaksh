@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, Box, ChevronDown, CloudRain, GitCompare, Globe2, Moon, Plus, Ship, Sun } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { ShipFinderQuotaPopover } from './ShipFinderQuotaPopover';
 import {
   CATEGORY_COLORS,
   usePortStore,
@@ -12,6 +13,7 @@ import {
   WEATHER_MODE_ORDER,
   WEATHER_PRESETS,
 } from '../../simulation/weatherConfig';
+import { getStoredSession } from '../../utils/session';
 
 const CATEGORIES: CargoCategory[] = [
   'General Dry',
@@ -61,7 +63,12 @@ const LiveClock = React.memo(function LiveClock() {
   );
 });
 
-export const TopCommandBar = React.memo(function TopCommandBar() {
+export const TopCommandBar = React.memo(function TopCommandBar({
+  onReturnHome,
+}: {
+  onReturnHome?: () => void;
+}) {
+  const activeSession = getStoredSession();
   const {
     docks,
     blocks,
@@ -136,9 +143,18 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
   return (
     <header className="pointer-events-auto fixed top-2 right-3 left-3 z-50 flex h-[46px] items-center justify-between gap-2 rounded-xl border border-white/12 bg-slate-950/82 px-3 text-slate-100 shadow-2xl backdrop-blur-md">
       <div className="flex shrink-0 items-center gap-2">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/20 text-cyan-300 shadow-inner">
+        <button
+          type="button"
+          onClick={onReturnHome}
+          title={
+            activeSession
+              ? `Role: ${activeSession.role} (${activeSession.email}) · Return to Home`
+              : 'Return to Home'
+          }
+          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/20 text-cyan-300 shadow-inner transition hover:border-cyan-300/70 hover:bg-cyan-500/30"
+        >
           <Box className="h-4.5 w-4.5" />
-        </div>
+        </button>
         <div className="leading-tight">
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="text-sm font-extrabold tracking-wide text-white">PRATYAKSH</span>
@@ -212,6 +228,8 @@ export const TopCommandBar = React.memo(function TopCommandBar() {
 
           <LiveClock />
         </div>
+
+        <ShipFinderQuotaPopover />
 
         <button
           type="button"

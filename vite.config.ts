@@ -49,4 +49,9 @@ function shipfinderDevSeedPlugin(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), shipfinderDevSeedPlugin()],
+  server: {
+    watch: {
+      ignored: ['**/backend/**', '**/data/**', '**/*.json', '**/src/data/shipfinderSeed.json'],
+    },
+  },
 })

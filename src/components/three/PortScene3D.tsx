@@ -424,6 +424,16 @@ export function PortScene3D() {
         toneMappingExposure: 1.05,
         outputColorSpace: THREE.SRGBColorSpace,
       }}
+      onCreated={({ gl }) => {
+        const canvas = gl.domElement;
+        canvas.addEventListener('webglcontextlost', (event) => {
+          event.preventDefault();
+          console.warn('[PortScene3D] WebGL context lost — awaiting restoration.');
+        });
+        canvas.addEventListener('webglcontextrestored', () => {
+          console.info('[PortScene3D] WebGL context restored.');
+        });
+      }}
       onPointerMissed={() => setSelectedEntity(null)}
       className="h-full w-full"
     >
