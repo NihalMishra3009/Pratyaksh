@@ -10,6 +10,10 @@ export type OfficerRole =
   | 'TRANSPORT_OFFICER'
   | 'WH_OFFICER';
 
+function isDockOrManagerRole(role: OfficerRole): boolean {
+  return role === 'MANAGER' || role === 'DOCK_OFFICER';
+}
+
 export const ROLE_TO_SECTOR: Record<OfficerRole, SectorType> = {
   MANAGER: 'ALL_OPS',
   DOCK_OFFICER: 'DOCKS',
@@ -1327,7 +1331,13 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
   setIndiaMapOpen: (v) => set({ indiaMapOpen: v }),
   setShowDataAudit: (v) => set({ showDataAudit: v }),
   setShowPerfPill: (v) => set({ showPerfPill: v }),
-  setShowCompareModal: (v) => set({ showCompareModal: v }),
+  setShowCompareModal: (v) => {
+    if (!isDockOrManagerRole(get().userRole)) {
+      set({ showCompareModal: false });
+      return;
+    }
+    set({ showCompareModal: v });
+  },
   setMobilePanel: (panel) => set({ mobilePanel: panel }),
   toggleMobilePanel: (panel) =>
     set((s) => ({ mobilePanel: s.mobilePanel === panel ? 'none' : panel })),
@@ -1380,6 +1390,8 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   toggleWhatIf: (key) => {
     const s = get();
+    if (!isDockOrManagerRole(s.userRole)) return;
+    if (key === 'railPriority' && s.userRole !== 'MANAGER') return;
     const nextVal = !s.whatIf[key];
     const nextWhatIf = { ...s.whatIf, [key]: nextVal };
     const nextCranes = s.cranes.map((c) => {
@@ -1474,6 +1486,9 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   assignVesselToDock: (vesselId, dockId) => {
     const s = get();
+    if (!isDockOrManagerRole(s.userRole)) {
+      return { ok: false, message: 'Restricted to Manager and Dock Officer roles.' };
+    }
     const vessel = s.vessels.find((v) => v.id === vesselId);
     const dock = s.docks.find((d) => d.id === dockId);
     if (!vessel || !dock) return { ok: false, message: 'Invalid vessel or dock.' };
@@ -1554,6 +1569,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   departVessel: (vesselId) => {
     const s = get();
+    if (!isDockOrManagerRole(s.userRole)) return;
     const vessel = s.vessels.find((v) => v.id === vesselId);
     if (!vessel || !vessel.dockId) return;
     const dock = s.docks.find((d) => d.id === vessel.dockId);
@@ -1600,6 +1616,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   approveAiAllocation: () => {
     const s = get();
+    if (!isDockOrManagerRole(s.userRole)) return;
     const arriving = s.vessels.find((v) => v.status === 'ARRIVING');
     if (arriving) {
       const compatibleDock =
@@ -1656,6 +1673,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   spawnArrivingShip: (sizeClass, cargoCategory) => {
     const s = get();
+    if (!isDockOrManagerRole(s.userRole)) return;
     const id = `V-${s.vessels.length + 1}`;
     const num = 10 + s.vessels.length;
     const namesBig = ['MV ARABIAN STAR', 'MV MAERSK MUMBAI', 'MV MSC NHAVA', 'MV INDUS GIANT'];
@@ -2316,7 +2334,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   syncShipFinder: async () => {
     const current = get();
-    if (current.shipfinder.syncing) return;
+    if (!isDockOrManagerRole(current.userRole) || current.shipfinder.syncing) return;
 
     set((s) => ({
       shipfinder: {
@@ -2395,7 +2413,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   syncPortMetadata: async () => {
     const current = get();
-    if (current.shipfinder.syncing) return;
+    if (!isDockOrManagerRole(current.userRole) || current.shipfinder.syncing) return;
 
     set((s) => ({
       shipfinder: {
@@ -2479,7 +2497,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
     const trimmed = keywords.trim();
     if (!trimmed) return;
     const current = get();
-    if (current.searchStatus.syncing) return;
+    if (!isDockOrManagerRole(current.userRole) || current.searchStatus.syncing) return;
 
     set((s) => ({
       searchQuery: keywords,
@@ -2539,7 +2557,7 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
 
   syncVesselsNearby: async (radiusNm, targetMmsi) => {
     const current = get();
-    if (current.nearbyStatus.syncing) return;
+    if (!isDockOrManagerRole(current.userRole) || current.nearbyStatus.syncing) return;
     const effectiveRadius = radiusNm ?? current.nearbyRadiusNm;
     const selectedVesselId =
       current.selectedEntity?.kind === 'vessel' ? current.selectedEntity.id : null;

@@ -26,6 +26,7 @@ import {
 import { BAY_ANCHORS } from '../../../simulation/roadGraph';
 import { liveShipHandshake } from '../../../simulation/handshakeState';
 import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
+import { getRoadOrBridgeDeckY } from '../base/JnpaBaseMap';
 import { getSoftContactShadowTexture, NO_OP_RAYCAST } from '../sharedAssets';
 
 // Detailed Indian ITV Terminal Tractor (#317) + Articulated 40ft Skeletal Trailer (fifth-wheel hinge pivot)
@@ -138,6 +139,7 @@ const _trObj = new THREE.Object3D();
 const _wObj = new THREE.Object3D();
 const _p = new THREE.Vector3();
 const _targetQuat = new THREE.Quaternion();
+const _eulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
 const _trailerQuat = new THREE.Quaternion();
 const _hingeOffset = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
@@ -311,14 +313,27 @@ export function Step3FleetAndSplines() {
       const a = truckAgents[i];
       const badgeGrp = badgeMeshRefs.current[i];
 
-      _p.set(a.x, a.y, a.z);
       const targetYaw =
         a.whDockSubPhase !== 'NONE'
           ? a.yaw
           : Math.hypot(a.dirX, a.dirZ) > 0.001
             ? Math.atan2(a.dirX, a.dirZ)
             : a.yaw;
-      _targetQuat.setFromAxisAngle(_upAxis, targetYaw);
+      let renderY = a.y;
+      let targetPitch = 0;
+      if (a.whDockSubPhase === 'NONE') {
+        const dx = Math.sin(targetYaw);
+        const dz = Math.cos(targetYaw);
+        const eps = 1.0;
+        const yC = getRoadOrBridgeDeckY(a.x, a.z);
+        const yAhead = getRoadOrBridgeDeckY(a.x + dx * eps, a.z + dz * eps);
+        const yBehind = getRoadOrBridgeDeckY(a.x - dx * eps, a.z - dz * eps);
+        targetPitch = -Math.atan((yAhead - yBehind) / (2 * eps));
+        renderY = Math.max(yC, 0.5 * (yAhead + yBehind)) + 0.002;
+      }
+      _p.set(a.x, renderY, a.z);
+      _eulerScratch.set(targetPitch, targetYaw, 0, 'YXZ');
+      _targetQuat.setFromEuler(_eulerScratch);
       truckQuats[i].slerp(_targetQuat, Math.min(1, dt * 10.0));
 
       _tObj.position.copy(_p);
@@ -409,10 +424,11 @@ export function Step3FleetAndSplines() {
         wheelRimRef.current?.setMatrixAt(i * 3 + ax, _wObj.matrix);
       }
 
-      // Soft grounded contact shadow decal beneath truck + trailer
+      // Soft grounded contact shadow decal beneath truck + trailer (tilts cleanly along ramp slope)
       if (truckShadowRef.current) {
-        _trObj.position.set(a.x, a.y + 0.025, a.z);
-        _trObj.rotation.set(-Math.PI / 2, 0, targetYaw);
+        _trObj.position.set(a.x, renderY + 0.025, a.z);
+        _trObj.quaternion.copy(truckQuats[i]);
+        _trObj.rotateX(-Math.PI / 2);
         _trObj.scale.set(1.45, 3.85, 1);
         _trObj.updateMatrix();
         truckShadowRef.current.setMatrixAt(i, _trObj.matrix);

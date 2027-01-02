@@ -17,6 +17,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { usePortStore, type SectorType } from '../../store/usePortStore';
 import { usePortOpsStore } from '../../store/usePortOpsStore';
 import { getRoleViewConfig } from '../../config/roleViews';
+import { ShipFinderDockPanel } from './ShipFinderDockPanel';
 
 const SECTOR_TABS: { id: SectorType; label: string; shortTag: string }[] = [
   { id: 'ALL_OPS', label: 'ALL OPS (OVERVIEW)', shortTag: 'GM' },
@@ -47,6 +48,7 @@ export const RoleLeftPanel = React.memo(function RoleLeftPanel() {
 
   const {
     activeZone,
+    isGuest,
     drillDownZone,
     selectSector,
     berths,
@@ -70,6 +72,7 @@ export const RoleLeftPanel = React.memo(function RoleLeftPanel() {
   } = usePortOpsStore(
     useShallow((s) => ({
       activeZone: s.activeZone,
+      isGuest: s.isGuest,
       drillDownZone: s.drillDownZone,
       selectSector: s.selectSector,
       berths: s.berths,
@@ -310,6 +313,10 @@ export const RoleLeftPanel = React.memo(function RoleLeftPanel() {
               </div>
             </div>
           </div>
+
+          {(userRole === 'MANAGER' || userRole === 'DOCK_OFFICER') && (
+            <ShipFinderDockPanel userRole={userRole} isGuest={isGuest} />
+          )}
         </>
       )}
 
@@ -414,6 +421,10 @@ export const RoleLeftPanel = React.memo(function RoleLeftPanel() {
               ))}
             </div>
           </div>
+
+          {(userRole === 'MANAGER' || userRole === 'DOCK_OFFICER') && (
+            <ShipFinderDockPanel userRole={userRole} isGuest={isGuest} />
+          )}
         </>
       )}
 

@@ -7,6 +7,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { CAMERA_PRESETS, usePortStore } from '../../store/usePortStore';
 import { publishPerfSnapshot } from '../../utils/perfMonitor';
 import { JnpaWaterPlane } from './base/JnpaWaterPlane';
+import { JnpaSkyAndClouds } from './base/JnpaSkyAndClouds';
+import { getSunLightPosition, getWeatherVisualParams, SKY_TUNING } from './base/skyShaderUtils';
 import { JnpaBaseMap } from './base/JnpaBaseMap';
 import { AtmosphereAndWildlife3D } from './AtmosphereAndWildlife3D';
 import { WeatherEffects3D } from './WeatherEffects3D';
@@ -250,9 +252,14 @@ function WeatherAtmosphereController({
     const { nightMode, weatherMode } = usePortStore.getState();
     const preset = WEATHER_PRESETS[weatherMode];
 
-    const targetBg = nightMode ? preset.fogNightColor : preset.fogDayColor;
-    const targetFog = nightMode ? preset.fogNightColor : preset.fogDayColor;
-    const targetFogDensity = nightMode ? preset.fogDensityNight : preset.fogDensityDay;
+    const vp = getWeatherVisualParams(weatherMode, nightMode);
+    const targetBg = nightMode
+      ? preset.fogNightColor
+      : weatherMode === 'CLEAR_WINTER'
+        ? '#a8cbe0'
+        : preset.fogDayColor;
+    const targetFog = targetBg;
+    const targetFogDensity = vp.fogDensity;
 
     _bgColorTmp.set(targetBg);
     _fogColorTmp.set(targetFog);
@@ -267,7 +274,7 @@ function WeatherAtmosphereController({
 
     const dir = dirLightRef.current;
     if (dir) {
-      const targetIntensity = nightMode ? Math.max(0.55, preset.sunIntensity * 0.41) : preset.sunIntensity;
+      const targetIntensity = vp.sunIntensity;
       dir.intensity = THREE.MathUtils.damp(dir.intensity, targetIntensity, 2.4, dt);
       _sunColorTmp.set(nightMode ? '#8eb8f0' : preset.sunColor);
       dir.color.lerp(_sunColorTmp, 1 - Math.exp(-2.4 * dt));
@@ -366,6 +373,14 @@ export function PortScene3D() {
   const lowVisLights = nightMode || weatherPreset.lowVisibilityLights;
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const daySunLightPos = useMemo<[number, number, number]>(() => {
+    const v = getSunLightPosition(false);
+    return [v.x, v.y, v.z];
+  }, []);
+  const nightMoonLightPos = useMemo<[number, number, number]>(
+    () => [SKY_TUNING.nightMoonPos[0], SKY_TUNING.nightMoonPos[1], SKY_TUNING.nightMoonPos[2]],
+    []
+  );
 
   const isCompactGpu = useMemo(
     () =>
@@ -487,7 +502,7 @@ export function PortScene3D() {
         position: initialPose.position,
         fov: 42,
         near: 1.0,
-        far: 4500,
+        far: 10000,
       }}
       gl={{
         antialias: !isCompactGpu,
@@ -512,8 +527,14 @@ export function PortScene3D() {
       onPointerMissed={() => setSelectedEntity(null)}
       className="h-full w-full"
     >
-      <color attach="background" args={[nightMode ? '#102036' : '#bed6e6']} />
-      <fogExp2 attach="fog" args={[nightMode ? '#102036' : '#bed6e6', nightMode ? 0.00090 : 0.00068]} />
+      <color attach="background" args={[nightMode ? '#102036' : '#a8cbe0']} />
+      <fogExp2
+        attach="fog"
+        args={[
+          nightMode ? '#102036' : '#a8cbe0',
+          nightMode ? SKY_TUNING.fogDensityNight : SKY_TUNING.fogDensity,
+        ]}
+      />
       {/* One-shot procedural Sky-Synced IBL (bakes once on mode/weather change, zero per-frame GPU pass) */}
       <Environment
         key={`${nightMode ? 'n' : 'd'}-${weatherMode}`}
@@ -525,7 +546,7 @@ export function PortScene3D() {
           form="rect"
           intensity={nightMode ? 0.85 : 2.1}
           color={nightMode ? '#5278b5' : weatherPreset.sunColor}
-          position={nightMode ? [-95, 72, -105] : [140, 82, -85]}
+          position={nightMode ? nightMoonLightPos : daySunLightPos}
           scale={[140, 50, 1]}
           target={[0, 0, 0]}
         />
@@ -562,8 +583,8 @@ export function PortScene3D() {
       />
       <directionalLight
         ref={dirLightRef}
-        position={nightMode ? [-95, 72, -105] : [140, 82, -85]}
-        intensity={nightMode ? 1.15 : 2.8}
+        position={nightMode ? nightMoonLightPos : daySunLightPos}
+        intensity={nightMode ? 0.05 : 2.8}
         color={nightMode ? '#8eb8f0' : '#fff4de'}
         castShadow
         shadow-mapSize={isCompactGpu ? [512, 512] : [1024, 1024]}
@@ -590,7 +611,8 @@ export function PortScene3D() {
       <WeatherAtmosphereController hemiLightRef={hemiLightRef} dirLightRef={dirLightRef} />
       <CameraRig />
 
-      {/* Coastal Seabirds, Clouds, Starfield & Seasonal Weather FX */}
+      {/* Unified Procedural Atmospheric Sky, Sun/Moon & Drifting Clouds + Coastal Seabirds */}
+      <JnpaSkyAndClouds nightMode={nightMode} />
       <AtmosphereAndWildlife3D nightMode={nightMode} />
       <WeatherEffects3D />
 
@@ -646,10 +668,15 @@ export function PortScene3D() {
       <PortCallouts3D />
       <SelectedContainerHighlighter />
 
-      {/* Lightweight Selective Bloom ONLY for Night / Low-Visibility / Heavy Storm on desktop */}
-      {!isCompactGpu && (lowVisLights || weatherMode === 'SW_MONSOON' || weatherMode === 'CYCLONE_ALERT') && (
+      {/* Lightweight Selective Bloom for HDR Sun Disc Glow & Night/Low-Vis Highlights (terrain/water stay below threshold) */}
+      {!isCompactGpu && (
         <EffectComposer multisampling={0} enableNormalPass={false} frameBufferType={THREE.HalfFloatType}>
-          <Bloom mipmapBlur levels={3} luminanceThreshold={1.1} intensity={nightMode ? 0.58 : 0.35} />
+          <Bloom
+            mipmapBlur
+            levels={3}
+            luminanceThreshold={1.15}
+            intensity={weatherMode === 'CLEAR_WINTER' || nightMode ? 0.25 : 0.18}
+          />
         </EffectComposer>
       )}
     </Canvas>

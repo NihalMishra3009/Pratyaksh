@@ -12,6 +12,7 @@ import {
 import { WEATHER_PRESETS } from '../../../simulation/weatherConfig';
 import { buildMergedGeometry, type GeometryPart } from '../../../utils/geoHelpers';
 import { NO_OP_RAYCAST } from '../sharedAssets';
+import { getRoadOrBridgeDeckY } from '../base/JnpaBaseMap';
 import {
   getApi650TankBumpTexture,
   getApi650TankShellTexture,
@@ -949,14 +950,21 @@ export function Step2TankFarm() {
       }
     }
 
-    // 6. Road Tanker Lorries (TL-01..04) poses & strictly gated signal/headlight states
+    // 6. Road Tanker Lorries (TL-01..04) poses, slope-locked wheel height & tangent pitch + signal states
     const blinkPhase = Math.floor(state.clock.elapsedTime * 3.2) % 2 === 0;
+    const slopeEps = 0.9;
     for (let i = 0; i < tankFarmSim.tankers.length; i++) {
       const tl = tankFarmSim.tankers[i];
       const grp = tankerGroupRefs.current[i];
       if (grp) {
-        grp.position.set(tl.x, tl.y, tl.z);
-        grp.rotation.y = tl.yaw;
+        const yC = getRoadOrBridgeDeckY(tl.x, tl.z);
+        const yAhead = getRoadOrBridgeDeckY(tl.x + tl.dirX * slopeEps, tl.z + tl.dirZ * slopeEps);
+        const yBehind = getRoadOrBridgeDeckY(tl.x - tl.dirX * slopeEps, tl.z - tl.dirZ * slopeEps);
+        const pitch = -Math.atan((yAhead - yBehind) / (2 * slopeEps));
+        const wheelSeatY = Math.max(yC, 0.5 * (yAhead + yBehind));
+        grp.position.set(tl.x, wheelSeatY + 0.002, tl.z);
+        grp.rotation.order = 'YXZ';
+        grp.rotation.set(pitch, tl.yaw, 0);
       }
       const sRefs = tankerSignalRefs.current[i];
       if (sRefs.leftL) sRefs.leftL.visible = blinkPhase && (tl.signal.leftTurn || tl.signal.hazardBlink);

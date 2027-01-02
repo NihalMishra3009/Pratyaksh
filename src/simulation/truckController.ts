@@ -651,7 +651,7 @@ export function ensureTrucksInitialized() {
       reservedBayId: null,
       reservedSlotRef: null,
       assignedRouteId: `${startNode}→ART_18`,
-      laneOffset: 2.1,
+      laneOffset: i % 2 === 0 ? 1.55 : 2.95,
       activeRoute: initRoute,
       routeVersion: 1,
       s: 0,
@@ -976,6 +976,16 @@ const _probePose: RoutePose = {
   edgeWidth: 9.0,
 };
 
+const SPATIAL_CELL_SIZE = 12.0;
+const SPATIAL_BUCKETS = 1024;
+const MAX_SPATIAL_FLEET = 64;
+const _gridHeads = new Int16Array(SPATIAL_BUCKETS);
+const _gridNext = new Int16Array(MAX_SPATIAL_FLEET);
+
+function spatialHashCell(cx: number, cz: number): number {
+  return ((cx & 31) << 5) | (cz & 31);
+}
+
 let simClockSec = 0;
 let lastBmctGateReleaseSec = -10;
 
@@ -1003,11 +1013,19 @@ export function stepTruckFleet(
   const total = truckAgents.length;
   const congestionFactor = 1.0 - Math.max(0, Math.min(0.45, (yardCongestion - 25) * 0.008));
 
-  // Count trucks currently on BMCT island / causeway & ready BMCT STS cranes
+  // Populate zero-allocation spatial hash grid & count BMCT island trucks in one pass
+  _gridHeads.fill(-1);
   let bmctIslandTrucks = 0;
   let nearestBmctMouthDist = Infinity;
   for (let k = 0; k < total; k++) {
     const tk = truckAgents[k];
+    if (k < MAX_SPATIAL_FLEET) {
+      const cx = Math.floor(tk.x / SPATIAL_CELL_SIZE);
+      const cz = Math.floor(tk.z / SPATIAL_CELL_SIZE);
+      const h = spatialHashCell(cx, cz);
+      _gridNext[k] = _gridHeads[h];
+      _gridHeads[h] = k;
+    }
     if (isTruckOnBmctIsland(tk)) {
       bmctIslandTrucks++;
       if (tk.currentEdgeId === 'E_BR_BMCT_CAUSEWAY') {
@@ -1047,6 +1065,7 @@ export function stepTruckFleet(
       const stageYaw = doorZOff >= 0 ? -Math.PI * 0.22 : -Math.PI * 0.78;
 
       a.speed = 0;
+      a.y = 0.548;
       a.yielding = false;
       a.blockedSeconds = 0;
       a.whManeuverTimer += dt;
@@ -1602,46 +1621,73 @@ export function stepTruckFleet(
       }
     }
 
-    // Forward Radar & Intersection Right-of-Way (16m -> 8.0u start brake, 8.0m -> 4.0u full stop; loaded > empty)
+    // Spatial-Grid Forward Headway, Curve-Ahead Queueing & Intersection Right-of-Way (zero per-frame alloc)
     let radarFactor = forceStop ? 0 : 1;
+    let hasLeadBlocker = false;
+    let leadBlockerIdx = -1;
+    let hardBumperLock = false;
     a.yielding = false;
 
     if (!forceStop) {
-      const stopGap = 4.0 + extraBrakeHeadway;
+      const stopGap = 3.6 + extraBrakeHeadway;
       const slowBand = 8.0 + extraBrakeHeadway * 1.5;
-      for (let j = 0; j < total; j++) {
-        if (j === i) continue;
-        const other = truckAgents[j];
-        const dx = other.x - a.x;
-        const dz = other.z - a.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist >= slowBand + 0.4 || dist < 0.001) continue;
+      const myCx = Math.floor(a.x / SPATIAL_CELL_SIZE);
+      const myCz = Math.floor(a.z / SPATIAL_CELL_SIZE);
 
-        const fwdProj = dx * a.dirX + dz * a.dirZ;
-        const latDist = Math.abs(-a.dirZ * dx + a.dirX * dz);
-        const headingDot = a.dirX * other.dirX + a.dirZ * other.dirZ;
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          let j = _gridHeads[spatialHashCell(myCx + ox, myCz + oz)];
+          while (j !== -1) {
+            const other = truckAgents[j];
+            j = _gridNext[j];
+            if (other === a) continue;
+            if (Math.abs(other.y - a.y) > 1.8) continue;
 
-        // Same-lane cone (dot > 0.78, lateral < 1.7 -> 3.4m scaled, widened automatically in rain/fog)
-        if (fwdProj > 0.25 && latDist < 1.7 && headingDot > 0.78) {
-          if (fwdProj <= stopGap) {
-            radarFactor = 0;
-            a.yielding = true;
-            break;
-          } else if (fwdProj < slowBand) {
-            const brake = SMOOTH((fwdProj - stopGap) / (slowBand - stopGap));
-            if (brake < radarFactor) radarFactor = brake;
-          }
-        }
+            const dx = other.x - a.x;
+            const dz = other.z - a.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist >= slowBand + 0.6 || dist < 0.001) continue;
 
-        // Intersection & bridge-junction corner right-of-way: loaded > empty, HAZMAT/REEFER > general, tie-break lower index
-        if (dist < 5.8 && fwdProj > 0.2 && headingDot < 0.50 && headingDot > -0.68) {
-          const otherClosing = (a.x - other.x) * other.dirX + (a.z - other.z) * other.dirZ;
-          const aPrio = getRightOfWayPriority(Boolean(a.containerId), undefined, i);
-          const oPrio = getRightOfWayPriority(Boolean(other.containerId), undefined, j);
-          const otherHasRow = oPrio > aPrio || (oPrio === aPrio && other.speed > a.speed + 0.2);
-          if (otherClosing > 0.05 && !other.yielding && otherHasRow) {
-            radarFactor = Math.min(radarFactor, dist < 3.6 ? 0 : 0.18);
-            a.yielding = true;
+            const fwdProj = dx * a.dirX + dz * a.dirZ;
+            const latDist = Math.abs(-a.dirZ * dx + a.dirX * dz);
+            const headingDot = a.dirX * other.dirX + a.dirZ * other.dirZ;
+            const sameEdgeCurve =
+              a.currentEdgeId === other.currentEdgeId &&
+              fwdProj > 0.2 &&
+              headingDot > 0.22 &&
+              Math.abs(a.laneOffset - other.laneOffset) < 1.05;
+            const sameLane = (fwdProj > 0.2 && latDist < 1.55 && headingDot > 0.72) || sameEdgeCurve;
+
+            if (sameLane) {
+              if (fwdProj <= stopGap + 0.5) {
+                hasLeadBlocker = true;
+                leadBlockerIdx = other.index;
+              }
+              if (fwdProj <= stopGap || dist <= 2.75) {
+                radarFactor = 0;
+                a.yielding = true;
+                if (dist <= 2.75) hardBumperLock = true;
+              } else if (fwdProj < slowBand) {
+                const brake = SMOOTH((fwdProj - stopGap) / (slowBand - stopGap));
+                if (brake < radarFactor) radarFactor = brake;
+              }
+            } else if (dist < 6.2 && fwdProj > 0.15 && headingDot < 0.55 && headingDot > -0.68) {
+              const otherClosing = (a.x - other.x) * other.dirX + (a.z - other.z) * other.dirZ;
+              const aPrio = getRightOfWayPriority(Boolean(a.containerId), undefined, i);
+              const oPrio = getRightOfWayPriority(Boolean(other.containerId), undefined, other.index);
+              const speedTie =
+                Math.abs(other.speed - a.speed) > 0.35
+                  ? other.speed > a.speed
+                  : other.index < i;
+              const otherHasRow = oPrio > aPrio || (oPrio === aPrio && speedTie);
+              const bumperOverlapRisk = fwdProj > 0.2 && fwdProj < 3.1 && latDist < 1.6;
+              if ((otherClosing > 0.05 && !other.yielding && otherHasRow) || bumperOverlapRisk) {
+                const crossFactor = dist < 3.6 || bumperOverlapRisk ? 0 : 0.18;
+                if (crossFactor < radarFactor) radarFactor = crossFactor;
+                a.yielding = true;
+                if (bumperOverlapRisk) hardBumperLock = true;
+              }
+            }
           }
         }
       }
@@ -1650,9 +1696,11 @@ export function stepTruckFleet(
     const targetVel = desiredSpeed * radarFactor;
     const lerpAlpha = Math.min(1, dt * (targetVel < a.speed ? 5.2 : 3.2));
     a.speed = THREE.MathUtils.lerp(a.speed, targetVel, lerpAlpha);
-    if (forceStop && targetVel === 0 && a.speed < 0.05) a.speed = 0;
+    if ((forceStop || hardBumperLock) && targetVel === 0 && a.speed < 0.12) a.speed = 0;
 
-    let nextS = Math.min(a.activeRoute.totalLength, a.s + a.speed * dt);
+    let nextS = hardBumperLock
+      ? a.s
+      : Math.min(a.activeRoute.totalLength, a.s + a.speed * dt);
     sampleRoutePose(a.activeRoute, nextS, a.laneOffset, _probePose);
 
     // BMCT Causeway Bridge Admission Gate & Entry Stagger (prevents bridge congestion)
@@ -1688,10 +1736,10 @@ export function stepTruckFleet(
       sampleRoutePose(a.activeRoute, a.s, a.laneOffset, _probePose);
     }
 
-    // Deadlock Breaker (> 10s blocked in queue or intersection)
+    // Deadlock Breaker (> 7.5s blocked in queue or intersection; never pushes into a stopped truck directly ahead)
     if (!isNormalServiceStop && a.status !== 'QUEUED_BRIDGE_GATE' && a.speed < 0.15) {
       a.blockedSeconds += dt;
-      if (a.blockedSeconds > 10.0) {
+      if (a.blockedSeconds > 7.5) {
         a.blockedSeconds = 0;
         // Release any stale lock held by another distant or departed truck
         for (const lock of bayLocks.values()) {
@@ -1714,8 +1762,15 @@ export function stepTruckFleet(
         } else if (a.phase === 'QUEUED_AT_DEST') {
           a.phase = 'DRIVING_TO_DEST';
         }
-        nextS = Math.min(a.activeRoute.totalLength, a.s + 0.6);
-        sampleRoutePose(a.activeRoute, nextS, a.laneOffset, _probePose);
+        const canReleaseForward =
+          !hasLeadBlocker ||
+          (leadBlockerIdx >= 0 &&
+            truckAgents[leadBlockerIdx].blockedSeconds > 5.0 &&
+            i < leadBlockerIdx);
+        if (canReleaseForward && !obsHit) {
+          nextS = Math.min(a.activeRoute.totalLength, a.s + 0.55);
+          sampleRoutePose(a.activeRoute, nextS, a.laneOffset, _probePose);
+        }
       }
     } else if (a.status !== 'QUEUED_BRIDGE_GATE') {
       a.blockedSeconds = 0;
