@@ -1,6 +1,7 @@
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePortStore } from '../../store/usePortStore';
+import { usePortOpsStore } from '../../store/usePortOpsStore';
 import { registerCalloutDom } from '../three/PortCallouts3D';
 
 export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
@@ -9,13 +10,6 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
     mobilePanel,
     showCallouts,
     showLabels,
-    trains,
-    vessels,
-    blocks,
-    warehouses,
-    yardCongestion,
-    railLoadedWagons,
-    railTotalWagons,
     setSelectedEntity,
   } = usePortStore(
     useShallow((s) => ({
@@ -23,31 +17,43 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
       mobilePanel: s.mobilePanel,
       showCallouts: s.layers.callouts,
       showLabels: s.layers.labels,
-      trains: s.trains,
-      vessels: s.vessels,
-      blocks: s.blocks,
-      warehouses: s.warehouses,
-      yardCongestion: s.whatIf.yardCongestion,
-      railLoadedWagons: s.railLoadedWagons,
-      railTotalWagons: s.railTotalWagons,
       setSelectedEntity: s.setSelectedEntity,
     }))
   );
 
-  const yardTotal = blocks.reduce((acc, b) => acc + b.totalCapacity, 0);
-  const yardOccupiedRaw = blocks.reduce((acc, b) => acc + b.occupied, 0);
-  const congestionAdjust = Math.round(((yardCongestion - 25) / 100) * yardTotal * 0.45);
-  const yardOccupied = Math.max(40, Math.min(yardTotal, yardOccupiedRaw + congestionAdjust));
-  const yardFreePct = Math.round(((yardTotal - yardOccupied) / yardTotal) * 100);
+  const {
+    berths,
+    quayCranes,
+    yardBlocks,
+    yardTotalCapacityTeu,
+    warehouses,
+    railTracks,
+    northGateLanes,
+    southGateRatePerHr,
+  } = usePortOpsStore(
+    useShallow((s) => ({
+      berths: s.berths,
+      quayCranes: s.quayCranes,
+      yardBlocks: s.yardBlocks,
+      yardTotalCapacityTeu: s.yardTotalCapacityTeu,
+      warehouses: s.warehouses,
+      railTracks: s.railTracks,
+      northGateLanes: s.northGateLanes,
+      southGateRatePerHr: s.southGateRatePerHr,
+    }))
+  );
 
+  const yardUsed = yardBlocks.reduce((acc, b) => acc + b.usedTeu, 0);
+  const yardFreePct = Math.max(0, Math.round(((yardTotalCapacityTeu - yardUsed) / Math.max(1, yardTotalCapacityTeu)) * 100));
+  const railOccupiedCount = railTracks.filter((t) => t.occupied).length;
   const hidden = fullView || mobilePanel !== 'none' || (!showCallouts && !showLabels);
-  const v1 = vessels.find((v) => v.dockId === 'DOCK-01');
-  const v2 = vessels.find((v) => v.dockId === 'DOCK-02');
-  const wh1 = warehouses.find((w) => w.id === 'WH-01')!;
-  const wh2 = warehouses.find((w) => w.id === 'WH-02')!;
 
-  const wh1FreePct = Math.round(((wh1.totalCapacity - wh1.occupied) / wh1.totalCapacity) * 100);
-  const wh2FreePct = Math.round(((wh2.totalCapacity - wh2.occupied) / wh2.totalCapacity) * 100);
+  const b1 = berths[0];
+  const b2 = berths[1];
+  const b3 = berths[2];
+  const b4 = berths[3];
+
+  const whColors = ['bg-sky-400', 'bg-violet-400', 'bg-blue-400', 'bg-amber-400', 'bg-teal-400'];
 
   return (
     <div
@@ -55,17 +61,17 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         hidden ? 'opacity-0' : 'opacity-100'
       }`}
     >
-      {/* 4 Multi-Track Train Telemetry Badges (Toggleable via Labels) */}
-      {trains.map((tr) => {
-        const free = tr.totalWagons - tr.loadedCount;
+      {/* Multi-Track Train Telemetry Badges */}
+      {railTracks.slice(0, 4).map((tr) => {
+        const free = Math.max(0, tr.capacityTeu - tr.loadedTeu);
         const dotColor =
-          tr.status === 'DEPARTING'
+          tr.status === 'Ready for Departure'
             ? 'bg-emerald-500'
-            : tr.status === 'NEAR FULL'
-              ? 'bg-amber-400'
-              : tr.status === 'ARRIVING'
-                ? 'bg-cyan-400'
-                : 'bg-sky-500';
+            : tr.status === 'Loading'
+              ? 'bg-sky-500'
+              : tr.status === 'Arrived Inbound'
+                ? 'bg-amber-400'
+                : 'bg-cyan-400';
         return (
           <button
             key={tr.id}
@@ -78,34 +84,47 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
             <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${dotColor}`} />
             {tr.id} ·{' '}
             <span className="font-mono-tech">
-              {tr.loadedCount}/{tr.totalWagons} TEU · {free} FREE
+              {tr.loadedTeu}/{tr.capacityTeu} TEU · {free} FREE
             </span>
           </button>
         );
       })}
 
-      <button
-        type="button"
-        ref={(el) => registerCalloutDom('dock01', el)}
-        onClick={() => setSelectedEntity({ kind: 'dock', id: 'DOCK-01' })}
-        style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
-      >
-        <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
-        DOCK-01 · {v1 ? `${Math.round(v1.unloadedPct)}%` : 'FREE'}
-      </button>
+      {/* Berths 01–04 */}
+      {[
+        { refId: 'dock01', dockId: 'DOCK-01', berth: b1, dot: 'bg-emerald-500' },
+        { refId: 'dock02', dockId: 'DOCK-02', berth: b2, dot: 'bg-sky-500' },
+        { refId: 'dock03', dockId: 'DOCK-03', berth: b3, dot: 'bg-amber-500' },
+        { refId: 'dock04', dockId: 'DOCK-04', berth: b4, dot: 'bg-cyan-500' },
+      ].map(({ refId, dockId, berth, dot }) => (
+        <button
+          key={refId}
+          type="button"
+          ref={(el) => registerCalloutDom(refId, el)}
+          onClick={() => setSelectedEntity({ kind: 'dock', id: dockId })}
+          style={{ opacity: 0, willChange: 'transform, opacity' }}
+          className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
+        >
+          <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${dot}`} />
+          {berth.label.toUpperCase()} - {berth.vesselName ? `${berth.vesselName} (${berth.progressPct}%)` : '0%'}
+        </button>
+      ))}
 
-      <button
-        type="button"
-        ref={(el) => registerCalloutDom('dock02', el)}
-        onClick={() => setSelectedEntity({ kind: 'dock', id: 'DOCK-02' })}
-        style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
-      >
-        <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-sky-500" />
-        DOCK-02 · {v2 ? `${Math.round(v2.unloadedPct)}%` : 'FREE'}
-      </button>
+      {/* Quay Cranes QC-01..QC-03 */}
+      {quayCranes.slice(0, 3).map((qc) => (
+        <button
+          key={qc.id}
+          type="button"
+          ref={(el) => registerCalloutDom(qc.id.toLowerCase().replace('-', ''), el)}
+          style={{ opacity: 0, willChange: 'transform, opacity' }}
+          className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-cyan-400/50 bg-slate-950/90 px-2 py-0.5 text-[10px] font-bold text-cyan-200 shadow-lg"
+        >
+          <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-cyan-400" />
+          {qc.id} - {qc.utilizationPct}%
+        </button>
+      ))}
 
+      {/* Open Yard & Blocks A-D */}
       <button
         type="button"
         ref={(el) => registerCalloutDom('openYard', el)}
@@ -117,28 +136,41 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         OPEN YARD · <span className="font-mono-tech font-bold">{yardFreePct}% FREE</span>
       </button>
 
-      <button
-        type="button"
-        ref={(el) => registerCalloutDom('wh01', el)}
-        onClick={() => setSelectedEntity({ kind: 'warehouse', id: 'WH-01' })}
-        style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
-      >
-        <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-sky-400" />
-        WH-01 · <span className="font-mono-tech font-bold">{wh1FreePct}% FREE</span>
-      </button>
+      {[
+        { refId: 'blockA', block: yardBlocks[0], dot: 'bg-rose-500' },
+        { refId: 'blockB', block: yardBlocks[1], dot: 'bg-emerald-500' },
+        { refId: 'blockC', block: yardBlocks[2], dot: 'bg-sky-500' },
+        { refId: 'blockD', block: yardBlocks[3], dot: 'bg-amber-500' },
+      ].map(({ refId, block, dot }) => (
+        <button
+          key={refId}
+          type="button"
+          ref={(el) => registerCalloutDom(refId, el)}
+          onClick={() => setSelectedEntity({ kind: 'block', id: block.id })}
+          style={{ opacity: 0, willChange: 'transform, opacity' }}
+          className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
+        >
+          <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${dot}`} />
+          {block.name.split(' ')[0]} {block.name.split(' ')[1]} · {block.utilizationPct}%
+        </button>
+      ))}
 
-      <button
-        type="button"
-        ref={(el) => registerCalloutDom('wh02', el)}
-        onClick={() => setSelectedEntity({ kind: 'warehouse', id: 'WH-02' })}
-        style={{ opacity: 0, willChange: 'transform, opacity' }}
-        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
-      >
-        <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-violet-400" />
-        WH-02 · <span className="font-mono-tech font-bold">{wh2FreePct}% FREE</span>
-      </button>
+      {/* Unique WH-01 to WH-05 Pins */}
+      {warehouses.map((wh, idx) => (
+        <button
+          key={wh.id}
+          type="button"
+          ref={(el) => registerCalloutDom(wh.id.toLowerCase().replace('-', ''), el)}
+          onClick={() => setSelectedEntity({ kind: 'warehouse', id: wh.id })}
+          style={{ opacity: 0, willChange: 'transform, opacity' }}
+          className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
+        >
+          <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${whColors[idx] ?? 'bg-sky-400'}`} />
+          {wh.id} · <span className="font-mono-tech font-bold">{wh.utilizationPct}% USED</span>
+        </button>
+      ))}
 
+      {/* Rail & Gate Pins */}
       <button
         type="button"
         ref={(el) => registerCalloutDom('rail', el)}
@@ -147,7 +179,27 @@ export const PortCalloutsOverlay = React.memo(function PortCalloutsOverlay() {
         className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg hover:bg-white"
       >
         <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
-        RAIL · <span className="font-mono-tech font-bold">{railLoadedWagons}/{railTotalWagons}</span>
+        ICD RAIL · <span className="font-mono-tech font-bold">{railOccupiedCount}/5 TRACKS</span>
+      </button>
+
+      <button
+        type="button"
+        ref={(el) => registerCalloutDom('gateNorth', el)}
+        style={{ opacity: 0, willChange: 'transform, opacity' }}
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg"
+      >
+        <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-amber-500" />
+        NORTH GATE · {northGateLanes.reduce((a, l) => a + l.ratePerHr, 0)}/hr
+      </button>
+
+      <button
+        type="button"
+        ref={(el) => registerCalloutDom('gateSouth', el)}
+        style={{ opacity: 0, willChange: 'transform, opacity' }}
+        className="absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/70 bg-white/92 px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-lg"
+      >
+        <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />
+        SOUTH GATE · {southGateRatePerHr}/hr
       </button>
     </div>
   );

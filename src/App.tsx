@@ -79,7 +79,7 @@ export function App() {
 
   const handleSignOut = useCallback(() => {
     clearSession();
-    navigate('/');
+    navigate('/sign-in');
   }, [navigate]);
 
   return (

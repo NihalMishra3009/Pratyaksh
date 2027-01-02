@@ -1,6 +1,22 @@
 import { create } from 'zustand';
 import type { ContainerBrand } from '../utils/pbrTextures';
 import type { GisAuditSummary } from '../utils/gisProjection';
+
+export type SectorType = 'ALL_OPS' | 'DOCKS' | 'YARD' | 'TRANSPORT' | 'WAREHOUSE';
+export type OfficerRole =
+  | 'MANAGER'
+  | 'DOCK_OFFICER'
+  | 'YARD_OFFICER'
+  | 'TRANSPORT_OFFICER'
+  | 'WH_OFFICER';
+
+export const ROLE_TO_SECTOR: Record<OfficerRole, SectorType> = {
+  MANAGER: 'ALL_OPS',
+  DOCK_OFFICER: 'DOCKS',
+  YARD_OFFICER: 'YARD',
+  TRANSPORT_OFFICER: 'TRANSPORT',
+  WH_OFFICER: 'WAREHOUSE',
+};
 import {
   filterVesselsOffline,
   loadInitialShipFinderSnapshot,
@@ -54,7 +70,8 @@ export type CameraPresetId =
   | 'front'
   | 'back'
   | 'left'
-  | 'right';
+  | 'right'
+  | 'dock_berth_focus';
 
 export interface CameraPose {
   position: [number, number, number];
@@ -77,6 +94,10 @@ export const CAMERA_PRESETS: Record<CameraPresetId, { label: string; pose: Camer
   docks: {
     label: 'Berth Close-Up',
     pose: { position: [-4, 21, -34], target: [-30, 2.8, -50] },
+  },
+  dock_berth_focus: {
+    label: 'Dock Focus',
+    pose: { position: [-110.0, 52.0, 160.0], target: [30.0, 4.0, -25.0] },
   },
   yard: {
     label: 'Open Yard',
@@ -904,6 +925,8 @@ export function getRouteTargetForCategory(
 }
 
 export interface PortStoreState {
+  activeSector: SectorType;
+  userRole: OfficerRole;
   cameraPreset: CameraPresetId;
   customCameraPose: CameraPose | null;
   cameraRequestNonce: number;
@@ -1000,6 +1023,8 @@ export interface PortStoreState {
     error: string | null;
   };
 
+  setActiveSector: (s: SectorType) => void;
+  setUserRole: (r: OfficerRole) => void;
   setCameraPreset: (preset: CameraPresetId) => void;
   flyToPose: (pose: CameraPose) => void;
   setFullView: (v: boolean) => void;
@@ -1068,6 +1093,8 @@ const initialNearbyAndCache = resolveInitialNearbyAndCache();
 let lastLedgerSnapshotSync = -1;
 
 export const usePortStore = create<PortStoreState>((set, get) => ({
+  activeSector: 'ALL_OPS',
+  userRole: 'MANAGER',
   cameraPreset: 'free',
   customCameraPose: null,
   cameraRequestNonce: 0,
@@ -1257,6 +1284,19 @@ export const usePortStore = create<PortStoreState>((set, get) => ({
       message: `GOES AI ready: Assign ${normalizedInitial.vessels.find((v) => v.status === 'ARRIVING')?.name ?? 'arriving vessel'} to GTI Deep Berth (DOCK-03) + WH-02.`,
     },
   ],
+
+  setActiveSector: (sector) => {
+    const role = get().userRole;
+    const targetSector = role === 'MANAGER' ? sector : ROLE_TO_SECTOR[role];
+    set({ activeSector: targetSector });
+  },
+
+  setUserRole: (role) => {
+    set({
+      userRole: role,
+      activeSector: ROLE_TO_SECTOR[role],
+    });
+  },
 
   setCameraPreset: (preset) =>
     set((s) => ({

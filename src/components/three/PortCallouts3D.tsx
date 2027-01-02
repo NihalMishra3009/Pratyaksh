@@ -2,21 +2,57 @@ import { useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { usePortStore } from '../../store/usePortStore';
+import { usePortOpsStore } from '../../store/usePortOpsStore';
+import { getRoleViewConfig } from '../../config/roleViews';
 import { liveTrainLocos } from './step3/step3Sync';
 
 export interface CalloutAnchor {
-  id: 'dock01' | 'dock02' | 'openYard' | 'wh01' | 'wh02' | 'rail';
+  id:
+    | 'dock01'
+    | 'dock02'
+    | 'dock03'
+    | 'dock04'
+    | 'qc01'
+    | 'qc02'
+    | 'qc03'
+    | 'openYard'
+    | 'blockA'
+    | 'blockB'
+    | 'blockC'
+    | 'blockD'
+    | 'wh01'
+    | 'wh02'
+    | 'wh03'
+    | 'wh04'
+    | 'wh05'
+    | 'rail'
+    | 'gateNorth'
+    | 'gateSouth';
   worldPos: [number, number, number];
   maxDist: number;
 }
 
 export const CALLOUT_ANCHORS: CalloutAnchor[] = [
-  { id: 'dock01', worldPos: [-14, 7.5, -74], maxDist: 420 },
-  { id: 'dock02', worldPos: [-68, 7.5, 8], maxDist: 420 },
-  { id: 'openYard', worldPos: [-2, 5.5, 18], maxDist: 420 },
-  { id: 'wh01', worldPos: [48, 5.0, 42], maxDist: 380 },
-  { id: 'wh02', worldPos: [48, 5.0, 14], maxDist: 360 },
-  { id: 'rail', worldPos: [64, 5.5, 38], maxDist: 420 },
+  { id: 'dock01', worldPos: [-14, 7.5, -74], maxDist: 680 },
+  { id: 'dock02', worldPos: [-68, 7.5, 8], maxDist: 680 },
+  { id: 'dock03', worldPos: [-42, 7.5, -36], maxDist: 680 },
+  { id: 'dock04', worldPos: [-26, 7.5, -56], maxDist: 680 },
+  { id: 'qc01', worldPos: [-18, 12.5, -70], maxDist: 680 },
+  { id: 'qc02', worldPos: [-30, 12.5, -50], maxDist: 680 },
+  { id: 'qc03', worldPos: [-48, 12.5, -26], maxDist: 680 },
+  { id: 'openYard', worldPos: [-2, 6.2, 18], maxDist: 420 },
+  { id: 'blockA', worldPos: [-4, 5.4, -18], maxDist: 380 },
+  { id: 'blockB', worldPos: [14, 5.4, -14], maxDist: 380 },
+  { id: 'blockC', worldPos: [-2, 5.4, 8], maxDist: 380 },
+  { id: 'blockD', worldPos: [16, 5.4, 22], maxDist: 380 },
+  { id: 'wh01', worldPos: [52, 6.2, -60], maxDist: 420 },
+  { id: 'wh02', worldPos: [52, 6.2, -32], maxDist: 420 },
+  { id: 'wh03', worldPos: [52, 6.2, -4], maxDist: 420 },
+  { id: 'wh04', worldPos: [52, 6.2, 24], maxDist: 420 },
+  { id: 'wh05', worldPos: [52, 6.2, 52], maxDist: 420 },
+  { id: 'rail', worldPos: [68, 6.0, 22], maxDist: 420 },
+  { id: 'gateNorth', worldPos: [44, 6.0, 82], maxDist: 420 },
+  { id: 'gateSouth', worldPos: [66, 6.0, 92], maxDist: 420 },
 ];
 
 const domRefs: Record<string, HTMLElement | null> = {};
@@ -27,8 +63,8 @@ export function registerCalloutDom(id: string, el: HTMLElement | null) {
 
 const _vec = new THREE.Vector3();
 const _anchorVec = new THREE.Vector3();
-const _placedX = new Float32Array(12);
-const _placedY = new Float32Array(12);
+const _placedX = new Float32Array(28);
+const _placedY = new Float32Array(28);
 const TRAIN_IDS = ['TRAIN-01', 'TRAIN-02', 'TRAIN-03', 'TRAIN-04', 'TRAIN-05'] as const;
 
 export function PortCallouts3D() {
@@ -43,22 +79,24 @@ export function PortCallouts3D() {
     const maxX = isDesktop
       ? Math.max(minX + 120, size.width - 315)
       : Math.max(minX + 60, size.width - 135);
-    const minY = isDesktop ? 128 : 112;
+    const minY = isDesktop ? 105 : 95;
     const maxY = isDesktop
       ? Math.max(minY + 120, size.height - 108)
       : Math.max(minY + 80, size.height - 82);
     const badgeW = 148;
     const badgeH = 28;
     const showLabels = usePortStore.getState().layers.labels;
+    const activeZone = usePortOpsStore.getState().activeZone;
+    const visibleSet = new Set(getRoleViewConfig(activeZone).visiblePins);
 
-    // 1. Live Multi-Track Train Telemetry Badges (toggleable via `Labels`, zero-lag translate3d)
+    // 1. Live Multi-Track Train Telemetry Badges
     for (let ti = 0; ti < TRAIN_IDS.length; ti++) {
       const tid = TRAIN_IDS[ti];
       const el = domRefs[tid];
       if (!el) continue;
 
       const pose = liveTrainLocos.get(tid);
-      if (!showLabels || !pose) {
+      if (!showLabels || !pose || !visibleSet.has(tid)) {
         el.style.opacity = '0';
         el.style.pointerEvents = 'none';
         continue;
@@ -113,6 +151,12 @@ export function PortCallouts3D() {
       const anchor = anchors[i];
       const el = domRefs[anchor.id];
       if (!el) continue;
+
+      if (!visibleSet.has(anchor.id)) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
 
       _anchorVec.set(anchor.worldPos[0], anchor.worldPos[1], anchor.worldPos[2]);
       if (camera.position.distanceTo(_anchorVec) > anchor.maxDist) {

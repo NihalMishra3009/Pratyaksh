@@ -5,9 +5,13 @@ export type PratyakshRole = RoleKey | 'guest';
 export interface PratyakshSession {
   role: PratyakshRole;
   roleTitle: string;
-  zone: string;
+  badge: string;
+  officerName: string;
+  officialId: string;
   operatorId: string;
   email: string;
+  zone: string;
+  isGuest: boolean;
   loggedInAt: string;
   mode?: 'operator' | 'guest';
   signedInAt?: string;
@@ -23,10 +27,14 @@ export function createGuestSession(): PratyakshSession {
   const now = new Date().toISOString();
   return {
     role: 'guest',
-    roleTitle: 'Judge / Guest',
-    zone: 'Full Port Command',
+    roleTitle: 'Port General Manager',
+    badge: 'GUEST PREVIEW',
+    officerName: 'Judge / Guest Observer',
+    officialId: 'GUEST-PREVIEW',
     operatorId: 'GUEST',
     email: 'judge.guest@jnpa.gov.in',
+    zone: 'Full Port Command',
+    isGuest: true,
     loggedInAt: now,
     mode: 'guest',
     signedInAt: now,
@@ -38,7 +46,14 @@ export function getStoredSession(): PratyakshSession | null {
     const raw = window.sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PratyakshSession>;
-    if (!parsed.role || !parsed.roleTitle || !parsed.email || !parsed.operatorId) {
+    if (
+      !parsed.role ||
+      !parsed.roleTitle ||
+      !parsed.email ||
+      !parsed.operatorId ||
+      !parsed.officerName ||
+      !parsed.officialId
+    ) {
       return null;
     }
     return parsed as PratyakshSession;

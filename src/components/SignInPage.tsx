@@ -40,7 +40,7 @@ export const SignInPage: React.FC<SignInPageProps> = ({
   }, [accessModalOpen]);
 
   const activeRole = getRoleDefinition(selectedRoleKey);
-  const rolePlaceholder = `${activeRole.id} or ${activeRole.email}`;
+  const rolePlaceholder = `${activeRole.id} / ${activeRole.officialId} or ${activeRole.email}`;
 
   const handleSelectRole = (key: RoleKey) => {
     setSelectedRoleKey(key);
@@ -60,9 +60,13 @@ export const SignInPage: React.FC<SignInPageProps> = ({
     onCompleteSignIn({
       role: result.role.key,
       roleTitle: result.role.title,
-      zone: result.role.zone,
+      badge: result.role.badge,
+      officerName: result.role.officerName,
+      officialId: result.role.officialId,
       operatorId: result.role.id,
       email: result.role.email,
+      zone: result.role.zone,
+      isGuest: false,
       loggedInAt: now,
       mode: 'operator',
       signedInAt: now,
@@ -140,7 +144,7 @@ export const SignInPage: React.FC<SignInPageProps> = ({
                     }`}
                   >
                     {active && <span className="h-1.5 w-1.5 rounded-full bg-[#F25A1C] shrink-0" />}
-                    <span className="truncate">{role.tabLabel}</span>
+                    <span className="truncate">{role.title}</span>
                   </button>
                 );
               })}

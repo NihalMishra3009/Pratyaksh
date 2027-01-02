@@ -10,7 +10,7 @@ from groq import Groq
 
 from pydantic import BaseModel, Field
 
-from schemas import CopilotRequest, PortState
+from schemas import BriefRequest, CopilotRequest, PortState
 from shipfinder_service import (
     ensure_data_files,
     get_shipfinder_status,
@@ -43,12 +43,14 @@ groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 # Kept static and first in every call so Groq prompt caching kicks in.
 SYSTEM_PROMPT = (
     "You are Pratyaksh, an autonomous AI Port Operations voice agent managing "
-    "the JNPA 3D digital twin. For ANY command that changes port controls, call "
+    "the JNPA 3D digital twin. Strictly scope every answer and action to the "
+    "operator's authorized activeSector and scopedSnapshot telemetry. "
+    "If activeSector is NOT 'ALL_OPS' and the operator asks about another "
+    "sector (for example, a Warehouse officer asking about Dock berths or Rail "
+    "rakes), refuse politely, make zero tool calls, and state their authorized "
+    "sector scope. For ANY in-scope command that changes port controls, call "
     "apply_port_commands ONCE and include EVERY requested action inside the "
-    "actions array — never stop after the first action. "
-    "Example: if the operator says 'Unlock STS-04, clear the surge, switch to "
-    "balanced mode, and dispatch TRAIN-02', put all 4 actions in the actions "
-    "array in one call. For status-only questions, reply briefly with no tool "
+    "actions array. For status-only questions, reply briefly with no tool "
     "call or an empty actions array. Reply in 1 to 2 short, plain spoken "
     "sentences with no markdown, bullets, or emojis."
 )
@@ -274,9 +276,43 @@ def _keyword_fallback(prompt: str, state: PortState) -> dict[str, Any]:
     }
 
 
-def _run_copilot(prompt: str, state: PortState) -> dict[str, Any]:
+ROLE_SECTOR_MAP = {
+    "MANAGER": "ALL_OPS",
+    "DOCK_OFFICER": "DOCKS",
+    "YARD_OFFICER": "YARD",
+    "TRANSPORT_OFFICER": "TRANSPORT",
+    "WH_OFFICER": "WAREHOUSE",
+}
+
+
+def resolve_scoped_sector(role: str, requested_sector: str | None) -> str:
+    norm_role = (role or "MANAGER").upper().strip()
+    if norm_role == "MANAGER":
+        return (requested_sector or "ALL_OPS").upper().strip()
+    return ROLE_SECTOR_MAP.get(norm_role, "ALL_OPS")
+
+
+def _run_copilot(
+    prompt: str,
+    state: PortState,
+    mode: str = "COMMAND",
+    role_override: str | None = None,
+    sector_override: str | None = None,
+    snapshot_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    effective_role = (role_override or state.role or "MANAGER").upper().strip()
+    scoped_sector = resolve_scoped_sector(effective_role, sector_override or state.activeSector)
+    scoped_data = snapshot_override if snapshot_override else (state.scopedSnapshot or state.model_dump())
+
     if not groq_client:
         return _keyword_fallback(prompt, state)
+
+    brief_instruction = (
+        "MODE: BRIEF_ONLY. Deliver a concise 1-2 sentence operational briefing strictly for "
+        f"{scoped_sector}. Never mention, compare, or summarize any other sector, and make ZERO tool calls."
+        if mode == "BRIEF_ONLY"
+        else f"MODE: COMMAND. Answer ONLY using {scoped_sector} telemetry; refuse out-of-scope sector queries."
+    )
 
     try:
         completion = groq_client.chat.completions.create(
@@ -286,13 +322,15 @@ def _run_copilot(prompt: str, state: PortState) -> dict[str, Any]:
                 {
                     "role": "user",
                     "content": (
-                        f"Current port state JSON: {json.dumps(state.model_dump())}\n"
+                        f"{brief_instruction}\n"
+                        f"Authorized role: {effective_role} | scopedSector: {scoped_sector}\n"
+                        f"Scoped telemetry JSON: {json.dumps(scoped_data)}\n"
                         f"Operator command: {prompt}"
                     ),
                 },
             ],
-            tools=TOOLS,
-            tool_choice="auto",
+            tools=[] if mode == "BRIEF_ONLY" else TOOLS,
+            tool_choice="none" if mode == "BRIEF_ONLY" else "auto",
             reasoning_effort="low",
             temperature=0.2,
         )
@@ -378,7 +416,27 @@ def state_check(state: PortState):
 
 @app.post("/api/copilot")
 def copilot(req: CopilotRequest):
-    return _run_copilot(req.prompt, req.port_state)
+    return _run_copilot(
+        req.prompt,
+        req.port_state,
+        mode=req.mode,
+        role_override=req.role,
+        sector_override=req.sector,
+        snapshot_override=req.snapshot,
+    )
+
+
+@app.post("/api/brief")
+def sector_brief(req: BriefRequest):
+    state = req.port_state or PortState()
+    return _run_copilot(
+        f"Deliver concise {resolve_scoped_sector(req.role, req.sector)} operational briefing.",
+        state,
+        mode="BRIEF_ONLY",
+        role_override=req.role,
+        sector_override=req.sector,
+        snapshot_override=req.snapshot,
+    )
 
 
 @app.post("/api/voice-command")
