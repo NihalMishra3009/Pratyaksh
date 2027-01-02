@@ -511,8 +511,8 @@ export const ROAD_EDGES: RoadEdge[] = [
   { id: 'E_SVC_12', from: 'SVC_71', to: 'SVC_96', width: SVC_W, kind: 'SERVICE_CONCRETE', bidirectional: true, curveRadius: 5.5 },
 
   // ROB Overpass (Z=66.5) -> Smooth Wide-Radius Corner Curve -> Zone 3 Tank Farm Perimeter Highway
-  { id: 'E_ROB_CONN', from: 'SVC_66', to: 'ROB_WEST', width: 4.2, kind: 'BRIDGE', bidirectional: true, curveRadius: 4.5 },
-  { id: 'E_ROB_SPAN', from: 'ROB_WEST', to: 'ROB_EAST', width: 4.2, kind: 'BRIDGE', bidirectional: true, curveRadius: 5.5 },
+  { id: 'E_ROB_CONN', from: 'SVC_66', to: 'ROB_WEST', width: 3.8, kind: 'BRIDGE', bidirectional: true, curveRadius: 4.5 },
+  { id: 'E_ROB_SPAN', from: 'ROB_WEST', to: 'ROB_EAST', width: 3.8, kind: 'BRIDGE', bidirectional: true, curveRadius: 5.5 },
   { id: 'E_ROB_CURVE_A', from: 'ROB_EAST', to: 'ROB_CORNER', width: 5.6, kind: 'EAST_ACCESS', bidirectional: true, hasCurbs: true, curveRadius: 9.5 },
   { id: 'E_EAST_1', from: 'ROB_CORNER', to: 'EAST_CORR_MID', width: 5.6, kind: 'EAST_ACCESS', bidirectional: true, hasCurbs: true, curveRadius: 9.5 },
   { id: 'E_EAST_2', from: 'EAST_CORR_MID', to: 'EAST_CORR_S', width: 5.6, kind: 'EAST_ACCESS', bidirectional: true, hasCurbs: true, curveRadius: 7.5 },
@@ -1358,9 +1358,32 @@ export function sampleRoutePose(
   const edgeW = route.edgeWidths[edgeIdx] ?? ART_W;
   const edgeId = route.edgeIds[edgeIdx] ?? 'E_ART_1';
 
-  // Exact carriageway curb clamp per edge width
-  const maxLaneOffset = Math.max(0.12, edgeW * 0.5 - TRUCK_HALF_WIDTH - ROAD_CURB_MARGIN);
-  const effOffset = Math.max(-maxLaneOffset, Math.min(maxLaneOffset, laneOffset));
+  // Smooth lateral lane-offset clamping across width transitions (±3.0m window, zero allocation)
+  const localMax = Math.max(0.12, edgeW * 0.5 - TRUCK_HALF_WIDTH - ROAD_CURB_MARGIN);
+  let clampedSum = Math.max(-localMax, Math.min(localMax, laneOffset)) * 2.0;
+  let weightSum = 2.0;
+
+  for (let step = 1; step <= 4; step++) {
+    const pBack = lo - step;
+    if (pBack >= 0 && s - cum[pBack] <= 3.0) {
+      const bW = route.edgeWidths[route.ptEdgeIndices[pBack] ?? edgeIdx] ?? edgeW;
+      const bMax = Math.max(0.12, bW * 0.5 - TRUCK_HALF_WIDTH - ROAD_CURB_MARGIN);
+      const w = Math.max(0, 1.0 - (s - cum[pBack]) / 3.0);
+      clampedSum += Math.max(-bMax, Math.min(bMax, laneOffset)) * w;
+      weightSum += w;
+    }
+    const pFwd = hi + step - 1;
+    if (pFwd < n && cum[pFwd] - s <= 3.0) {
+      const fW = route.edgeWidths[route.ptEdgeIndices[pFwd] ?? edgeIdx] ?? edgeW;
+      const fMax = Math.max(0.12, fW * 0.5 - TRUCK_HALF_WIDTH - ROAD_CURB_MARGIN);
+      const w = Math.max(0, 1.0 - (cum[pFwd] - s) / 3.0);
+      clampedSum += Math.max(-fMax, Math.min(fMax, laneOffset)) * w;
+      weightSum += w;
+    }
+  }
+  const smoothedOffset = clampedSum / weightSum;
+  // Never exceed current edge's strict physical curb bound even mid-taper
+  const effOffset = Math.max(-localMax, Math.min(localMax, smoothedOffset));
 
   const wx = cx + rightX * effOffset;
   const wz = cz + rightZ * effOffset;

@@ -11,9 +11,11 @@ import {
   ARTERIAL_CENTER_X,
   buildDashedStripeGeo,
   buildFlatRectGeo,
-  buildSlopedThroatGeometry,
+  CONCRETE_APRON_Y,
   getMinCorridorDistXZ,
+  getRoadOrBridgeDeckY,
   getRobDeckYAtX,
+  getRobSurfaceYAtX,
   ROAD_SURFACE_Y,
   ROB_DECK_Y,
   ROB_Z,
@@ -50,7 +52,71 @@ function createCrossedPalmFrondsGeo(): THREE.BufferGeometry {
   return merged;
 }
 
+/** Builds a smoothly contoured 3D trapezoidal segment with independent sloped top & bottom elevations */
+function buildContouredBoxSegment(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  w0: number,
+  w1: number,
+  yTop0: number,
+  yTop1: number,
+  yBot0: number,
+  yBot1: number
+): THREE.BufferGeometry {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz) || 1;
+  const px = -dz / len;
+  const pz = dx / len;
+  const hw0 = w0 * 0.5;
+  const hw1 = w1 * 0.5;
+
+  const l0x = ax - px * hw0;
+  const l0z = az - pz * hw0;
+  const r0x = ax + px * hw0;
+  const r0z = az + pz * hw0;
+  const l1x = bx - px * hw1;
+  const l1z = bz - pz * hw1;
+  const r1x = bx + px * hw1;
+  const r1z = bz + pz * hw1;
+
+  const positions = [
+    // Top face (0..3)
+    l0x, yTop0, l0z,
+    r0x, yTop0, r0z,
+    l1x, yTop1, l1z,
+    r1x, yTop1, r1z,
+    // Bottom face (4..7) — independent sloped endpoints eliminate staircase undersides
+    l0x, yBot0, l0z,
+    r0x, yBot0, r0z,
+    l1x, yBot1, l1z,
+    r1x, yBot1, r1z,
+  ];
+  const uvs = [
+    0, 0, 1, 0, 0, 1, 1, 1,
+    0, 0, 1, 0, 0, 1, 1, 1,
+  ];
+  const indices = [
+    0, 1, 2, 1, 3, 2, // top
+    4, 6, 5, 5, 6, 7, // bottom soffit
+    0, 2, 4, 2, 6, 4, // left wall
+    1, 5, 3, 3, 5, 7, // right wall
+    0, 4, 1, 1, 4, 5, // start cap
+    2, 3, 6, 3, 7, 6, // end cap
+  ];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
 const _carPos = new THREE.Vector3();
+const _carAheadPos = new THREE.Vector3();
+const _carBehindPos = new THREE.Vector3();
 const _carTan = new THREE.Vector3();
 const _carDummy = new THREE.Object3D();
 
@@ -105,53 +171,151 @@ export function Step2InfraBuildings({
 
     const robW = 4.6;
     const robAspW = 3.8;
-    // West ramp (X=43..59), Elevated main span (X=59..77.5, clear above all 5 tracks), Smooth East ramp (X=77.5..91.5)
-    for (let sx = 43.0; sx < 91.5; sx += 2.2) {
-      const x1 = Math.min(91.5, sx + 2.2);
-      const y0 = getRobDeckYAtX(sx);
-      const y1 = getRobDeckYAtX(x1);
-      const minBot = Math.min(y0, y1) - 0.38;
+
+    // West Approach Apron (X=40.4..43.0): seamlessly grounded onto SERVICE_LANE (CONCRETE_APRON_Y=0.548)
+    for (let step = 0; step < 4; step++) {
+      const xa = 40.4 + (step / 4) * 2.6;
+      const xb = 40.4 + ((step + 1) / 4) * 2.6;
+      const t0 = step / 4;
+      const t1 = (step + 1) / 4;
+      const s0 = t0 * t0 * (3 - 2 * t0);
+      const s1 = t1 * t1 * (3 - 2 * t1);
+      const wDeck0 = THREE.MathUtils.lerp(5.8, robW, s0);
+      const wDeck1 = THREE.MathUtils.lerp(5.8, robW, s1);
+      const wAsp0 = THREE.MathUtils.lerp(5.0, robAspW, s0);
+      const wAsp1 = THREE.MathUtils.lerp(5.0, robAspW, s1);
+      const yDeck0 = THREE.MathUtils.lerp(CONCRETE_APRON_Y - 0.016, ROAD_SURFACE_Y - 0.01, s0);
+      const yDeck1 = THREE.MathUtils.lerp(CONCRETE_APRON_Y - 0.016, ROAD_SURFACE_Y - 0.01, s1);
+      const yAsp0 = getRobSurfaceYAtX(xa);
+      const yAsp1 = getRobSurfaceYAtX(xb);
       robDeckParts.push({
-        geo: buildSlopedThroatGeometry(sx, ROB_Z, x1, ROB_Z, robW, robW, y0 - 0.01, y1 - 0.01, minBot),
+        geo: buildContouredBoxSegment(xa, ROB_Z, xb, ROB_Z, wDeck0, wDeck1, yDeck0, yDeck1, 0.20, 0.20),
         pos: [0, 0, 0],
       });
       robAspParts.push({
-        geo: buildSlopedThroatGeometry(sx, ROB_Z, x1, ROB_Z, robAspW, robAspW, y0 + 0.012, y1 + 0.012, minBot + 0.25),
+        geo: buildContouredBoxSegment(xa, ROB_Z, xb, ROB_Z, wAsp0, wAsp1, yAsp0, yAsp1, yAsp0 - 0.025, yAsp1 - 0.025),
         pos: [0, 0, 0],
       });
+    }
+    // West flared safety bullnose wing curbs (X=41.8..43.0, tapering flush onto CONCRETE_APRON_Y at X=41.8)
+    for (let step = 0; step < 3; step++) {
+      const xa = 41.8 + (step / 3) * 1.2;
+      const xb = 41.8 + ((step + 1) / 3) * 1.2;
+      const t0 = step / 3;
+      const t1 = (step + 1) / 3;
+      const s0 = t0 * t0 * (3 - 2 * t0);
+      const s1 = t1 * t1 * (3 - 2 * t1);
+      const dz0 = THREE.MathUtils.lerp(2.56, 2.16, s0);
+      const dz1 = THREE.MathUtils.lerp(2.56, 2.16, s1);
+      const top0 = THREE.MathUtils.lerp(CONCRETE_APRON_Y + 0.025, ROAD_SURFACE_Y + 0.38, s0);
+      const top1 = THREE.MathUtils.lerp(CONCRETE_APRON_Y + 0.025, ROAD_SURFACE_Y + 0.38, s1);
+      [-1, 1].forEach((side) => {
+        robParaParts.push({
+          geo: buildContouredBoxSegment(xa, ROB_Z + side * dz0, xb, ROB_Z + side * dz1, 0.24, 0.24, top0, top1, 0.36, 0.36),
+          pos: [0, 0, 0],
+        });
+      });
+    }
+
+    // West ramp (X=43..59), Elevated main span (X=59..77.5), East ramp (X=77.5..91.5)
+    // Solid sloped MSE abutment walls grounded to y=0.20 at both ends (43..48.5 & 84.5..91.5), continuous soffit across span
+    const robXs: number[] = [];
+    for (let i = 0; i <= 20; i++) robXs.push(43.0 + (i / 20) * (59.0 - 43.0));
+    for (let i = 1; i <= 8; i++) robXs.push(59.0 + (i / 8) * (77.5 - 59.0));
+    for (let i = 1; i <= 18; i++) robXs.push(77.5 + (i / 18) * (91.5 - 77.5));
+
+    for (let i = 0; i < robXs.length - 1; i++) {
+      const sx = robXs[i];
+      const x1 = robXs[i + 1];
+      const y0 = getRobDeckYAtX(sx);
+      const y1 = getRobDeckYAtX(x1);
+      const isWestAbut = x1 <= 48.65;
+      const isEastAbut = sx >= 84.35;
+      const deckBot0 = isWestAbut || isEastAbut ? 0.20 : y0 - 0.36;
+      const deckBot1 = isWestAbut || isEastAbut ? 0.20 : y1 - 0.36;
+      robDeckParts.push({
+        geo: buildContouredBoxSegment(sx, ROB_Z, x1, ROB_Z, robW, robW, y0 - 0.01, y1 - 0.01, deckBot0, deckBot1),
+        pos: [0, 0, 0],
+      });
+      robAspParts.push({
+        geo: buildContouredBoxSegment(sx, ROB_Z, x1, ROB_Z, robAspW, robAspW, y0 + 0.012, y1 + 0.012, y0 - 0.02, y1 - 0.02),
+        pos: [0, 0, 0],
+      });
+      const paraBot0 = isWestAbut || isEastAbut ? Math.min(0.36, y0 - 0.04) : y0 - 0.04;
+      const paraBot1 = isWestAbut || isEastAbut ? Math.min(0.36, y1 - 0.04) : y1 - 0.04;
       [-robW * 0.5 + 0.14, robW * 0.5 - 0.14].forEach((dz) => {
         robParaParts.push({
-          geo: buildSlopedThroatGeometry(sx, ROB_Z + dz, x1, ROB_Z + dz, 0.24, 0.24, y0 + 0.38, y1 + 0.38, y0),
+          geo: buildContouredBoxSegment(sx, ROB_Z + dz, x1, ROB_Z + dz, 0.24, 0.24, y0 + 0.38, y1 + 0.38, paraBot0, paraBot1),
+          pos: [0, 0, 0],
+        });
+      });
+    }
+
+    // East Approach Apron (X=91.5..94.0): flares seamlessly into eastRoadArc (width 5.6, curbs at +-2.94, top 0.625)
+    for (let step = 0; step < 4; step++) {
+      const xa = 91.5 + (step / 4) * 2.5;
+      const xb = 91.5 + ((step + 1) / 4) * 2.5;
+      const t0 = step / 4;
+      const t1 = (step + 1) / 4;
+      const s0 = t0 * t0 * (3 - 2 * t0);
+      const s1 = t1 * t1 * (3 - 2 * t1);
+      const wDeck0 = THREE.MathUtils.lerp(robW, 6.14, s0);
+      const wDeck1 = THREE.MathUtils.lerp(robW, 6.14, s1);
+      const wAsp0 = THREE.MathUtils.lerp(robAspW, 5.6, s0);
+      const wAsp1 = THREE.MathUtils.lerp(robAspW, 5.6, s1);
+      const yDeck0 = THREE.MathUtils.lerp(ROAD_SURFACE_Y - 0.01, ROAD_SURFACE_Y - 0.016, s0);
+      const yDeck1 = THREE.MathUtils.lerp(ROAD_SURFACE_Y - 0.01, ROAD_SURFACE_Y - 0.016, s1);
+      const yAsp0 = getRobSurfaceYAtX(xa) + 0.001;
+      const yAsp1 = getRobSurfaceYAtX(xb) + 0.001;
+      robDeckParts.push({
+        geo: buildContouredBoxSegment(xa, ROB_Z, xb, ROB_Z, wDeck0, wDeck1, yDeck0, yDeck1, 0.20, 0.20),
+        pos: [0, 0, 0],
+      });
+      robAspParts.push({
+        geo: buildContouredBoxSegment(xa, ROB_Z, xb, ROB_Z, wAsp0, wAsp1, yAsp0, yAsp1, yAsp0 - 0.025, yAsp1 - 0.025),
+        pos: [0, 0, 0],
+      });
+      [-1, 1].forEach((side) => {
+        const z0 = ROB_Z + side * THREE.MathUtils.lerp(2.16, 2.94, s0);
+        const z1 = ROB_Z + side * THREE.MathUtils.lerp(2.16, 2.94, s1);
+        const pTop0 = THREE.MathUtils.lerp(ROAD_SURFACE_Y + 0.38, 0.625, s0);
+        const pTop1 = THREE.MathUtils.lerp(ROAD_SURFACE_Y + 0.38, 0.625, s1);
+        robParaParts.push({
+          geo: buildContouredBoxSegment(xa, z0, xb, z1, 0.24, 0.26, pTop0, pTop1, 0.36, 0.45),
           pos: [0, 0, 0],
         });
       });
     }
     // Concrete piers completely clear of railTx (X~65) and all 5 railway tracks (X~67.9..74.3)
-    [48.5, 55.5, 59.0, 77.5, 84.5, 90.0].forEach((px) => {
-      const topY = getRobDeckYAtX(px) - 0.38;
-      const colH = Math.max(0.6, topY - 0.40);
+    [48.5, 55.5, 59.0, 77.5, 84.5].forEach((px) => {
+      const topY = getRobDeckYAtX(px) - 0.36;
+      const colH = Math.max(0.6, topY - 0.20);
       const colGeo = new THREE.BoxGeometry(0.58, colH, 0.58);
-      const capGeo = new THREE.BoxGeometry(0.82, 0.36, robW - 0.16);
+      const capGeo = new THREE.BoxGeometry(0.86, 0.36, robW - 0.14);
       robPierParts.push(
-        { geo: colGeo, pos: [px, 0.40 + colH * 0.5, ROB_Z - 1.48] },
-        { geo: colGeo, pos: [px, 0.40 + colH * 0.5, ROB_Z + 1.48] },
+        { geo: colGeo, pos: [px, 0.20 + colH * 0.5, ROB_Z - 1.48] },
+        { geo: colGeo, pos: [px, 0.20 + colH * 0.5, ROB_Z + 1.48] },
         { geo: capGeo, pos: [px, topY, ROB_Z] }
       );
       colGeo.dispose();
       capGeo.dispose();
     });
-    // Dashed white centerline across ROB
-    const robDashM = buildDashedStripeGeo([[59.2, ROB_Z], [77.3, ROB_Z]], 0.14, ROB_DECK_Y + 0.04, 0.9, 0.8);
+    // Dashed white centerline across ROB & transition aprons
+    const robDashM = buildDashedStripeGeo([[59.2, ROB_Z], [77.3, ROB_Z]], 0.14, ROB_DECK_Y + 0.02, 0.9, 0.8);
     if (robDashM) robMarkParts.push({ geo: robDashM, pos: [0, 0, 0] });
-    for (let rx = 44.0; rx < 58.2; rx += 1.8) {
+    for (let rx = 41.6; rx < 58.2; rx += 1.8) {
+      const yA = getRobSurfaceYAtX(rx) + 0.008;
+      const yB = getRobSurfaceYAtX(rx + 0.95) + 0.008;
       robMarkParts.push({
-        geo: buildSlopedThroatGeometry(rx, ROB_Z, rx + 0.95, ROB_Z, 0.13, 0.13, getRobDeckYAtX(rx) + 0.04, getRobDeckYAtX(rx + 0.95) + 0.04, getRobDeckYAtX(rx) + 0.02),
+        geo: buildContouredBoxSegment(rx, ROB_Z, rx + 0.95, ROB_Z, 0.13, 0.13, yA, yB, yA - 0.012, yB - 0.012),
         pos: [0, 0, 0],
       });
     }
-    for (let rx = 78.0; rx < 91.0; rx += 1.8) {
+    for (let rx = 78.0; rx <= 92.6; rx += 1.8) {
+      const yA = getRobSurfaceYAtX(rx) + 0.008;
+      const yB = getRobSurfaceYAtX(rx + 0.95) + 0.008;
       robMarkParts.push({
-        geo: buildSlopedThroatGeometry(rx, ROB_Z, rx + 0.95, ROB_Z, 0.13, 0.13, getRobDeckYAtX(rx) + 0.04, getRobDeckYAtX(rx + 0.95) + 0.04, getRobDeckYAtX(rx) + 0.02),
+        geo: buildContouredBoxSegment(rx, ROB_Z, rx + 0.95, ROB_Z, 0.13, 0.13, yA, yB, yA - 0.012, yB - 0.012),
         pos: [0, 0, 0],
       });
     }
@@ -768,36 +932,38 @@ export function Step2InfraBuildings({
         2.2,
         ROAD_SURFACE_Y
       ),
-      // 3. Elevated ROB (Z=66.5) <-> Zone 3 Outer Perimeter Road <-> SEZ Logistics Loop (strictly outside Hazmat dyke gate!)
+      // 3. Elevated ROB (Z=66.5) <-> Zone 3 Outer Perimeter Road <-> SEZ Logistics Loop (right-hand lane offset + exact ROB span!)
       new PiecewiseFilletPath(
         [
-          [40.2, ROAD_SURFACE_Y, 66.5],
-          [43.0, ROAD_SURFACE_Y, 66.5],
-          [59.0, ROB_DECK_Y + 0.02, 66.5],
-          [83.0, ROB_DECK_Y + 0.02, 66.5],
-          [98.5, ROAD_SURFACE_Y, 66.5],
-          [95.5, ROAD_SURFACE_Y, 34.0],
-          [93.5, ROAD_SURFACE_Y, 6.0],
-          [93.5, ROAD_SURFACE_Y, -13.5],
-          [164.0, ROAD_SURFACE_Y, -15.0],
-          [212.0, ROAD_SURFACE_Y, -15.0],
-          [212.0, ROAD_SURFACE_Y, -62.0],
-          [164.0, ROAD_SURFACE_Y, -62.0],
-          [164.0, ROAD_SURFACE_Y, -15.0],
-          [93.5, ROAD_SURFACE_Y, -13.5],
-          [93.5, ROAD_SURFACE_Y, 6.0],
-          [95.5, ROAD_SURFACE_Y, 34.0],
-          [98.5, ROAD_SURFACE_Y, 66.5],
-          [83.0, ROB_DECK_Y + 0.02, 66.5],
-          [59.0, ROB_DECK_Y + 0.02, 66.5],
-          [43.0, ROAD_SURFACE_Y, 66.5],
-          [39.2, ROAD_SURFACE_Y, 66.5],
-          [39.2, ROAD_SURFACE_Y, 94.0],
+          [40.4, ROAD_SURFACE_Y, 67.55],
+          [43.0, ROAD_SURFACE_Y, 67.55],
+          [59.0, ROB_DECK_Y + 0.02, 67.55],
+          [77.5, ROB_DECK_Y + 0.02, 67.55],
+          [91.5, ROAD_SURFACE_Y, 67.55],
+          [100.3, ROAD_SURFACE_Y, 67.55],
+          [96.8, ROAD_SURFACE_Y, 34.0],
+          [94.8, ROAD_SURFACE_Y, 6.0],
+          [94.8, ROAD_SURFACE_Y, -12.3],
+          [164.0, ROAD_SURFACE_Y, -13.8],
+          [213.1, ROAD_SURFACE_Y, -13.8],
+          [213.1, ROAD_SURFACE_Y, -63.1],
+          [164.0, ROAD_SURFACE_Y, -63.1],
+          [164.0, ROAD_SURFACE_Y, -16.2],
+          [92.3, ROAD_SURFACE_Y, -14.7],
+          [92.3, ROAD_SURFACE_Y, 6.0],
+          [94.2, ROAD_SURFACE_Y, 34.0],
+          [97.9, ROAD_SURFACE_Y, 65.45],
+          [91.5, ROAD_SURFACE_Y, 65.45],
+          [77.5, ROB_DECK_Y + 0.02, 65.45],
+          [59.0, ROB_DECK_Y + 0.02, 65.45],
+          [43.0, ROAD_SURFACE_Y, 65.45],
+          [39.8, ROAD_SURFACE_Y, 65.45],
+          [39.8, ROAD_SURFACE_Y, 94.0],
           [34.8, ROAD_SURFACE_Y, 94.0],
-          [34.8, ROAD_SURFACE_Y, 66.5],
+          [34.8, ROAD_SURFACE_Y, 67.55],
         ],
         true,
-        6.0,
+        5.5,
         ROAD_SURFACE_Y
       ),
     ];
@@ -809,12 +975,12 @@ export function Step2InfraBuildings({
       carWheelsGeo: wheelsGeo,
       carRimsGeo: rimsGeo,
       movingCarPaths: [
-        { curve: curves[0], offset: 0.05, speed: 0.0085, suv: true, color: '#f8fafc' }, // Port Security Patrol SUV
-        { curve: curves[0], offset: 0.52, speed: 0.0092, suv: false, color: '#1d4ed8' },
+        { curve: curves[0], offset: 0.05, speed: 0.0086, suv: true, color: '#f8fafc' }, // Port Security Patrol SUV
+        { curve: curves[0], offset: 0.55, speed: 0.0086, suv: false, color: '#1d4ed8' },
         { curve: curves[1], offset: 0.18, speed: 0.0105, suv: false, color: '#991b1b' },
         { curve: curves[1], offset: 0.68, speed: 0.0105, suv: true, color: '#f8fafc' }, // Township Security SUV
-        { curve: curves[2], offset: 0.12, speed: 0.010, suv: true, color: '#0f766e' },
-        { curve: curves[2], offset: 0.62, speed: 0.0095, suv: false, color: '#cbd5e1' },
+        { curve: curves[2], offset: 0.12, speed: 0.0096, suv: true, color: '#0f766e' },
+        { curve: curves[2], offset: 0.62, speed: 0.0096, suv: false, color: '#cbd5e1' },
       ],
     };
   }, []);
@@ -965,9 +1131,18 @@ export function Step2InfraBuildings({
         const mc = movingCarPaths[i];
         const u = (mc.offset + t * mc.speed) % 1;
         mc.curve.sampleAt(u, _carPos, _carTan);
+        const deckY = getRoadOrBridgeDeckY(_carPos.x, _carPos.z);
+        const eps = 0.65;
+        const du = eps / Math.max(1, mc.curve.totalLength);
+        mc.curve.sampleAt((u + du) % 1, _carAheadPos);
+        mc.curve.sampleAt((u - du + 1) % 1, _carBehindPos);
+        const aheadY = getRoadOrBridgeDeckY(_carAheadPos.x, _carAheadPos.z);
+        const behindY = getRoadOrBridgeDeckY(_carBehindPos.x, _carBehindPos.z);
+        const pitch = -Math.atan((aheadY - behindY) / (2 * eps));
+        const wheelSeatY = Math.max(deckY, 0.5 * (aheadY + behindY));
         checkTollVehicle(_carPos.x, _carPos.z);
-        _carDummy.position.set(_carPos.x, _carPos.y, _carPos.z);
-        _carDummy.rotation.set(0, Math.atan2(_carTan.x, _carTan.z), 0);
+        _carDummy.position.set(_carPos.x, wheelSeatY + 0.003, _carPos.z);
+        _carDummy.rotation.set(pitch, Math.atan2(_carTan.x, _carTan.z), 0, 'YXZ');
         _carDummy.scale.set(1, mc.suv ? 1.24 : 1.0, mc.suv ? 1.12 : 1.0);
         _carDummy.updateMatrix();
         movingCarBodyRef.current.setMatrixAt(i, _carDummy.matrix);

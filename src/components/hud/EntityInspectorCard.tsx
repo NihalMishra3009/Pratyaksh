@@ -278,7 +278,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
               Focus Ship
             </button>
           )}
-          {v && v.status === 'BERTHED' && (
+          {v && v.status === 'BERTHED' && (state.userRole === 'MANAGER' || state.userRole === 'DOCK_OFFICER') && (
             <button
               type="button"
               onClick={() => state.departVessel(v.id)}
@@ -288,7 +288,7 @@ function EntityInspectorCardInner({ sel }: { sel: NonNullable<ReturnType<typeof 
               Depart to Ocean
             </button>
           )}
-          {v && v.status === 'ARRIVING' && freeCompatibleDock && (
+          {v && v.status === 'ARRIVING' && freeCompatibleDock && (state.userRole === 'MANAGER' || state.userRole === 'DOCK_OFFICER') && (
             <button
               type="button"
               onClick={() => state.assignVesselToDock(v.id, freeCompatibleDock.id)}

@@ -3,14 +3,23 @@ import {
   Activity,
   ArrowLeft,
   Bell,
+  ChevronDown,
+  CloudRain,
   LogOut,
   Moon,
+  Plus,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { HelmIcon } from '../brand/PratyakshLogo';
 import { usePortStore } from '../../store/usePortStore';
 import { usePortOpsStore } from '../../store/usePortOpsStore';
+import {
+  IMD_BADGE_STYLES,
+  WEATHER_MODE_ORDER,
+  WEATHER_PRESETS,
+} from '../../simulation/weatherConfig';
 import { getRoleViewConfig } from '../../config/roleViews';
 import { getRoleDefinition } from '../../utils/authRoles';
 import { clearSession, getStoredSession } from '../../utils/session';
@@ -67,13 +76,34 @@ export const TopCommandBar = React.memo(function TopCommandBar({
 }) {
   const activeSession = getStoredSession();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [weatherOpen, setWeatherOpen] = useState(false);
 
-  const { nightMode, setNightMode } = usePortStore(
+  const {
+    nightMode,
+    setNightMode,
+    weatherMode,
+    setWeatherMode,
+    weatherAffectsOps,
+    setWeatherAffectsOps,
+    userRole,
+    vesselCount,
+    spawnArrivingShip,
+    setShowCompareModal,
+  } = usePortStore(
     useShallow((s) => ({
       nightMode: s.nightMode,
       setNightMode: s.setNightMode,
+      weatherMode: s.weatherMode,
+      setWeatherMode: s.setWeatherMode,
+      weatherAffectsOps: s.weatherAffectsOps,
+      setWeatherAffectsOps: s.setWeatherAffectsOps,
+      userRole: s.userRole,
+      vesselCount: s.vessels.length,
+      spawnArrivingShip: s.spawnArrivingShip,
+      setShowCompareModal: s.setShowCompareModal,
     }))
   );
+  const activeWeather = WEATHER_PRESETS[weatherMode];
 
   const {
     sessionRole,
@@ -135,6 +165,9 @@ export const TopCommandBar = React.memo(function TopCommandBar({
 
   const roleDef = getRoleDefinition(sessionRole);
   const viewConfig = getRoleViewConfig(activeZone);
+  const canUseDockWhatIf =
+    (userRole === 'MANAGER' || userRole === 'DOCK_OFFICER') &&
+    (activeZone === 'manager' || activeZone === 'dock_station');
   const officerName = activeSession?.officerName ?? roleDef.officerName;
   const officialId = activeSession?.officialId ?? roleDef.officialId;
   const initials = officerName
@@ -389,6 +422,106 @@ export const TopCommandBar = React.memo(function TopCommandBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {canUseDockWhatIf && (
+            <>
+              <button
+                type="button"
+                disabled={isGuest}
+                onClick={() => {
+                  const isBig = vesselCount % 2 === 0;
+                  spawnArrivingShip(isBig ? 'BIG' : 'SMALL', isBig ? 'General Dry' : 'General Customs LCL');
+                }}
+                title={isGuest ? 'Read-only guest preview' : 'Spawn arriving vessel in Elephanta Channel'}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 transition hover:bg-emerald-500/35 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Spawn Ship</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCompareModal(true)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200 transition hover:bg-cyan-500/35"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span className="hidden sm:inline">Compare: Manual vs AI</span>
+                <span className="sm:hidden">Compare</span>
+              </button>
+            </>
+          )}
+          {/* Weather Mode Selector (All Roles) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setWeatherOpen((v) => !v)}
+              title={activeWeather.imdBulletin}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${IMD_BADGE_STYLES[activeWeather.imdAlert]}`}
+            >
+              <CloudRain className="h-3 w-3 shrink-0" />
+              <span>{activeWeather.shortLabel}</span>
+              <span className="hidden font-mono-tech text-[9px] opacity-85 sm:inline">
+                {activeWeather.windKnots}kn
+              </span>
+              <ChevronDown className="h-2.5 w-2.5 opacity-80" />
+            </button>
+
+            {weatherOpen && (
+              <div className="absolute top-full right-0 z-50 mt-1.5 w-72 rounded-xl border border-white/15 bg-slate-950/95 p-2 shadow-2xl backdrop-blur-md">
+                <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                  <span className="text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
+                    IMD Weather Conditions
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setWeatherAffectsOps(!weatherAffectsOps)}
+                    className={`cursor-pointer rounded border px-1.5 py-0.5 text-[8.5px] font-bold transition ${
+                      weatherAffectsOps
+                        ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                        : 'border-white/15 bg-white/5 text-slate-300'
+                    }`}
+                  >
+                    Ops Impact: {weatherAffectsOps ? 'ON' : 'Visual'}
+                  </button>
+                </div>
+                <div className="space-y-1">
+                  {WEATHER_MODE_ORDER.map((mode) => {
+                    const p = WEATHER_PRESETS[mode];
+                    const selected = weatherMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          setWeatherMode(mode);
+                          setWeatherOpen(false);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-left transition ${
+                          selected
+                            ? 'border-cyan-400/65 bg-cyan-500/20 text-white'
+                            : 'border-white/10 bg-slate-900/65 text-slate-200 hover:border-cyan-400/35 hover:bg-slate-900'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                            <span>{p.icon}</span>
+                            <span className="truncate">{p.label}</span>
+                          </div>
+                          <div className="text-[8.5px] text-slate-400">
+                            {p.windKnots} kn · {p.rainMmHr} mm/h · Vis {p.visibilityKm} km
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded border px-1 py-0.5 font-mono-tech text-[7.5px] font-bold ${IMD_BADGE_STYLES[p.imdAlert]}`}
+                        >
+                          {p.shortLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => setNightMode(!nightMode)}

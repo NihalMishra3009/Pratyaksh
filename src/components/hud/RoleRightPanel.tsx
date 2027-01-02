@@ -5,6 +5,9 @@ import {
   CheckCircle2,
   ClipboardList,
   PanelRightOpen,
+  Plus,
+  Sliders,
+  Sparkles,
   Train,
   Users,
   X,
@@ -51,14 +54,64 @@ function ActionButton({
   );
 }
 
+function WhatIfToggleRow({
+  label,
+  checked,
+  onToggle,
+  disabled = false,
+}: {
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onToggle}
+      className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-white/10 bg-slate-900/60 px-2 py-1.5 text-left transition hover:border-cyan-400/45 hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-55"
+    >
+      <span className="text-[9.5px] font-medium text-slate-100">{label}</span>
+      <span
+        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
+          checked ? 'bg-amber-400' : 'bg-slate-600'
+        }`}
+      >
+        <span
+          className={`inline-block h-3 w-3 transform rounded-full bg-slate-950 transition ${
+            checked ? 'translate-x-3.5' : 'translate-x-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
 export const RoleRightPanel = React.memo(function RoleRightPanel() {
   const [collapsed, setCollapsed] = useState(false);
 
-  const { fullView, mobilePanel, setMobilePanel } = usePortStore(
+  const {
+    fullView,
+    mobilePanel,
+    setMobilePanel,
+    userRole,
+    whatIf,
+    toggleWhatIf,
+    spawnArrivingShip,
+    setShowCompareModal,
+    vesselCount,
+  } = usePortStore(
     useShallow((s) => ({
       fullView: s.fullView,
       mobilePanel: s.mobilePanel,
       setMobilePanel: s.setMobilePanel,
+      userRole: s.userRole,
+      whatIf: s.whatIf,
+      toggleWhatIf: s.toggleWhatIf,
+      spawnArrivingShip: s.spawnArrivingShip,
+      setShowCompareModal: s.setShowCompareModal,
+      vesselCount: s.vessels.length,
     }))
   );
 
@@ -248,6 +301,61 @@ export const RoleRightPanel = React.memo(function RoleRightPanel() {
               <ActionButton label="Export Master Ops Audit" onClick={exportMasterOpsAudit} isGuest={false} tone="cyan" />
             </div>
           </div>
+
+          {(userRole === 'MANAGER' || userRole === 'DOCK_OFFICER') && (
+            <div className={PANEL_CLS}>
+              <div className="mb-1.5 flex items-center justify-between">
+                <h2 className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wider text-cyan-200 uppercase">
+                  <Sliders className="h-3.5 w-3.5" />
+                  WHAT-IF SIMULATION SANDBOX
+                </h2>
+              </div>
+              <div className="space-y-1">
+                <WhatIfToggleRow
+                  label="Simulate Vessel Surge (+2 ships)"
+                  checked={whatIf.vesselSurge}
+                  disabled={isGuest}
+                  onToggle={() => toggleWhatIf('vesselSurge')}
+                />
+                <WhatIfToggleRow
+                  label="STS-04 Maintenance Lock"
+                  checked={whatIf.craneC04Maintenance}
+                  disabled={isGuest}
+                  onToggle={() => toggleWhatIf('craneC04Maintenance')}
+                />
+                {userRole === 'MANAGER' && (
+                  <WhatIfToggleRow
+                    label="Dispatch Mode: Rail Priority"
+                    checked={whatIf.railPriority}
+                    disabled={isGuest}
+                    onToggle={() => toggleWhatIf('railPriority')}
+                  />
+                )}
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={isGuest}
+                  onClick={() => {
+                    const isBig = vesselCount % 2 === 0;
+                    spawnArrivingShip(isBig ? 'BIG' : 'SMALL', isBig ? 'General Dry' : 'General Customs LCL');
+                  }}
+                  className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-2 py-1 text-[9.5px] font-bold text-emerald-200 transition hover:bg-emerald-500/35 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="h-3 w-3" />
+                  Spawn Ship
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCompareModal(true)}
+                  className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/20 px-2 py-1 text-[9.5px] font-bold text-cyan-200 transition hover:bg-cyan-500/35"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Compare AI
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -307,6 +415,53 @@ export const RoleRightPanel = React.memo(function RoleRightPanel() {
               <ActionButton label="Issue Departure Clearance" onClick={issueDepartureClearance} isGuest={isGuest} tone="cyan" />
             </div>
           </div>
+
+          {(userRole === 'MANAGER' || userRole === 'DOCK_OFFICER') && (
+            <div className={PANEL_CLS}>
+              <div className="mb-1.5 flex items-center justify-between">
+                <h2 className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wider text-cyan-200 uppercase">
+                  <Sliders className="h-3.5 w-3.5" />
+                  WHAT-IF DOCK SANDBOX
+                </h2>
+              </div>
+              <div className="space-y-1">
+                <WhatIfToggleRow
+                  label="Simulate Vessel Surge (+2 ships)"
+                  checked={whatIf.vesselSurge}
+                  disabled={isGuest}
+                  onToggle={() => toggleWhatIf('vesselSurge')}
+                />
+                <WhatIfToggleRow
+                  label="STS-04 Maintenance Lock"
+                  checked={whatIf.craneC04Maintenance}
+                  disabled={isGuest}
+                  onToggle={() => toggleWhatIf('craneC04Maintenance')}
+                />
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={isGuest}
+                  onClick={() => {
+                    const isBig = vesselCount % 2 === 0;
+                    spawnArrivingShip(isBig ? 'BIG' : 'SMALL', isBig ? 'General Dry' : 'General Customs LCL');
+                  }}
+                  className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-2 py-1 text-[9.5px] font-bold text-emerald-200 transition hover:bg-emerald-500/35 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="h-3 w-3" />
+                  Spawn Ship
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCompareModal(true)}
+                  className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/20 px-2 py-1 text-[9.5px] font-bold text-cyan-200 transition hover:bg-cyan-500/35"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Compare AI
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
 

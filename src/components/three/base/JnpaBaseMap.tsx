@@ -147,12 +147,22 @@ export function getRoadOrBridgeDeckY(wx: number, wz: number): number {
         return 0.665;
       }
     }
-    const endPt = b.pts[b.pts.length - 1];
-    const bx = endPt[0];
-    const bz = endPt[1];
-    if (wx >= bx && wx <= bx + 2.4 && Math.abs(wz - bz) <= b.w * 0.72) {
-      const f = (wx - bx) / 2.4;
-      return THREE.MathUtils.lerp(0.665, ROAD_SURFACE_Y, f);
+    if (b.id !== 'BMCT-CAUSEWAY' && b.id !== 'FEEDER-SPUR-BRIDGE') {
+      const pPrev = b.pts[b.pts.length - 2];
+      const endPt = b.pts[b.pts.length - 1];
+      const dx = endPt[0] - pPrev[0];
+      const dz = endPt[1] - pPrev[1];
+      const segLen = Math.hypot(dx, dz) || 1;
+      const ux = dx / segLen;
+      const uz = dz / segLen;
+      const relX = wx - endPt[0];
+      const relZ = wz - endPt[1];
+      const along = relX * ux + relZ * uz;
+      const perp = Math.abs(-uz * relX + ux * relZ);
+      if (along >= 0 && along <= 2.4 && perp <= b.w * 0.72) {
+        const f = along / 2.4;
+        return THREE.MathUtils.lerp(0.665, ROAD_SURFACE_Y, f);
+      }
     }
   }
   if (
@@ -178,14 +188,14 @@ export function getRoadOrBridgeDeckY(wx: number, wz: number): number {
   ) {
     return BMCT_TOP_Y + 0.016;
   }
-  if (Math.abs(wz - ROB_Z) <= 2.6 && wx >= 43.0 && wx <= 99.0) {
-    return getRobDeckYAtX(wx) + 0.02;
+  if (Math.abs(wz - ROB_Z) <= 2.95 && wx >= 40.4 && wx <= 94.0) {
+    return getRobSurfaceYAtX(wx) + 0.004;
   }
   if (wx < -21) return 0.62;
   return ROAD_SURFACE_Y;
 }
 
-/** Evaluates Road Over Bridge (ROB) deck elevation along X at Z ≈ ROB_Z with smooth sag blending */
+/** Evaluates Road Over Bridge (ROB) structural deck elevation along X at Z ≈ ROB_Z */
 export function getRobDeckYAtX(wx: number): number {
   if (wx <= 43.0 || wx >= 91.5) return ROAD_SURFACE_Y;
   if (wx < 59.0) {
@@ -195,6 +205,25 @@ export function getRobDeckYAtX(wx: number): number {
   if (wx <= 77.5) return ROB_DECK_Y;
   const t = (wx - 77.5) / 14.0;
   return THREE.MathUtils.lerp(ROB_DECK_Y, ROAD_SURFACE_Y, t * t * (3 - 2 * t));
+}
+
+/** Exact top asphalt surface Y along ROB + West (40.4..43.0) & East (91.5..94.0) flared approach aprons */
+export function getRobSurfaceYAtX(wx: number): number {
+  if (wx <= 40.4) return CONCRETE_APRON_Y + 0.002;
+  if (wx < 43.0) {
+    const t = (wx - 40.4) / 2.6;
+    const s = t * t * (3 - 2 * t);
+    return THREE.MathUtils.lerp(CONCRETE_APRON_Y + 0.002, ROAD_SURFACE_Y + 0.012, s);
+  }
+  if (wx <= 91.5) {
+    return getRobDeckYAtX(wx) + 0.012;
+  }
+  if (wx < 94.0) {
+    const t = (wx - 91.5) / 2.5;
+    const s = t * t * (3 - 2 * t);
+    return THREE.MathUtils.lerp(ROAD_SURFACE_Y + 0.012, ROAD_SURFACE_Y, s);
+  }
+  return ROAD_SURFACE_Y;
 }
 
 export const MAIN_ROAD_CORRIDORS: [number, number][][] = [
@@ -1246,22 +1275,49 @@ export function JnpaBaseMap({
       const asp = buildPolylineRibbonGeometry(smoothBridgePts, aspW, 0.62, 0.665);
       if (asp) bAsphaltParts.push({ geo: asp, pos: [0, 0, 0] });
 
-      // Flared, sloped bridge-throat transition from bridge abutment (y=0.665) down to mainland ROAD_SURFACE_Y
-      const [ax, az] = smoothBridgePts[smoothBridgePts.length - 2];
-      const [bx, bz] = smoothBridgePts[smoothBridgePts.length - 1];
-      const bLen = Math.hypot(bx - ax, bz - az) || 1;
-      const ux = (bx - ax) / bLen;
-      const uz = (bz - az) / bLen;
-      const throatEndX = bx + ux * 2.4;
-      const throatEndZ = bz + uz * 2.4;
-      bParts.push({
-        geo: buildSlopedThroatGeometry(bx, bz, throatEndX, throatEndZ, b.w, b.w + 1.8, 0.64, ROAD_SURFACE_Y - 0.01, 0.45),
-        pos: [0, 0, 0],
-      });
-      bAsphaltParts.push({
-        geo: buildSlopedThroatGeometry(bx, bz, throatEndX, throatEndZ, aspW, aspW + 1.5, 0.665, ROAD_SURFACE_Y, 0.48),
-        pos: [0, 0, 0],
-      });
+      // Smooth start abutment throat onto offshore pier / jetty / BMCT slab (eliminates vertical step at start end)
+      if (b.id !== 'BMCT-MAINLAND-LINK') {
+        const [sx0, sz0] = smoothBridgePts[0];
+        const [sx1, sz1] = smoothBridgePts[1];
+        const sLen = Math.hypot(sx1 - sx0, sz1 - sz0) || 1;
+        const sux = (sx1 - sx0) / sLen;
+        const suz = (sz1 - sz0) / sLen;
+        const startTargetY =
+          b.id === 'BMCT-CAUSEWAY'
+            ? BMCT_TOP_Y + 0.01
+            : b.id === 'FEEDER-SPUR-BRIDGE'
+              ? BPCL_JETTY_RECT.yTop + 0.01
+              : 0.622;
+        const sThroatX = sx0 - sux * 1.4;
+        const sThroatZ = sz0 - suz * 1.4;
+        bParts.push({
+          geo: buildSlopedThroatGeometry(sThroatX, sThroatZ, sx0, sz0, b.w + 0.9, b.w, startTargetY - 0.015, 0.64, 0.48),
+          pos: [0, 0, 0],
+        });
+        bAsphaltParts.push({
+          geo: buildSlopedThroatGeometry(sThroatX, sThroatZ, sx0, sz0, aspW + 0.7, aspW, startTargetY, 0.665, 0.50),
+          pos: [0, 0, 0],
+        });
+      }
+
+      // Flared, sloped bridge-throat transition ONLY where bridge meets mainland ROAD_SURFACE_Y (skip mid-bridge Y-fork!)
+      if (b.id !== 'BMCT-CAUSEWAY' && b.id !== 'FEEDER-SPUR-BRIDGE') {
+        const [ax, az] = smoothBridgePts[smoothBridgePts.length - 2];
+        const [bx, bz] = smoothBridgePts[smoothBridgePts.length - 1];
+        const bLen = Math.hypot(bx - ax, bz - az) || 1;
+        const ux = (bx - ax) / bLen;
+        const uz = (bz - az) / bLen;
+        const throatEndX = bx + ux * 2.4;
+        const throatEndZ = bz + uz * 2.4;
+        bParts.push({
+          geo: buildSlopedThroatGeometry(bx, bz, throatEndX, throatEndZ, b.w, b.w + 1.8, 0.64, ROAD_SURFACE_Y - 0.01, 0.45),
+          pos: [0, 0, 0],
+        });
+        bAsphaltParts.push({
+          geo: buildSlopedThroatGeometry(bx, bz, throatEndX, throatEndZ, aspW, aspW + 1.5, 0.665, ROAD_SURFACE_Y, 0.48),
+          pos: [0, 0, 0],
+        });
+      }
 
       // Raised yellow-and-black side parapet barriers following curved bridge deck edges
       const edgeOff = b.w * 0.5 - 0.14;
