@@ -89,6 +89,7 @@ export function LandUseZones3D({
   onSelectZone?: (zoneCode: string) => void;
 }) {
   const showZoning = usePortStore((s) => s.layers.zoningMap);
+  const activeSector = usePortStore((s) => s.activeSector);
   const padRef = useRef<THREE.InstancedMesh>(null);
   const signRefs = useRef<(THREE.Mesh | null)[]>([]);
 
@@ -148,13 +149,17 @@ export function LandUseZones3D({
       dummy.scale.set(z.size[0], z.size[1], 1);
       dummy.updateMatrix();
       padRef.current!.setMatrixAt(i, dummy.matrix);
-      color.set(z.color);
+      const isHighlighted =
+        (activeSector === 'WAREHOUSE' && z.code === 'ZONE 4A/B') ||
+        ((activeSector === 'DOCKS' || activeSector === 'YARD' || activeSector === 'TRANSPORT') &&
+          z.code === 'ZONE 1');
+      color.set(isHighlighted ? '#22d3ee' : z.color);
       padRef.current!.setColorAt(i, color);
     });
 
     padRef.current.instanceMatrix.needsUpdate = true;
     if (padRef.current.instanceColor) padRef.current.instanceColor.needsUpdate = true;
-  }, [showZoning]);
+  }, [showZoning, activeSector]);
 
   if (!showZoning) return null;
 

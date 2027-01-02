@@ -5,11 +5,17 @@ import {
     type CSSProperties,
     type FormEvent,
 } from 'react';
-import { usePortStore } from '../store/usePortStore';
+import { usePortStore, type SectorType } from '../store/usePortStore';
+import { usePortOpsStore } from '../store/usePortOpsStore';
 import {
+    buildScopedSnapshot,
     hasRemoteCopilotBackend,
     isBrowserSpeechRecognitionSupported,
     isVoiceMuted,
+    resolveEffectiveSector,
+    SECTOR_BRIEF_HEADER,
+    SECTOR_VOICE_CONFIG,
+    sendSectorBrief,
     sendTextCommand,
     sendVoiceCommand,
     setVoiceMuted,
@@ -107,7 +113,25 @@ function buildPortStatePayload(): PortStatePayload {
             )
             : 25;
 
+    const effectiveSector = resolveEffectiveSector(s.userRole, s.activeSector);
+    const ops = usePortOpsStore.getState();
+    const scopedSnapshot: Record<string, unknown> =
+        effectiveSector === 'DOCKS'
+            ? { berths: ops.berths, quayCranes: ops.quayCranes, incomingVessels: ops.incomingVessels, tugs: ops.tugs, windGustKnots: ops.windGustKnots }
+            : effectiveSector === 'TRANSPORT'
+                ? { activeTrucksTotal: ops.activeTrucksTotal, northGateLanes: ops.northGateLanes, tasQueueCount: ops.tasQueueCount, gateTurnaroundMin: ops.gateTurnaroundMin, railTracks: ops.railTracks }
+                : effectiveSector === 'YARD'
+                    ? { yardBlocks: ops.yardBlocks, rtgGroups: ops.rtgGroups, stackingHeights: ops.stackingHeights, reeferTempC: ops.reeferTempC, yardDwellAvgDays: ops.yardDwellAvgDays }
+                    : effectiveSector === 'WAREHOUSE'
+                        ? { warehouses: ops.warehouses, cfsUtilizationPct: ops.cfsUtilizationPct, putAwayJobsCount: ops.putAwayJobsCount, pendingClearanceCount: ops.pendingClearanceCount, putAwayQueue: ops.putAwayQueue }
+                        : { avgTurnaroundHours: ops.avgTurnaroundHours, vesselEfficiencyPct: ops.vesselEfficiencyPct, yardDwellAvgDays: ops.yardDwellAvgDays, railDispatchOnTimePct: ops.railDispatchOnTimePct };
+
     return {
+        role: s.userRole,
+        activeSector: effectiveSector,
+        scopedSnapshot,
+        active_sector: effectiveSector,
+        user_role: s.userRole,
         active_ships: s.vessels.length,
         surge_active: s.whatIf.vesselSurge,
         sts04_locked: s.whatIf.craneC04Maintenance,
@@ -232,41 +256,6 @@ function executeActions(actions: CopilotAction[]): string[] {
     return executed;
 }
 
-function buildBriefingText(): string {
-    const s = usePortStore.getState();
-    const payload = buildPortStatePayload();
-    const arrivingCount = s.vessels.filter(
-        (v) => String((v as unknown as Record<string, unknown>).status ?? '').toUpperCase() === 'ARRIVING'
-    ).length;
-
-    const railLoaded = payload.trains.reduce((sum, t) => sum + t.teu_loaded, 0);
-    const railCap = payload.trains.reduce((sum, t) => sum + t.teu_capacity, 0) || 80;
-    const modeLabel = payload.dispatch_mode === 'rail_priority' ? 'rail priority' : 'balanced mode';
-    const craneLabel = payload.sts04_locked
-        ? 'STS-04 is offline for maintenance'
-        : 'all scheduled cranes are online';
-
-    const tightestWh = [...payload.warehouses].sort((a, b) => a.free_pct - b.free_pct)[0];
-    const storageNote =
-        tightestWh && tightestWh.free_pct <= 25
-            ? `${tightestWh.id} is tight at ${tightestWh.free_pct} percent free.`
-            : `Open yard has ${payload.open_yard_free_pct} percent free.`;
-
-    const recommendation =
-        (payload.sts04_locked || payload.surge_active || payload.avg_turnaround_sec >= 380) &&
-            payload.dispatch_mode !== 'rail_priority'
-            ? 'Recommend switching to rail priority to reduce congestion.'
-            : 'Operations are holding steady.';
-
-    const arrivingClause = arrivingCount > 0 ? ` with ${arrivingCount} arriving` : '';
-    return (
-        `Pratyaksh live briefing. ${payload.active_ships} vessels tracked${arrivingClause}. ` +
-        `${craneLabel}. Average turnaround is ${formatSpokenDuration(payload.avg_turnaround_sec)}. ` +
-        `Rail terminal is at ${railLoaded} of ${railCap} TEU in ${modeLabel}. ` +
-        `${storageNote} ${recommendation}`
-    );
-}
-
 const WATCH_INTERVAL_MS = 3500;
 const COOLDOWN_MS = {
     craneLock: 45_000,
@@ -280,6 +269,26 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
     const fullView = usePortStore((s) => s.fullView);
     const mobilePanel = usePortStore((s) => s.mobilePanel);
     const setMobilePanel = usePortStore((s) => s.setMobilePanel);
+    const activeSector = usePortStore((s) => s.activeSector);
+    const userRole = usePortStore((s) => s.userRole);
+    const effectiveSector = resolveEffectiveSector(userRole, activeSector);
+    const reeferTempC = usePortOpsStore((s) => s.reeferTempC);
+    const actionLogs = usePortOpsStore((s) => s.actionLogs);
+    const sectorVoice = SECTOR_VOICE_CONFIG[effectiveSector];
+    const sectorToZoneMap: Record<SectorType, string> = {
+        ALL_OPS: 'manager',
+        DOCKS: 'dock_station',
+        YARD: 'open_yard',
+        TRANSPORT: 'transport',
+        WAREHOUSE: 'warehouse',
+    };
+    const zoneOpsLogs = actionLogs
+        .filter((l) =>
+            effectiveSector === 'ALL_OPS' && userRole === 'MANAGER'
+                ? true
+                : l.zone === sectorToZoneMap[effectiveSector]
+        )
+        .slice(0, 3);
     const [textInput, setTextInput] = useState('');
     const [showTextFallback, setShowTextFallback] = useState(false);
     const [isMinimized, setIsMinimized] = useState(true);
@@ -299,6 +308,16 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
     const [lastSource, setLastSource] = useState('');
     const [agentLog, setAgentLog] = useState<AgentLogEntry[]>([]);
     const [errorMsg, setErrorMsg] = useState('');
+    const scopeKey = `${effectiveSector}:${userRole}`;
+    const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+    if (prevScopeKey !== scopeKey) {
+        setPrevScopeKey(scopeKey);
+        setLastTranscript('');
+        setErrorMsg('');
+        setLastBadges([]);
+        setTextInput('');
+        setAgentLog([]);
+    }
 
     const recorderRef = useRef<MediaRecorder | null>(null);
     const speechRef = useRef<BrowserSpeechRecognitionHandle | null>(null);
@@ -553,15 +572,27 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
         }
     };
 
-    const handleBriefing = () => {
-        const briefing = buildBriefingText();
+    const handleBriefing = async () => {
+        const briefTitle = SECTOR_BRIEF_HEADER[effectiveSector];
+        const snapshot = buildScopedSnapshot(effectiveSector, usePortOpsStore.getState());
+        setIsBusy(true);
         setLastTranscript('');
-        setLastReply(briefing);
-        setLastBadges(['Live Briefing']);
-        setLastSource('AGENT');
         setErrorMsg('');
-        pushLog('BRIEF', 'Spoke live port briefing');
-        speakStatus(briefing);
+        try {
+            const res = await sendSectorBrief(
+                userRole,
+                effectiveSector,
+                snapshot,
+                buildPortStatePayload()
+            );
+            setLastReply(res.reply);
+            setLastBadges([briefTitle]);
+            setLastSource(res.source.toUpperCase());
+            pushLog('BRIEF', `${briefTitle}: ${res.reply.slice(0, 48)}`);
+            speakStatus(res.reply);
+        } finally {
+            setIsBusy(false);
+        }
     };
 
     const handleResponse = (res: CopilotResponse, fallbackPrompt?: string) => {
@@ -750,7 +781,10 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
                         backgroundColor: isRecording ? '#f43f5e' : autoManage ? '#34d399' : '#38bdf8',
                     }}
                 />
-                <span>VOICE AGENT</span>
+                <span>VOICE AGENT · {effectiveSector}</span>
+                {effectiveSector === 'YARD' && (
+                    <span style={styles.pillBadge}>{reeferTempC.toFixed(1)}°C</span>
+                )}
                 {autoManage && <span style={styles.pillBadge}>AUTO</span>}
             </button>
         );
@@ -796,7 +830,10 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
                                         : '#38bdf8',
                         }}
                     />
-                    <span style={styles.title}>PRATYAKSH VOICE AGENT</span>
+                    <span style={styles.title}>{sectorVoice.title}</span>
+                    {effectiveSector === 'YARD' && (
+                        <span style={styles.sourceTag}>{reeferTempC.toFixed(1)}°C</span>
+                    )}
                     {lastSource && <span style={styles.sourceTag}>{lastSource}</span>}
                 </div>
                 <div style={styles.headerActions}>
@@ -865,10 +902,10 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
                 )}
                 <div style={styles.reply}>
                     {isRecording
-                        ? 'Listening... click Stop when done speaking.'
+                        ? `Listening... "${sectorVoice.placeholder}"`
                         : isBusy
                             ? 'Processing command...'
-                            : lastReply}
+                            : `${lastReply} · Try: "${sectorVoice.placeholder}"`}
                 </div>
                 {lastBadges.length > 0 && (
                     <div style={styles.badgeRow}>
@@ -882,9 +919,28 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
                 {errorMsg && <div style={styles.error}>{errorMsg}</div>}
             </div>
 
-            {/* Compact autonomous decision feed */}
-            {agentLog.length > 0 && (
+            {/* Compact autonomous & zone decision feed */}
+            {(agentLog.length > 0 || zoneOpsLogs.length > 0) && (
                 <div style={styles.logBox}>
+                    {zoneOpsLogs.map((item) => (
+                        <div key={item.id} style={styles.logLine}>
+                            <span style={styles.logTime}>{item.time}</span>
+                            <span
+                                style={{
+                                    ...styles.logTag,
+                                    color:
+                                        item.severity === 'warning'
+                                            ? '#fcd34d'
+                                            : item.severity === 'success'
+                                                ? '#6ee7b7'
+                                                : '#38bdf8',
+                                }}
+                            >
+                                [{item.zoneLabel.toUpperCase()}]
+                            </span>
+                            <span style={styles.logText}>{item.message}</span>
+                        </div>
+                    ))}
                     {agentLog.map((item) => (
                         <div key={item.id} style={styles.logLine}>
                             <span style={styles.logTime}>{item.time}</span>
@@ -925,9 +981,10 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
                 </button>
                 <button
                     type="button"
-                    onClick={handleBriefing}
+                    onClick={() => void handleBriefing()}
+                    disabled={isBusy || isRecording}
                     style={styles.briefBtn}
-                    title="Speak a live summary of current port KPIs"
+                    title={`Speak ${SECTOR_BRIEF_HEADER[effectiveSector]}`}
                 >
                     Briefing
                 </button>
@@ -956,7 +1013,7 @@ export function VoiceCopilot({ docked = false }: { docked?: boolean }) {
                         type="text"
                         value={textInput}
                         onChange={(e) => setTextInput(e.target.value)}
-                        placeholder='Try: "STS-04 down, rail priority"'
+                        placeholder={sectorVoice.placeholder}
                         disabled={isBusy || isRecording}
                         style={styles.input}
                     />

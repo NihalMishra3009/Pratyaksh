@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -26,8 +26,23 @@ class PortState(BaseModel):
     avg_turnaround_sec: float = Field(357.0, ge=0)
     trains: list[TrainState] = Field(default_factory=list)
     warehouses: list[WarehouseState] = Field(default_factory=list)
+    role: str = "MANAGER"
+    activeSector: str = "ALL_OPS"
+    scopedSnapshot: dict[str, Any] = Field(default_factory=dict)
 
 
 class CopilotRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=500)
     port_state: PortState
+    role: str = "MANAGER"
+    sector: str | None = None
+    mode: Literal["COMMAND", "BRIEF_ONLY"] = "COMMAND"
+    snapshot: dict[str, Any] = Field(default_factory=dict)
+
+
+class BriefRequest(BaseModel):
+    role: str = "MANAGER"
+    sector: str = "ALL_OPS"
+    mode: Literal["BRIEF_ONLY"] = "BRIEF_ONLY"
+    snapshot: dict[str, Any] = Field(default_factory=dict)
+    port_state: PortState | None = None

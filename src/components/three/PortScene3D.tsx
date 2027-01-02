@@ -33,12 +33,16 @@ import { PortCallouts3D } from './PortCallouts3D';
 
 const _desiredPos = new THREE.Vector3();
 const _desiredTarget = new THREE.Vector3();
+const _startPos = new THREE.Vector3();
+const _startTarget = new THREE.Vector3();
 
 function CameraRig() {
   const { camera } = useThree();
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const animatingRef = useRef(true);
   const lastNonceRef = useRef(-1);
+  const tweenProgressRef = useRef(1);
+  const startFovRef = useRef(42);
 
   const cameraPreset = usePortStore((s) => s.cameraPreset);
   const customCameraPose = usePortStore((s) => s.customCameraPose);
@@ -46,8 +50,59 @@ function CameraRig() {
 
   useEffect(() => {
     lastNonceRef.current = cameraRequestNonce;
+    _startPos.copy(camera.position);
+    if (controlsRef.current) {
+      _startTarget.copy(controlsRef.current.target);
+    }
+    if (camera instanceof THREE.PerspectiveCamera) {
+      startFovRef.current = camera.fov;
+    }
+    tweenProgressRef.current = 0;
     animatingRef.current = true;
-  }, [cameraPreset, customCameraPose, cameraRequestNonce]);
+  }, [camera, cameraPreset, customCameraPose, cameraRequestNonce]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.shiftKey || e.key.toLowerCase() !== 'c') return;
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+      const controls = controlsRef.current;
+      if (!controls) return;
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const fov =
+        camera instanceof THREE.PerspectiveCamera ? round2(camera.fov) : 42;
+      const snapshot = {
+        position: [
+          round2(camera.position.x),
+          round2(camera.position.y),
+          round2(camera.position.z),
+        ],
+        target: [
+          round2(controls.target.x),
+          round2(controls.target.y),
+          round2(controls.target.z),
+        ],
+        fov,
+      };
+      const json = JSON.stringify(snapshot);
+      console.info('[DevCameraCopier]', json);
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(json).catch(() => {
+          // ignore clipboard permission errors
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [camera]);
 
   useFrame((_, rawDelta) => {
     const controls = controlsRef.current;
@@ -56,6 +111,12 @@ function CameraRig() {
     const liveState = usePortStore.getState();
     if (liveState.cameraRequestNonce !== lastNonceRef.current) {
       lastNonceRef.current = liveState.cameraRequestNonce;
+      _startPos.copy(camera.position);
+      _startTarget.copy(controls.target);
+      if (camera instanceof THREE.PerspectiveCamera) {
+        startFovRef.current = camera.fov;
+      }
+      tweenProgressRef.current = 0;
       animatingRef.current = true;
     }
 
@@ -65,19 +126,25 @@ function CameraRig() {
       _desiredPos.set(...pose.position);
       _desiredTarget.set(...pose.target);
 
-      const lambda = 5.2;
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, _desiredPos.x, lambda, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, _desiredPos.y, lambda, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, _desiredPos.z, lambda, dt);
+      const duration = 1.2;
+      tweenProgressRef.current = Math.min(1, tweenProgressRef.current + dt / duration);
+      const t = tweenProgressRef.current;
+      const eased = 1 - (1 - t) * (1 - t); // easeOutQuad
 
-      controls.target.x = THREE.MathUtils.damp(controls.target.x, _desiredTarget.x, lambda, dt);
-      controls.target.y = THREE.MathUtils.damp(controls.target.y, _desiredTarget.y, lambda, dt);
-      controls.target.z = THREE.MathUtils.damp(controls.target.z, _desiredTarget.z, lambda, dt);
+      camera.position.lerpVectors(_startPos, _desiredPos, eased);
+      controls.target.lerpVectors(_startTarget, _desiredTarget, eased);
 
-      if (
-        camera.position.distanceTo(_desiredPos) < 0.25 &&
-        controls.target.distanceTo(_desiredTarget) < 0.25
-      ) {
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const targetFov =
+          liveState.cameraPreset === 'dock_berth_focus' && !liveState.customCameraPose ? 38.0 : 42.0;
+        const nextFov = THREE.MathUtils.lerp(startFovRef.current, targetFov, eased);
+        if (Math.abs(camera.fov - nextFov) > 0.01) {
+          camera.fov = nextFov;
+          camera.updateProjectionMatrix();
+        }
+      }
+
+      if (t >= 1) {
         camera.position.copy(_desiredPos);
         controls.target.copy(_desiredTarget);
         animatingRef.current = false;
@@ -100,7 +167,7 @@ function CameraRig() {
       zoomSpeed={0.9}
       panSpeed={0.82}
       minDistance={6}
-      maxDistance={420}
+      maxDistance={580}
       minPolarAngle={0.02}
       maxPolarAngle={Math.PI * 0.475}
       onStart={() => {

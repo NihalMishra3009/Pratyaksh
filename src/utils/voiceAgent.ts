@@ -1,5 +1,5 @@
 import type { WeatherMode } from '../simulation/weatherConfig';
-import type { CameraPresetId } from '../store/usePortStore';
+import type { CameraPresetId, OfficerRole, SectorType } from '../store/usePortStore';
 
 export interface TrainStatePayload {
     id: string;
@@ -12,7 +12,71 @@ export interface WarehouseStatePayload {
     free_pct: number;
 }
 
+export interface SectorVoiceConfig {
+    title: string;
+    placeholder: string;
+    allowedTools: readonly string[];
+    scopeLabel: string;
+}
+
+export const SECTOR_VOICE_CONFIG: Record<SectorType, SectorVoiceConfig> = {
+    ALL_OPS: {
+        title: 'PRATYAKSH VOICE AGENT - PORT GM OVERRIDE',
+        placeholder: 'Give me full cross-ops status briefing and check dock bottlenecks',
+        allowedTools: ['cross_ops_summary', 'read_only_alerts', 'executive_override_with_confirmation'],
+        scopeLabel: 'Full Port Command (All Sectors)',
+    },
+    DOCKS: {
+        title: 'PRATYAKSH VOICE AGENT - DOCK OPS',
+        placeholder: 'Assign Crane QC-02 to Berth 01 immediately',
+        allowedTools: ['berths', 'quay_cranes', 'tugs', 'mooring_departure'],
+        scopeLabel: 'Dock Station (Berths, Quay Cranes, Tugs)',
+    },
+    TRANSPORT: {
+        title: 'PRATYAKSH VOICE AGENT - TRANSPORT OPS',
+        placeholder: 'Fast-track reefer trucks through Gate 3 to WH-02',
+        allowedTools: ['gates', 'tas_queue', 'icd_rail_tracks', 'dispatch'],
+        scopeLabel: 'Transport & Rail (Gates, TAS Queue, ICD Rail)',
+    },
+    YARD: {
+        title: 'PRATYAKSH VOICE AGENT - YARD OPS',
+        placeholder: 'Show over-dwell containers in Block A and reassign RTG-12',
+        allowedTools: ['yard_blocks', 'teu_capacity', 'reefer_bays', 'rtg_cranes'],
+        scopeLabel: 'Open Yard (Blocks A–D, BMCT, RTG Cranes)',
+    },
+    WAREHOUSE: {
+        title: 'PRATYAKSH VOICE AGENT - WAREHOUSE OPS',
+        placeholder: 'Check capacity in WH-01 and prioritize put-away',
+        allowedTools: ['wh_01_to_05', 'bay_doors', 'put_away_queue', 'cfs_customs'],
+        scopeLabel: 'Warehouse & CFS (WH-01 to WH-05, Bay Doors, Customs)',
+    },
+};
+
+export function resolveEffectiveSector(
+    userRole: OfficerRole,
+    activeSector: SectorType
+): SectorType {
+    switch (userRole) {
+        case 'DOCK_OFFICER':
+            return 'DOCKS';
+        case 'TRANSPORT_OFFICER':
+            return 'TRANSPORT';
+        case 'YARD_OFFICER':
+            return 'YARD';
+        case 'WH_OFFICER':
+            return 'WAREHOUSE';
+        case 'MANAGER':
+        default:
+            return activeSector;
+    }
+}
+
 export interface PortStatePayload {
+    role?: OfficerRole;
+    activeSector?: SectorType;
+    scopedSnapshot?: Record<string, unknown>;
+    active_sector?: SectorType;
+    user_role?: OfficerRole;
     active_ships: number;
     surge_active: boolean;
     sts04_locked: boolean;
@@ -185,6 +249,34 @@ export function runLocalCopilot(
     state: PortStatePayload
 ): CopilotResponse {
     const text = prompt.toLowerCase().trim();
+    const role: OfficerRole = state.role ?? state.user_role ?? 'MANAGER';
+    const effectiveSector = resolveEffectiveSector(
+        role,
+        state.activeSector ?? state.active_sector ?? 'ALL_OPS'
+    );
+
+    if (effectiveSector !== 'ALL_OPS') {
+        const asksDock = /\b(berth|mooring|tug|sts[\s-]?04|quay crane|qc-\d|vessel surge)\b/.test(text);
+        const asksTransport = /\b(train[\s-]?0?[1-5]|rail|rake|gate\s*\d|tas queue)\b/.test(text);
+        const asksYard = /\b(block\s*[a-d]|rtg|dwell|stacking|open yard)\b/.test(text);
+        const asksWarehouse = /\b(wh-?0?[1-5]|warehouse|put-away|put away|cfs|customs seal|bay door)\b/.test(text);
+
+        const outOfScope =
+            (effectiveSector === 'DOCKS' && (asksTransport || asksYard || asksWarehouse)) ||
+            (effectiveSector === 'TRANSPORT' && (asksDock || asksYard || asksWarehouse)) ||
+            (effectiveSector === 'YARD' && (asksDock || asksTransport || asksWarehouse)) ||
+            (effectiveSector === 'WAREHOUSE' && (asksDock || asksTransport || asksYard));
+
+        if (outOfScope) {
+            return {
+                reply: `Access restricted. Your authorized scope is ${SECTOR_VOICE_CONFIG[effectiveSector].scopeLabel}. Please switch or contact the Port General Manager for cross-sector commands.`,
+                actions: [],
+                source: 'local',
+                api_version: 'frontend-v1',
+            };
+        }
+    }
+
     const actions: CopilotAction[] = [];
 
     if (
@@ -489,4 +581,244 @@ export function startBrowserSpeechRecognition(handlers: {
             }
         },
     };
+}
+
+export const SECTOR_BRIEF_HEADER: Record<SectorType, string> = {
+    ALL_OPS: 'PORT GM BRIEF',
+    DOCKS: 'DOCK BRIEF',
+    YARD: 'YARD BRIEF',
+    TRANSPORT: 'TRANSPORT BRIEF',
+    WAREHOUSE: 'WAREHOUSE BRIEF',
+};
+
+export interface ScopedOpsInput {
+    berths: { id: string; label: string; vesselName: string | null; status: string; progressPct: number }[];
+    quayCranes: { id: string; status: string; utilizationPct: number }[];
+    incomingVessels: { name: string; eta: string; status: string }[];
+    inboundTotalCount: number;
+    tugs: { id: string; status: string }[];
+    windGustKnots: number;
+    yardBlocks: { id: string; name: string; utilizationPct: number; usedTeu: number; tag: string }[];
+    yardTotalCapacityTeu: number;
+    yardDwellAvgDays: number;
+    rtgGroups: { label: string; onlineCount: number; totalCount: number }[];
+    stackingHeights: { level: string; pct: number }[];
+    reeferTempC: number;
+    activeTrucksTotal: number;
+    gateInPerHr: number;
+    gateOutPerHr: number;
+    gateTurnaroundMin: number;
+    tasQueueCount: number;
+    northGateLanes: { name: string; status: string; ratePerHr: number }[];
+    railTracks: { id: string; name: string; status: string; occupied: boolean; loadedTeu: number; capacityTeu: number }[];
+    warehouses: { id: string; name: string; utilizationPct: number; baysOccupied: number; baysTotal: number }[];
+    cfsUtilizationPct: number;
+    putAwayJobsCount: number;
+    pendingClearanceCount: number;
+    avgTurnaroundHours: number;
+    vesselEfficiencyPct: number;
+    railDispatchOnTimePct: number;
+    actionLogs: { zone: string; time: string; message: string }[];
+}
+
+export function buildScopedSnapshot(
+    scopedSector: SectorType,
+    ops: ScopedOpsInput
+): Record<string, unknown> {
+    switch (scopedSector) {
+        case 'DOCKS':
+            return {
+                sector: 'DOCKS',
+                berths: ops.berths,
+                quayCranes: ops.quayCranes,
+                incomingVessels: ops.incomingVessels,
+                inboundTotalCount: ops.inboundTotalCount,
+                tugs: ops.tugs,
+                windGustKnots: ops.windGustKnots,
+                logs: ops.actionLogs.filter((l) => l.zone === 'dock_station').slice(0, 5),
+            };
+        case 'YARD':
+            return {
+                sector: 'YARD',
+                yardBlocks: ops.yardBlocks,
+                yardTotalCapacityTeu: ops.yardTotalCapacityTeu,
+                yardDwellAvgDays: ops.yardDwellAvgDays,
+                rtgGroups: ops.rtgGroups,
+                stackingHeights: ops.stackingHeights,
+                reeferTempC: ops.reeferTempC,
+                logs: ops.actionLogs.filter((l) => l.zone === 'open_yard').slice(0, 5),
+            };
+        case 'TRANSPORT':
+            return {
+                sector: 'TRANSPORT',
+                activeTrucksTotal: ops.activeTrucksTotal,
+                gateInPerHr: ops.gateInPerHr,
+                gateOutPerHr: ops.gateOutPerHr,
+                gateTurnaroundMin: ops.gateTurnaroundMin,
+                tasQueueCount: ops.tasQueueCount,
+                northGateLanes: ops.northGateLanes,
+                railTracks: ops.railTracks,
+                logs: ops.actionLogs.filter((l) => l.zone === 'transport').slice(0, 5),
+            };
+        case 'WAREHOUSE':
+            return {
+                sector: 'WAREHOUSE',
+                warehouses: ops.warehouses,
+                cfsUtilizationPct: ops.cfsUtilizationPct,
+                putAwayJobsCount: ops.putAwayJobsCount,
+                pendingClearanceCount: ops.pendingClearanceCount,
+                logs: ops.actionLogs.filter((l) => l.zone === 'warehouse').slice(0, 5),
+            };
+        case 'ALL_OPS':
+        default:
+            return {
+                sector: 'ALL_OPS',
+                activeBerths: ops.berths.filter((b) => b.status !== 'FREE').length,
+                totalBerths: ops.berths.length,
+                yardTotalCapacityTeu: ops.yardTotalCapacityTeu,
+                yardUsedTeu: ops.yardBlocks.reduce((a, b) => a + b.usedTeu, 0),
+                activeTrucksTotal: ops.activeTrucksTotal,
+                railOccupiedTracks: ops.railTracks.filter((r) => r.occupied).length,
+                warehousesCount: ops.warehouses.length,
+                avgTurnaroundHours: ops.avgTurnaroundHours,
+                vesselEfficiencyPct: ops.vesselEfficiencyPct,
+                railDispatchOnTimePct: ops.railDispatchOnTimePct,
+                logs: ops.actionLogs.slice(0, 5),
+            };
+    }
+}
+
+export function buildSectorBriefText(
+    scopedSector: SectorType,
+    snapshot: Record<string, unknown>
+): string {
+    switch (scopedSector) {
+        case 'YARD': {
+            const blocks = (snapshot.yardBlocks as ScopedOpsInput['yardBlocks']) ?? [];
+            const cap = Number(snapshot.yardTotalCapacityTeu ?? 24180);
+            const used = blocks.reduce((a, b) => a + b.usedTeu, 0);
+            const free = Math.max(0, cap - used);
+            const occPct = Math.round((used / Math.max(1, cap)) * 100);
+            const rtgs = (snapshot.rtgGroups as ScopedOpsInput['rtgGroups']) ?? [];
+            const rtgOn = rtgs.reduce((a, g) => a + g.onlineCount, 0);
+            const rtgTot = rtgs.reduce((a, g) => a + g.totalCount, 0);
+            const temp = Number(snapshot.reeferTempC ?? 4.1).toFixed(1);
+            const dwell = Number(snapshot.yardDwellAvgDays ?? 3.2);
+            const topBlock = [...blocks].sort((a, b) => b.utilizationPct - a.utilizationPct)[0];
+            return (
+                `Yard brief. Open yard occupancy is ${occPct} percent with ${free.toLocaleString()} TEU free. ` +
+                `${topBlock ? `${topBlock.name} leads at ${topBlock.utilizationPct} percent. ` : ''}` +
+                `${rtgOn} of ${rtgTot} RTGs are online, average dwell is ${dwell} days, and reefer bays hold at ${temp} degrees Celsius.`
+            );
+        }
+        case 'DOCKS': {
+            const berths = (snapshot.berths as ScopedOpsInput['berths']) ?? [];
+            const activeB = berths.filter((b) => b.status !== 'FREE').length;
+            const cranes = (snapshot.quayCranes as ScopedOpsInput['quayCranes']) ?? [];
+            const onCranes = cranes.filter((c) => c.status === 'Operational').length;
+            const tugs = (snapshot.tugs as ScopedOpsInput['tugs']) ?? [];
+            const onTugs = tugs.filter((t) => t.status === 'Active').length;
+            const inbound = Number(snapshot.inboundTotalCount ?? 0);
+            const wind = Number(snapshot.windGustKnots ?? 18);
+            return (
+                `Dock brief. ${activeB} of ${berths.length} berths are active with ${onCranes} of ${cranes.length} quay cranes operational. ` +
+                `${onTugs} of ${tugs.length} tugs are active, ${inbound} vessels inbound, and wind gusts are ${wind} knots.`
+            );
+        }
+        case 'TRANSPORT': {
+            const trucks = Number(snapshot.activeTrucksTotal ?? 342);
+            const gateIn = Number(snapshot.gateInPerHr ?? 48);
+            const gateOut = Number(snapshot.gateOutPerHr ?? 42);
+            const turn = Number(snapshot.gateTurnaroundMin ?? 22);
+            const tas = Number(snapshot.tasQueueCount ?? 42);
+            const rails = (snapshot.railTracks as ScopedOpsInput['railTracks']) ?? [];
+            const occRails = rails.filter((r) => r.occupied).length;
+            return (
+                `Transport brief. ${trucks} trucks are active with ${gateIn} gate-ins and ${gateOut} gate-outs per hour. ` +
+                `Gate turnaround is ${turn} minutes, ${tas} trucks are in TAS staging, and ${occRails} of ${rails.length} ICD tracks are occupied.`
+            );
+        }
+        case 'WAREHOUSE': {
+            const whs = (snapshot.warehouses as ScopedOpsInput['warehouses']) ?? [];
+            const doorsUsed = whs.reduce((a, w) => a + w.baysOccupied, 0);
+            const doorsTot = whs.reduce((a, w) => a + w.baysTotal, 0);
+            const putAway = Number(snapshot.putAwayJobsCount ?? 42);
+            const pending = Number(snapshot.pendingClearanceCount ?? 14);
+            const topWh = [...whs].sort((a, b) => b.utilizationPct - a.utilizationPct)[0];
+            return (
+                `Warehouse brief. All ${whs.length} hubs are active with ${doorsUsed} of ${doorsTot} bay doors occupied. ` +
+                `${topWh ? `${topWh.id} is at ${topWh.utilizationPct} percent utilization. ` : ''}` +
+                `${putAway} put-away jobs are queued and ${pending} lots await customs clearance.`
+            );
+        }
+        case 'ALL_OPS':
+        default: {
+            const activeB = Number(snapshot.activeBerths ?? 4);
+            const totalB = Number(snapshot.totalBerths ?? 6);
+            const trucks = Number(snapshot.activeTrucksTotal ?? 342);
+            const rails = Number(snapshot.railOccupiedTracks ?? 4);
+            const turn = Number(snapshot.avgTurnaroundHours ?? 5.7);
+            return (
+                `Port GM brief. ${activeB} of ${totalB} berths are active, ${trucks} trucks are moving, ` +
+                `${rails} of 5 ICD tracks are occupied, and port turnaround averages ${turn} hours.`
+            );
+        }
+    }
+}
+
+export async function sendSectorBrief(
+    role: OfficerRole,
+    scopedSector: SectorType,
+    snapshot: Record<string, unknown>,
+    portState: PortStatePayload
+): Promise<CopilotResponse> {
+    const localReply = buildSectorBriefText(scopedSector, snapshot);
+    if (!hasRemoteCopilotBackend()) {
+        return {
+            reply: localReply,
+            actions: [],
+            source: 'local',
+            api_version: 'frontend-v1',
+        };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+    try {
+        const res = await fetch(`${API_BASE}/api/brief`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                role,
+                sector: scopedSector,
+                mode: 'BRIEF_ONLY',
+                snapshot,
+                port_state: portState,
+            }),
+            signal: controller.signal,
+        });
+        if (!res.ok) {
+            return { reply: localReply, actions: [], source: 'local', api_version: 'frontend-v1' };
+        }
+        return (await res.json()) as CopilotResponse;
+    } catch {
+        return { reply: localReply, actions: [], source: 'local', api_version: 'frontend-v1' };
+    } finally {
+        window.clearTimeout(timeoutId);
+    }
+}
+
+export function verifyRoleBriefIsolation(ops: ScopedOpsInput): boolean {
+    const roles: OfficerRole[] = ['MANAGER', 'DOCK_OFFICER', 'YARD_OFFICER', 'TRANSPORT_OFFICER', 'WH_OFFICER'];
+    for (const r of roles) {
+        const sec = resolveEffectiveSector(r, 'ALL_OPS');
+        const snap = buildScopedSnapshot(sec, ops);
+        const text = buildSectorBriefText(sec, snap).toLowerCase();
+        if (r === 'YARD_OFFICER') {
+            if (/\b(berth|dock|ship|vessel|qc-|rail|train|gate|warehouse|wh-)\b/.test(text)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }

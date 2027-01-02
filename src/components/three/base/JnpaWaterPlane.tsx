@@ -194,7 +194,7 @@ const OCEAN_FRAGMENT = /* glsl */ `
       (n0 * 0.42 + n1 * 0.34) * swellFade +
       (n2 * 0.24) * nearFade;
 
-    float slopeGain = uChoppiness * berthCalm * macroGust * 0.40;
+    float slopeGain = uChoppiness * berthCalm * macroGust * 0.22;
     vec3 N = normalize(vec3(-combinedSlope.x * slopeGain, 1.0, -combinedSlope.y * slopeGain));
 
     // 2. Schlick Fresnel (F0 = 0.024) + calm grazing horizon blend
@@ -243,7 +243,7 @@ const OCEAN_FRAGMENT = /* glsl */ `
     vec3 H = normalize(uSunDir + V);
     float NdotH = clamp(dot(N, H), 0.0, 1.0);
     float NdotL = clamp(dot(N, uSunDir), 0.0, 1.0);
-    float sheen = D_GGX(NdotH, 0.14) * 0.012 + D_GGX(NdotH, 0.28) * 0.016;
+    float sheen = D_GGX(NdotH, 0.36) * 0.012 + D_GGX(NdotH, 0.40) * 0.016;
     vec3 specular = uSunColor * sheen * NdotL * (0.18 + 0.82 * fresnel) * 1.9 * uSunGlintScale * reflAO;
     color += specular;
 
@@ -275,7 +275,7 @@ const OCEAN_FRAGMENT = /* glsl */ `
         * berthCalm;
 
       float totalFoam = clamp(shoreLace * shoreStrength + whitecap * 0.50, 0.0, 0.65) * nearFade;
-      vec3 foamColor = mix(vec3(0.74, 0.81, 0.85), vec3(0.18, 0.25, 0.36), uNightMix);
+      vec3 foamColor = mix(vec3(0.72, 0.85, 0.88), vec3(0.18, 0.25, 0.36), uNightMix);
       color = mix(color, foamColor, totalFoam);
     }
 
@@ -291,10 +291,10 @@ const OCEAN_FRAGMENT = /* glsl */ `
   }
 `;
 
-// Depth-graded Arabian Sea linear color anchors
-const DAY_DEEP_BASE = new THREE.Color('#092536');
-const DAY_SHALLOW_BASE = new THREE.Color('#113a48');
-const DAY_MURK_BASE = new THREE.Color('#143635');
+// Depth-graded Arabian Sea linear color anchors (deep coastal slate-teal harbor tones)
+const DAY_DEEP_BASE = new THREE.Color(0.08, 0.21, 0.24);
+const DAY_SHALLOW_BASE = new THREE.Color(0.12, 0.28, 0.32);
+const DAY_MURK_BASE = new THREE.Color(0.12, 0.28, 0.32);
 const NIGHT_DEEP_BASE = new THREE.Color('#020b16');
 const NIGHT_SHALLOW_BASE = new THREE.Color('#051828');
 const NIGHT_MURK_BASE = new THREE.Color('#05161c');
@@ -323,9 +323,9 @@ export function JnpaWaterPlane({ nightMode = false }: { nightMode?: boolean }) {
       uWindDir: { value: new THREE.Vector2(-0.707, 0.707) },
       uSunDir: { value: new THREE.Vector3(140, 82, -85).normalize() },
       uSunColor: { value: new THREE.Color('#fff0d4') },
-      uDeepColor: { value: new THREE.Color(initialNight ? '#020b16' : '#092536') },
-      uShallowColor: { value: new THREE.Color(initialNight ? '#051828' : '#113a48') },
-      uMurkColor: { value: new THREE.Color(initialNight ? '#05161c' : '#143635') },
+      uDeepColor: { value: initialNight ? new THREE.Color('#020b16') : new THREE.Color(0.08, 0.21, 0.24) },
+      uShallowColor: { value: initialNight ? new THREE.Color('#051828') : new THREE.Color(0.12, 0.28, 0.32) },
+      uMurkColor: { value: initialNight ? new THREE.Color('#05161c') : new THREE.Color(0.12, 0.28, 0.32) },
       uSkyZenith: { value: new THREE.Color(initialNight ? '#040a18' : '#1c4f8a') },
       uSkyHorizon: { value: new THREE.Color(initialNight ? '#102036' : '#bed6e6') },
       uFogColor: { value: new THREE.Color(initialNight ? '#102036' : '#bed6e6') },
